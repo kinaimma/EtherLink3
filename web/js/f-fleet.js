@@ -12,7 +12,8 @@
 const UI = {view: "fleet", focus: null, confirmLeave: false};
 const F = {snap: null, err: "", busy: false, pubip: "", ships: null, viewer: null, host: null, vloading: false, lastSent: "", gl: null, te: null};
 let cfg;
-const here = () => App.cur?.id === "fleet";
+/* on screen: the Fleet module itself, or the Fleet tab of the Telemetry deck */
+const here = () => App.cur?.id === "fleet" || (App.cur?.id === "telemetry" && window.Deck?.tab === "fleet" && document.body.classList.contains("dk-on"));
 const m3url = n => `/api/m3d?t=${encodeURIComponent(App.token)}&n=${encodeURIComponent(n)}`;
 const TAGS = [["ready", "Ready", "#7dff9a"], ["busy", "Busy", "#5fe3ff"], ["help", "Need help", "#ffc04a"], ["down", "Down", "#ff5a4a"], ["afk", "AFK", "#8a96a3"]];
 const TAG = Object.fromEntries(TAGS.map(t => [t[0], t]));
@@ -85,10 +86,12 @@ async function loop(){
   } catch(e){ F.snap = F.snap || null; }
   /* redraw only when something on screen changed: a full page rebuild every second made the app (and the game, on a busy
      PC) hitch. "ago" times count in 5 s steps so they still tick. */
-  const key = here() ? renderKey() : "";
+  const key = here() ? renderKey() + "|" + (UI.setup ? 1 : 0) + (demoOn() ? 1 : 0) : "";
+  const demoLive = here() && !F.snap?.mode && demoOn() && !UI.setup;
   if (here() && key !== F.rk && !document.activeElement?.matches?.("input,select,textarea")){ F.rk = key; App.render(true); }
   else if (here() && key !== F.mk){ F.mk = key; mount(); }
-  timer = setTimeout(loop, F.snap?.mode ? 1000 : 4000);
+  else if (demoLive) mount(listOf(demoSnap()));                 // the demo wing's hull and shields keep moving
+  timer = setTimeout(loop, F.snap?.mode || demoLive ? 1000 : 4000);
 }
 
 function renderKey(){
@@ -119,12 +122,26 @@ function stateOf(m, now){
 }
 const RANK = {crit: 0, warn: 1, lost: 2, ok: 3, you: 4};
 function view(){
-  if (!App.desktop) return UIx.head("Fleet", "Fleet") + UIx.empty("⬡", "Needs the desktop app", "Fleets connect Ether Link apps to each other.");
   ships();
+  if (!App.desktop) return demoOn() ? viewFleet(demoSnap()) : UIx.head("Fleet", "Fleet") + UIx.empty("⬡", "Needs the desktop app", "Fleets connect Ether Link apps to each other.");
   const s = F.snap;
-  if (!s) return UIx.head("Fleet", "Fleet") + UIx.loading("Starting the fleet link…");
-  if (!s.mode) return viewSetup();
+  if (!s) return demoOn() ? viewFleet(demoSnap()) : UIx.head("Fleet", "Fleet") + UIx.loading("Starting the fleet link…");
+  if (!s.mode) return demoOn() && !UI.setup ? viewFleet(demoSnap()) : viewSetup();
   return viewFleet();
+}
+/* ---------- demo fleet (the deck's DEMO): sample wingmates on the holo table until you host or join. Never sent. ---------- */
+const demoOn = () => App.sec("telemetry").demo !== false;
+const DEMO_CREW = [["Vega-7", "AEGS_Gladius", "Gladius", "ready"], ["Halden", "ANVL_Hornet_F7C", "Hornet F7C", "ready"], ["Corvo", "DRAK_Cutlass_Black", "Cutlass Black", "busy"],
+  ["Ivory", "MISC_Freelancer", "Freelancer", "ready"], ["Juniper", "AEGS_Avenger_Titan", "Avenger Titan", "help"], ["Moth_Rider", "RSI_Constellation_Andromeda_GS", "Constellation Andromeda", "ready"]];
+function demoSnap(){
+  const now = Date.now(), t = now / 1000;
+  const members = DEMO_CREW.map(([name, id, sname, tag], i) => {
+    const hit = (Math.sin(t / 7 + i * 1.7) + 1) / 2, hull = i === 4 ? .38 : 1 - hit * .25 * (i % 3 === 0 ? 1 : .3);
+    const faces = [0, 1, 2, 3].map(k => Math.max(0, Math.min(1, .55 + .45 * Math.sin(t / 3 + i + k * 1.3))));
+    return {id: "demo" + i, name, seen: now, host: i === 0, status: {v: 1, tag, src: "demo", ship: {id, name: sname, hull, shield: faces.reduce((a, b) => a + b, 0) / 4, faces, role: "ACTOR_CREW_ROLE_PILOT"},
+      loc: {system: "Stanton", body: i < 3 ? "Hurston" : "Crusader", hier: [i < 3 ? "Hurston orbit" : "Crusader orbit"]}, note: i === 4 ? "Hull damage, heading to repair" : ""}};
+  });
+  return {mode: "demo", name: "Demo wing", fleet: {name: "Demo wing", you: "", now, members, events: [{at: now - 90000, kind: "join", text: "Moth_Rider joined"}, {at: now - 40000, kind: "alert", text: "Juniper needs help"}]}};
 }
 function shareH(){
   return `<div class="panel fl-share"><div class="lbl">What you share</div>
@@ -142,7 +159,7 @@ function meH(){
     <div class="fl-src muted">Live data: ${F.te?.status === "live" ? "telemetry + Game.log" : F.gl?.path || F.gl?.state?.system ? "Game.log (telemetry not running)" : "none yet: start the game"}</div></div>`;
 }
 function viewSetup(){
-  let h = UIx.head("Fleet", "Fleet link", "");
+  let h = UIx.head("Fleet", "Fleet link", "") + (demoOn() && !F.snap?.mode ? `<p><button class="btn ghost sm" data-fl="demo">◂ Back to the demo fleet</button></p>` : "");
   const err = F.err || (s => s?.state === "removed" || s?.state === "failed" ? s.error : "")(F.snap);
   h += err ? `<div class="note-box bad">${esc(err)}</div>` : "";
   h += `<div class="fl-setup">
@@ -161,17 +178,17 @@ function viewSetup(){
     <div class="fl-col">${meH()}${shareH()}</div></div>`;
   return h;
 }
-function viewFleet(){
-  const s = F.snap, fl = s.fleet || {members: [], events: []}, now = fl.now || Date.now();
-  const list = (fl.members || []).map(m => ({m, st: m.status || {}, state: m.id === fl.you ? (stateOf(m, now) === "ok" ? "you" : stateOf(m, now)) : stateOf(m, now)}))
-    .sort((a, b) => RANK[a.state] - RANK[b.state] || a.m.name.localeCompare(b.m.name));
+function viewFleet(snap){
+  const s = snap || F.snap, fl = s.fleet || {members: [], events: []}, now = fl.now || Date.now(), demo = s.mode === "demo";
+  const list = listOf(s);
   const live = list.filter(x => x.state !== "lost"), hulls = live.map(x => x.st.ship?.hull).filter(v => v != null), shields = live.map(x => x.st.ship?.shield).filter(v => v != null);
   const avg = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : null;
   let h = `<div class="fl-top panel">
-      <div><div class="fl-fname">${esc(fl.name || s.name || "Fleet")}</div><div class="fl-fsub">${s.mode === "host" ? "You're hosting" : "Connected to " + esc(s.addr || "")} · ${list.length} member${list.length === 1 ? "" : "s"}${s.mode === "member" && s.state !== "live" ? ` · <span class="fl-warn">${esc(s.state)}${s.error ? ": " + esc(s.error) : ""}</span>` : ""}${s.mode === "member" && s.link === "poll" && s.state === "live" ? ` · <span class="muted" title="The host's Ether Link is older: updates come once a second instead of instantly">host on an older version</span>` : ""}</div></div>
+      <div><div class="fl-fname">${esc(fl.name || s.name || "Fleet")}</div><div class="fl-fsub">${demo ? "Demo fleet" : s.mode === "host" ? "You're hosting" : "Connected to " + esc(s.addr || "")} · ${list.length} member${list.length === 1 ? "" : "s"}${s.mode === "member" && s.state !== "live" ? ` · <span class="fl-warn">${esc(s.state)}${s.error ? ": " + esc(s.error) : ""}</span>` : ""}${s.mode === "member" && s.link === "poll" && s.state === "live" ? ` · <span class="muted" title="The host's Ether Link is older: updates come once a second instead of instantly">host on an older version</span>` : ""}</div></div>
+      ${demo ? `<div class="fl-demo"><b>DEMO</b><span>Sample wingmates, not real players. Nothing is shared until you host or join a fleet.</span><button class="btn sm" data-fl="setup">Host or join a fleet</button></div>` : ""}
       ${s.mode === "host" ? `<div class="fl-code"><span class="lbl">Join code</span><b>${esc((s.code || "").replace(/(\d{3})(\d{3})/, "$1 $2"))}</b><button class="btn ghost xs" data-fl="copy">Copy invite</button><button class="btn ghost xs" data-fl="newcode" title="Members already in stay in">New code</button></div>
         ${addrH(s)}` : ""}
-      <div class="sp"></div><button class="btn ghost sm" data-fl="leave">${UI.confirmLeave ? (s.mode === "host" ? "Close the fleet?" : "Leave?") : s.mode === "host" ? "Close fleet" : "Leave"}</button></div>`;
+      <div class="sp"></div>${demo ? "" : `<button class="btn ghost sm" data-fl="leave">${UI.confirmLeave ? (s.mode === "host" ? "Close the fleet?" : "Leave?") : s.mode === "host" ? "Close fleet" : "Leave"}</button>`}</div>`;
   const open = cfg.drawers || (cfg.drawers = {roster: true, me: false});
   h += `<div class="fl-stagewrap">
     <div class="panel fl-3d"><div class="fl-stage" id="flStage"><div class="fl-holo"></div><span class="of-3dbusy ${F.viewer ? "" : "on"}"><span class="spin"></span></span></div></div>
@@ -188,6 +205,11 @@ function viewFleet(){
   </div>`;
   setTimeout(() => mount(list), 0);
   return h;
+}
+function listOf(s){
+  const fl = s.fleet || {}, now = fl.now || Date.now();
+  return (fl.members || []).map(m => ({m, st: m.status || {}, state: m.id === fl.you ? (stateOf(m, now) === "ok" ? "you" : stateOf(m, now)) : stateOf(m, now)}))
+    .sort((a, b) => RANK[a.state] - RANK[b.state] || a.m.name.localeCompare(b.m.name));
 }
 /* where friends can reach the host: home network, internet (with the router port status), IPv6 */
 function inviteAddr(s){
@@ -285,6 +307,8 @@ function onClick(e){
       const txt = `Join my Ether Link fleet "${s.fleet?.name || s.name}": Fleet › Join › address ${addr} · code ${String(s.code).replace(/(\d{3})(\d{3})/, "$1 $2")}`;
       navigator.clipboard?.writeText(txt).then(() => App.toast("Invite copied"), () => App.toast(txt)); return; }
     if (a === "home") return F.viewer?.home();
+    if (a === "setup"){ UI.setup = true; return App.render(); }
+    if (a === "demo"){ UI.setup = false; return App.render(); }
     if (a === "resetpins"){ cfg.pins = {}; App.saveSettings(); App.render(); setTimeout(() => { F.viewer?.relayout?.(); F.viewer?.home(); }, 50); return; } }
   if ((el = q("[data-fldrawer]"))){ const k = el.dataset.fldrawer; cfg.drawers ||= {}; cfg.drawers[k] = !cfg.drawers[k]; App.saveSettings();
     /* animate in place: a full re-render would just snap the drawer open or shut */
@@ -316,8 +340,10 @@ App.register({
   desc: "Link Ether Link apps with friends: everyone's ship, health and location on one holo table, and on the Star Map.",
   ui: UI, init, wide: () => !!F.snap?.mode,
   nav: () => [["Fleet"], ["fleet", "⬡", F.snap?.mode ? (F.snap.fleet?.name || "Fleet") : "Host or join"]],
-  render: () => view(),
-  leave: () => drop(),
+  /* on the desktop Fleet is the deck's Fleet tab (deck.js); renderBody is its page inside the deck */
+  render: () => App.desktop && window.Deck && App.byId.telemetry ? App.byId.telemetry.showDeck("fleet", "fleet") : view(),
+  renderBody: () => view(),
+  leave: () => { drop(); App.byId.telemetry?.hideDeck("fleet"); },
   onClick, onInput, onChange,
   sideFoot: () => F.snap?.mode ? `LINK · ${F.snap.mode === "host" ? "HOSTING" : String(F.snap.state || "").toUpperCase()}` : "LINK · OFFLINE",
   positions,
