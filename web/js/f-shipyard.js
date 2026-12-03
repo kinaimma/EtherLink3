@@ -571,7 +571,7 @@ function shipHero(S){
   return `<div class="sy-hero">
     <div class="sy-stage ${is3 ? "is3d" : ""}" id="syStage">${is3 ? `${SM.err ? `<div class="note-box bad">${esc(SM.err)}</div>` : ""}<span class="of-3dbusy ${SM.viewer ? "" : "on"}"><span class="spin"></span></span>
         <div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move · numbers are hardpoints</div>
-        <div class="sy-3dbar"><button class="btn sm ghost" data-sycam="34">3/4</button><button class="btn sm ghost" data-sycam="top">Top</button><button class="btn sm ghost" data-sycam="under">Under</button><button class="btn sm ghost" data-sycam="side">Side</button><button class="btn sm ghost" data-sycam="front">Front</button>${SM.viewer?.anim ? `<button class="btn sm ${SM.viewer.anim.deployed ? "ghost" : ""}" data-syfold title="Play the game's own animation">${SM.viewer.anim.labels[SM.viewer.anim.deployed ? 0 : 1]}</button>` : ""}</div>`
+        <div class="sy-3dbar"><button class="btn sm ghost" data-sycam="34">3/4</button><button class="btn sm ghost" data-sycam="top">Top</button><button class="btn sm ghost" data-sycam="under">Under</button><button class="btn sm ghost" data-sycam="side">Side</button><button class="btn sm ghost" data-sycam="front">Front</button>${SM.viewer?.anim ? `<button class="btn sm ${SM.viewer.anim.deployed ? "ghost" : ""}" data-syfold title="Play the game's own animation">${SM.viewer.anim.labels[SM.viewer.anim.deployed ? 0 : 1]}</button>` : ""}${SM.viewer?.gear ? `<button class="btn sm ${SM.viewer.gear.down ? "" : "ghost"}" data-sygear title="Play the game's landing gear animation">${SM.viewer.gear.labels[SM.viewer.gear.down ? 1 : 0]}</button>` : ""}</div>`
       : `<img src="${pics(v)}" alt="" onerror="this.src='${m3url(`tex/ship.${id}.${v}.webp`)}'">`}</div>
     <div class="sy-heroside">${paintsOf(id).length ? `<label class="sy-paint"><span class="lbl">Paint</span><select class="inp" data-sypaint="${esc(id)}"><option value="">Stock</option>${paintsOf(id).map(p => `<option value="${esc(p.tag)}" ${p.tag === paintPick(id) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>` : ""}<div class="sy-thumbs">${thumbs}</div>
       <div class="sy-legend"><div class="lbl">Hardpoints <label class="sy-syschk"><input type="checkbox" data-sysys ${SM.sys ? "checked" : ""}> systems</label></div>${legend}</div>
@@ -622,7 +622,7 @@ async function mountShip(id){
     } catch(e){ SM.err = e.message || String(e); }
     SM.loading = false; slot.querySelector(".of-3dbusy")?.classList.remove("on");
     if (SM.err) return rr();
-    if (SM.viewer?.anim) setTimeout(rr, 0);                // show the Fold up / Unfold button
+    if (SM.viewer?.anim || SM.viewer?.gear) setTimeout(rr, 0);   // show the Fold up / Unfold and landing gear buttons
   }
   SM.viewer?.setHidden(hiddenPaths()); SM.viewer?.setSwaps?.(swapList());
   if (SM.viewer && SM.viewerPaint !== paintPick(id)){ SM.viewerPaint = paintPick(id); SM.viewer.setPaint?.(paintObj(id)); } SM.viewer?.setPins(true, SM.sys); SM.viewer?.highlight(SM.pin);
@@ -1031,6 +1031,7 @@ function onClick(e){
   const sv = t.closest("[data-syview]"); if (sv){ SM.view = sv.dataset.syview; return App.render(); }
   const sc = t.closest("[data-sycam]"); if (sc){ SM.viewer?.setView(sc.dataset.sycam); return; }
   if (t.closest("[data-syfold]")){ const v = SM.viewer; if (v?.anim){ v.deployed(!v.anim.deployed); App.render(); } return; }
+  if (t.closest("[data-sygear]")){ const v = SM.viewer; if (v?.gear){ v.gearDown(!v.gear.down); App.render(); } return; }
   const spn = t.closest("[data-sypin]"); if (spn){ if (SM.view !== "3d"){ SM.view = "3d"; App.render(); } return focusPin(spn.dataset.sypin); }
   if (t.dataset.sysys !== undefined){ SM.sys = t.checked; SM.viewer?.setPins(true, SM.sys); return App.render(); }
   const a = t.closest("[data-act]"); if (!a) return;

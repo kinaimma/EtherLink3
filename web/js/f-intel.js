@@ -142,7 +142,7 @@ function view(){
   const row = m => `<button class="it-row k-${m.kind} ${UI.focus === m.key ? "on" : ""}" data-itfocus="${esc(m.key)}"><i></i><span class="it-rt"><b>${esc(m.title)}</b>${m.item ? ` <span class="muted">${esc(m.item)}</span>` : ""}<em>${esc(m.where)}</em></span>${m.primary ? `<span class="it-pri">PRIMARY</span>` : ""}</button>`;
   h += `<div class="it-wrap">
     <div class="panel it-3d it-${UI.ext}"><div class="it-title"><div><div class="it-name">${esc(nameOf(S))}</div><div class="it-sub">${esc(maker(S))} · ${shoot ? "damage parts" : UI.ext === "ext" ? "exterior" : "internal layout"} · stock layout</div></div><div class="sp"></div>
-      ${["34", "top", "side", "front", "rear"].map(v => `<button class="btn ghost xs" data-itcam="${v}">${{"34": "3D", top: "Top", side: "Side", front: "Front", rear: "Aft"}[v]}</button>`).join("")}${M.viewer && M.viewerFor === S && M.viewer.anim ? `<button class="btn xs ${M.viewer.anim.deployed ? "ghost" : ""}" data-itfold>${M.viewer.anim.labels[M.viewer.anim.deployed ? 0 : 1]}</button>` : ""}</div>
+      ${["34", "top", "side", "front", "rear"].map(v => `<button class="btn ghost xs" data-itcam="${v}">${{"34": "3D", top: "Top", side: "Side", front: "Front", rear: "Aft"}[v]}</button>`).join("")}${M.viewer && M.viewerFor === S && M.viewer.anim ? `<button class="btn xs ${M.viewer.anim.deployed ? "ghost" : ""}" data-itfold>${M.viewer.anim.labels[M.viewer.anim.deployed ? 0 : 1]}</button>` : ""}${M.viewer && M.viewerFor === S && M.viewer.gear ? `<button class="btn xs ${M.viewer.gear.down ? "" : "ghost"}" data-itgear>${M.viewer.gear.labels[M.viewer.gear.down ? 1 : 0]}</button>` : ""}</div>
       <div class="it-stage" id="itStage"><span class="of-3dbusy ${M.viewer && M.viewerFor === S ? "" : "on"}"><span class="spin"></span></span><div class="it-scan"></div><div class="it-tip" id="itTip"></div></div>
       ${shoot ? `<div class="it-legend">${TIERS.map(t => `<span><i class="t-${t}"></i>${TIER[t][0]}</span>`).join("")}<span class="muted">Click a part to isolate it</span></div>` : `<div class="it-legend"><span><i class="k-power"></i>Power plant</span><span><i class="k-quantum"></i>Quantum drive</span><span><i class="k-shield"></i>Shields</span><span><i class="k-cooler"></i>Coolers</span><span><i class="k-radar"></i>Radar</span><span><i class="k-door"></i>Ways in</span></div>`}
     </div>
@@ -217,6 +217,7 @@ function onClick(e){
   if ((el = q("[data-itfocus]"))){ const k = el.dataset.itfocus; UI.focus = UI.focus === k ? null : k; return App.render(); }
   if ((el = q("[data-itcam]"))) return M.viewer?.setView(el.dataset.itcam);
   if (q("[data-itfold]")){ const v = M.viewer; if (v?.anim){ v.deployed(!v.anim.deployed); App.render(); } return; }
+  if (q("[data-itgear]")){ const v = M.viewer; if (v?.gear){ v.gearDown(!v.gear.down); App.render(); } return; }
   if (UI.open && !q(".it-search") && !q(".it-cards") && !window.ShipCards){ UI.open = false; App.render(); }
 }
 const reRender = debounce(() => { App.render(); const i = document.getElementById("itQ"); if (i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 120);

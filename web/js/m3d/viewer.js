@@ -366,7 +366,7 @@ export async function createShipViewer(host, id, opts = {}){
   }
   opts.onBusy?.(true);
   const hull = await build(doc.ship); if (hull) root.add(hull);
-  if (hull && doc.ship.anim) hull.geometry = hull.geometry.clone();   // its own copy: the deploy animation moves vertices (the cache is shared)
+  if (hull && (doc.ship.anim || doc.ship.gear)) hull.geometry = hull.geometry.clone();   // its own copy: the deploy / gear animations move vertices (the cache is shared)
   const sameJSON = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
   await Promise.all(doc.parts.map(async it => { const m = await build(Object.assign({}, it)); if (m){ m.userData.path = it.path; m.userData.mesh = it.mesh; root.add(m); parts.push(m); } }));
   /* rigged parts (skin_parts.py: Hull C struts, walkway) bend during Fold / Unfold: this viewer's own copy of each such mesh, shared by
@@ -558,32 +558,25 @@ export async function createShipViewer(host, id, opts = {}){
   let animT = 1, animTo = 1, animPrev = 0, AV = null;
   function animPrep(){
     if (AV || !AN || !hull) return AV;
-    const G = hull.geometry, nodes = doc.ship.nodes || [], I = G.index, by = new Map();
-    const seen = new Uint8Array(G.attributes.position.count);
-    doc.ship.groups.forEach(([first, count], k) => { const n = nodes[k]; if (n == null || !AN.nodes[n]) return;
-      let L = by.get(n); if (!L){ L = []; by.set(n, L); }
-      for (let i = first; i < first + count; i++){ const v = I.getX(i); if (!seen[v]){ seen[v] = 1; L.push(v); } } });
-    AV = {verts: [...by].map(([n, L]) => [AN.nodes[n], Uint32Array.from(L)]), pos: G.attributes.position.array.slice(), nrm: G.attributes.normal ? G.attributes.normal.array.slice() : null,
+    const G = hull.geometry;
+    AV = {verts: hullRuns(AN.nodes), pos: G.attributes.position.array.slice(), nrm: G.attributes.normal ? G.attributes.normal.array.slice() : null,
       parts: parts.map(m => [m, m.matrix.clone(), AN.nodes[doc.parts.find(p => p.path === m.userData.path)?.anchor]]).filter(x => x[2]),
-      skins: Object.entries(SKN).map(([mid, S]) => { const g = parts.find(m => m.userData.mesh === mid)?.geometry; if (!g) return null;
-        return {S, g, pos: g.attributes.position.array.slice(), nrm: g.attributes.normal ? g.attributes.normal.array.slice() : null}; }).filter(Boolean)};
+      skins: skinRuns(S => S.tl !== "gear")};
     return AV;
   }
-  const _D = new Float32Array(12), _M = new THREE.Matrix4();
-  function animApply(t){
-    const A = animPrep(); if (!A) return;
-    const F = AN.frames, f = Math.max(0, Math.min(1, t)) * (F - 1), i0 = Math.floor(f), i1 = Math.min(F - 1, i0 + 1), u = f - i0;
-    const D = arr => { for (let j = 0; j < 12; j++) _D[j] = arr[i0 * 12 + j] * (1 - u) + arr[i1 * 12 + j] * u; return _D; };
-    const P = hull.geometry.attributes.position, N = hull.geometry.attributes.normal, pa = P.array, na = N && N.array;
-    for (const [arr, vs] of A.verts){
-      const d = D(arr);
-      for (let k = 0; k < vs.length; k++){ const o = vs[k] * 3, x = A.pos[o], y = A.pos[o + 1], z = A.pos[o + 2];
-        pa[o] = d[0] * x + d[1] * y + d[2] * z + d[3]; pa[o + 1] = d[4] * x + d[5] * y + d[6] * z + d[7]; pa[o + 2] = d[8] * x + d[9] * y + d[10] * z + d[11];
-        if (na && A.nrm){ const a = A.nrm[o], b = A.nrm[o + 1], c = A.nrm[o + 2]; na[o] = d[0] * a + d[1] * b + d[2] * c; na[o + 1] = d[4] * a + d[5] * b + d[6] * c; na[o + 2] = d[8] * a + d[9] * b + d[10] * c; } }
-    }
-    P.needsUpdate = true; if (N) N.needsUpdate = true; hull.geometry.computeBoundingSphere();
-    for (const [m, base, arr] of A.parts){ const d = D(arr); _M.set(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11], 0, 0, 0, 1); m.matrix.multiplyMatrices(_M, base); }
-    for (const K of A.skins){                                                  // rigged parts: each main bone's run of vertices, in the part's own space
+  function skinRuns(want){                                                   // rigged parts' own copies, with their rest positions
+    return Object.entries(SKN).filter(([, S]) => want(S)).map(([mid, S]) => { const g = parts.find(m => m.userData.mesh === mid)?.geometry; if (!g) return null;
+      return {S, g, pos: g.attributes.position.array.slice(), nrm: g.attributes.normal ? g.attributes.normal.array.slice() : null}; }).filter(Boolean);
+  }
+  function hullRuns(nodeMap, skip){                                          // hull vertices of each moving node (one owner per vertex)
+    const G = hull.geometry, nodes = doc.ship.nodes || [], I = G.index, by = new Map(), seen = new Uint8Array(G.attributes.position.count);
+    doc.ship.groups.forEach(([first, count], k) => { const n = nodes[k]; if (n == null || !nodeMap[n] || (skip && skip[n])) return;
+      let L = by.get(n); if (!L){ L = []; by.set(n, L); }
+      for (let i = first; i < first + count; i++){ const v = I.getX(i); if (!seen[v]){ seen[v] = 1; L.push(v); } } });
+    return [...by].map(([n, L]) => [nodeMap[n], Uint32Array.from(L)]);
+  }
+  function applySkins(list, t){                                              // rigged parts: each main bone's run of vertices, in the part's own space
+    for (const K of list){
       const [s0, s1] = K.S.span || [0, 1], tt = Math.max(0, Math.min(1, (Math.max(0, Math.min(1, t)) - s0) / Math.max(1e-6, s1 - s0)));
       const SF = K.S.frames, sf = tt * (SF - 1), j0 = Math.floor(sf), j1 = Math.min(SF - 1, j0 + 1), su = sf - j0;
       const P2 = K.g.attributes.position, N2 = K.g.attributes.normal, qa = P2.array, qn = N2 && N2.array;
@@ -595,6 +588,25 @@ export async function createShipViewer(host, id, opts = {}){
       }
       P2.needsUpdate = true; if (N2) N2.needsUpdate = true; K.g.computeBoundingSphere();
     }
+  }
+  function applyHull(runs, base, D){
+    const P = hull.geometry.attributes.position, N = hull.geometry.attributes.normal, pa = P.array, na = N && N.array;
+    for (const [arr, vs] of runs){
+      const d = D(arr);
+      for (let k = 0; k < vs.length; k++){ const o = vs[k] * 3, x = base.pos[o], y = base.pos[o + 1], z = base.pos[o + 2];
+        pa[o] = d[0] * x + d[1] * y + d[2] * z + d[3]; pa[o + 1] = d[4] * x + d[5] * y + d[6] * z + d[7]; pa[o + 2] = d[8] * x + d[9] * y + d[10] * z + d[11];
+        if (na && base.nrm){ const a = base.nrm[o], b = base.nrm[o + 1], c = base.nrm[o + 2]; na[o] = d[0] * a + d[1] * b + d[2] * c; na[o + 1] = d[4] * a + d[5] * b + d[6] * c; na[o + 2] = d[8] * a + d[9] * b + d[10] * c; } }
+    }
+    P.needsUpdate = true; if (N) N.needsUpdate = true; hull.geometry.computeBoundingSphere();
+  }
+  const _D = new Float32Array(12), _M = new THREE.Matrix4();
+  function animApply(t){
+    const A = animPrep(); if (!A) return;
+    const F = AN.frames, f = Math.max(0, Math.min(1, t)) * (F - 1), i0 = Math.floor(f), i1 = Math.min(F - 1, i0 + 1), u = f - i0;
+    const D = arr => { for (let j = 0; j < 12; j++) _D[j] = arr[i0 * 12 + j] * (1 - u) + arr[i1 * 12 + j] * u; return _D; };
+    applyHull(A.verts, A, D);
+    for (const [m, base, arr] of A.parts){ const d = D(arr); _M.set(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11], 0, 0, 0, 1); m.matrix.multiplyMatrices(_M, base); }
+    applySkins(A.skins, t);
     if (edgesBuilt){ holoRoot.clear(); edgesBuilt = false; }                  // outlines are rebuilt for the new pose when it settles
     if (occl){ root.remove(occl); occl = null; }
     dirty = true;
@@ -605,6 +617,35 @@ export async function createShipViewer(host, id, opts = {}){
     animT = animTo > animT ? Math.min(animTo, animT + dt / 3) : Math.max(animTo, animT - dt / 3);     // about 3 s end to end
     animApply(animT);
     if (animT === animTo){ animPrev = 0; if (holoMode !== "solid"){ buildEdges(); occluder(holoMode === "holo"); } opts.onAnim?.(animT); }
+  }
+  /* ---- landing gear (gear_parts.py): its own timeline, t = 0 retracted (as built, in flight) → 1 deployed. Gear rigs bend per
+     bone (ship.skin entries with tl "gear"); the hull's gear doors move per node, D(t) = W(t)·W(0)⁻¹. Nodes the deploy animation
+     owns are left to it, and the gear parts ride their anchor with Fold / Unfold like any other part. */
+  const GR = doc.ship.gear || null;
+  let gearT = 0, gearTo = 0, gearPrev = 0, GRV = null;
+  function gearPrep(){
+    if (GRV || !GR) return GRV;
+    const G = hull?.geometry;
+    GRV = {verts: hull ? hullRuns(GR.nodes || {}, AN && AN.nodes) : [], pos: G ? G.attributes.position.array.slice() : null, nrm: G?.attributes.normal ? G.attributes.normal.array.slice() : null,
+      skins: skinRuns(S => S.tl === "gear")};
+    return GRV;
+  }
+  function gearApply(t){
+    const A = gearPrep(); if (!A) return;
+    const F = GR.frames, f = Math.max(0, Math.min(1, t)) * (F - 1), i0 = Math.floor(f), i1 = Math.min(F - 1, i0 + 1), u = f - i0;
+    if (hull && A.verts.length) applyHull(A.verts, A, arr => { for (let j = 0; j < 12; j++) _D[j] = arr[i0 * 12 + j] * (1 - u) + arr[i1 * 12 + j] * u; return _D; });
+    applySkins(A.skins, t);
+    if (edgesBuilt){ holoRoot.clear(); edgesBuilt = false; }
+    if (occl){ root.remove(occl); occl = null; }
+    dirty = true;
+  }
+  function gearStep(now){
+    if (gearT === gearTo) return;
+    const dt = gearPrev ? (now - gearPrev) / 1000 : 0; gearPrev = now;
+    const span = Math.max(1.5, Math.min(5, GR.len || 3));                       // the game's own clip length, within reason
+    gearT = gearTo > gearT ? Math.min(gearTo, gearT + dt / span) : Math.max(gearTo, gearT - dt / span);
+    gearApply(gearT);
+    if (gearT === gearTo){ gearPrev = 0; if (holoMode !== "solid"){ buildEdges(); occluder(holoMode === "holo"); } opts.onGear?.(gearT); }
   }
   const markLayer = document.createElement("div"); markLayer.className = "m3d-marks"; host.appendChild(markLayer);
   const markRoot = new THREE.Group(); root.add(markRoot); const marks = []; const MCOL = {power: 0xff5a4a, quantum: 0xffb03a, shield: 0x6fb8ff, cooler: 0x7ef0ff, radar: 0xc99bff,
@@ -644,7 +685,7 @@ export async function createShipViewer(host, id, opts = {}){
   (function loop(t = 0){ if (!alive) return; requestAnimationFrame(loop);
     const anim = (holoMode !== "solid" || marks.some(k => k.ring)) && t - lastT > 33;     // hologram shimmer and pulsing rings at ~30 fps
     if (anim){ lastT = t; holoU.uTime.value = t / 1000; dirty = true; }
-    animStep(t);
+    animStep(t); gearStep(t);
     if (controls.update() || dirty){ renderer.render(scene, camera); placePins(); placeMarks(t / 1000); dirty = false; } })();
   opts.onBusy?.(false);
   return {
@@ -762,6 +803,9 @@ export async function createShipViewer(host, id, opts = {}){
     /* deploy animation: null, or {name}; deployed(true) unfolds (the built pose), deployed(false) folds up */
     get anim(){ return AN ? {name: AN.name, deployed: animTo === 1, labels: AN.labels || ["Fold up", "Unfold"]} : null; },   // labels: [go to the other end, back to the built pose]
     deployed(on){ if (!AN) return; animTo = on ? 1 : 0; animPrev = 0; dirty = true; },
+    /* landing gear: null, or {down, labels: [deploy, retract]}; gearDown(true) lowers it, gearDown(false) raises it (as built) */
+    get gear(){ return GR ? {down: gearTo === 1, labels: GR.labels || ["Deploy gear", "Retract gear"]} : null; },
+    gearDown(on){ if (!GR) return; gearTo = on ? 1 : 0; gearPrev = 0; dirty = true; },
     get groupCount(){ return hull ? hull.geometry.groups.length : 0; },
     get el(){ return renderer.domElement; },
     dispose(){ alive = false; ro.disconnect(); controls.dispose(); renderer.dispose(); renderer.domElement.remove(); pinLayer.remove(); markLayer.remove(); },
