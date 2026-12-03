@@ -11,7 +11,7 @@ import (
 func TestFleetHostJoinSync(t *testing.T) {
 	h := newFleet()
 	h.setMe(json.RawMessage(`{"ship":"Cutlass Black","uec_balance":123456,"vitals":{"health":90}}`), "Host")
-	if err := h.host(0, "Test fleet", "Host"); err != nil {
+	if err := h.host(0, "Test fleet", "Host", false); err != nil {
 		t.Fatal(err)
 	}
 	defer h.stop()
@@ -64,7 +64,7 @@ func TestFleetHostJoinSync(t *testing.T) {
 
 func TestFleetRateLimit(t *testing.T) {
 	h := newFleet()
-	if err := h.host(0, "", "Host"); err != nil {
+	if err := h.host(0, "", "Host", false); err != nil {
 		t.Fatal(err)
 	}
 	defer h.stop()

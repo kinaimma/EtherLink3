@@ -2150,6 +2150,9 @@ body.no-termfx .sm-holo{background:radial-gradient(ellipse at 50% 50%,transparen
 .fl-code b{font:700 26px/1 var(--mono,monospace);letter-spacing:.18em;color:#fff;padding:6px 12px;border:1px solid rgba(var(--acc-rgb),.5);border-radius:6px;background:rgba(var(--acc-rgb),.08)}
 .fl-addr{display:flex;flex-direction:column;gap:3px;font-size:12.5px}
 .fl-addr code{font-size:12.5px;color:#fff}
+.fl-addr{max-width:560px}.fl-addr>span{line-height:1.5}
+.fl-ok{color:#7dff9a}
+.spin.sm{width:10px;height:10px;border-width:1.5px;margin-right:4px}
 .fl-wrap{display:grid;grid-template-columns:330px minmax(0,1fr) 340px;gap:14px;margin-top:12px;align-items:start}
 @media (max-width:1400px){.fl-wrap{grid-template-columns:300px minmax(0,1fr)}.fl-side{grid-column:1 / -1;display:grid!important;grid-template-columns:1fr 1fr 1fr}}
 .fl-roster{display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 230px);overflow:auto;padding-right:2px}

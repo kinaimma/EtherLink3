@@ -5,9 +5,14 @@ package main
 // One player hosts: their app opens a small HTTPS server on a TCP port (default
 // 47650) with a throwaway self-signed certificate, and shows a 6-digit join code.
 // The others join with the host's address (IP or domain, port optional) and the
-// code. Every member then posts its own status to the host about once a second
-// and gets everyone's back in the reply, so only the host needs a reachable port
-// (port-forward it, or use a LAN / VPN such as Tailscale, ZeroTier or Radmin).
+// code. Each member then keeps one encrypted connection open to the host
+// (fleet_live.go): it sends its status when it changes, and the host pushes only
+// what changed (a member's status, a join, a leave, log lines) to everyone. Members
+// never talk to each other, so only the host needs a reachable port. The host's app
+// can open that port on the router by itself (UPnP / NAT-PMP / PCP, portmap.go);
+// otherwise port-forward it, or use a LAN / VPN such as Tailscale, ZeroTier or Radmin.
+// Hosts on an older version only have the 1-second /fleet/sync poll; members fall
+// back to it, and this host still answers it for older members.
 //
 // Security, plainly:
 //   - Traffic is TLS-encrypted, so nobody listening on the way can read it.
@@ -21,7 +26,7 @@ package main
 //     and drops any aUEC balance field, whatever sent it.
 //
 // Local API (the app window, behind the usual token): GET /api/fleet for the state,
-// POST /api/fleet {action: host|join|leave|me|kick|newcode|publicip}.
+// POST /api/fleet {action: host|join|leave|me|kick|newcode|publicip|portmap|portmapoff}.
 
 import (
 	"bytes"
@@ -74,6 +79,7 @@ type fleetEvent struct {
 	At   int64  `json:"at"`
 	Kind string `json:"kind"` // join | leave | lost | back | kick | info
 	Text string `json:"text"`
+	seq  int64
 }
 
 type fleetFail struct {
@@ -103,6 +109,9 @@ type fleet struct {
 	members map[string]*fleetMember
 	fails   map[string]*fleetFail
 	selfID  string
+	lives   map[string]*liveConn // member id → its open live connection
+	evSeq   int64
+	pm      *portMapper
 
 	// both
 	me     json.RawMessage
@@ -119,9 +128,12 @@ type fleet struct {
 	lastErr string
 	lastOK  int64
 	quit    chan struct{}
+	link    string // live | poll: how this member talks to the host
+	skew    int64  // member: local clock minus the host's, ms
+	meWake  chan struct{}
 }
 
-func newFleet() *fleet { return &fleet{} }
+func newFleet() *fleet { return &fleet{meWake: make(chan struct{}, 1)} }
 
 func nowMs() int64 { return time.Now().UnixMilli() }
 
@@ -195,10 +207,23 @@ func sanitizeStatus(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
+// event adds a log line (call with f.mu held) and wakes the live connections to send it.
 func (f *fleet) event(kind, text string) {
-	f.events = append(f.events, fleetEvent{At: nowMs(), Kind: kind, Text: text})
+	f.evSeq++
+	f.events = append(f.events, fleetEvent{At: nowMs(), Kind: kind, Text: text, seq: f.evSeq})
 	if len(f.events) > 60 {
 		f.events = f.events[len(f.events)-60:]
+	}
+	for _, lc := range f.lives {
+		lc.poke()
+	}
+}
+
+// touchLocked marks a member as changed (or gone) for every live connection (call with f.mu held).
+func (f *fleet) touchLocked(id string) {
+	for _, lc := range f.lives {
+		lc.dirty[id] = true
+		lc.poke()
 	}
 }
 
@@ -226,7 +251,7 @@ func selfSigned() (tls.Certificate, string, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, hex.EncodeToString(sum[:])[:16], nil
 }
 
-func (f *fleet) host(port int, fleetName, myName string) error {
+func (f *fleet) host(port int, fleetName, myName string, autoPort bool) error {
 	f.stop()
 	if port <= 0 || port > 65535 {
 		port = fleetDefaultPort
@@ -243,6 +268,7 @@ func (f *fleet) host(port int, fleetName, myName string) error {
 	mux.HandleFunc("/fleet/join", f.srvJoin)
 	mux.HandleFunc("/fleet/sync", f.srvSync)
 	mux.HandleFunc("/fleet/leave", f.srvLeave)
+	mux.HandleFunc("/fleet/live", f.srvLive)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10,
 		ErrorLog: nil}
 	f.mu.Lock()
@@ -253,6 +279,7 @@ func (f *fleet) host(port int, fleetName, myName string) error {
 	f.code = fleetCode()
 	f.members = map[string]*fleetMember{}
 	f.fails = map[string]*fleetFail{}
+	f.lives = map[string]*liveConn{}
 	f.selfID = randHex(6)
 	f.meName = cleanName(myName)
 	f.members[f.selfID] = &fleetMember{ID: f.selfID, Name: f.meName, Host: true, Status: f.me, Seen: nowMs(), Joined: nowMs()}
@@ -263,6 +290,9 @@ func (f *fleet) host(port int, fleetName, myName string) error {
 	f.mu.Unlock()
 	go func() { _ = srv.Serve(ln) }()
 	go f.janitor(quit)
+	if autoPort {
+		f.startPortMap()
+	}
 	return nil
 }
 
@@ -284,9 +314,11 @@ func (f *fleet) janitor(quit chan struct{}) {
 			age := now.Sub(time.UnixMilli(m.Seen))
 			if age > fleetDropAfter {
 				delete(f.members, id)
+				f.touchLocked(id)
 				f.event("leave", m.Name+" dropped (no contact)")
 			} else if age > fleetLostAfter && !m.Lost {
 				m.Lost = true
+				f.touchLocked(id)
 				f.event("lost", "Lost contact with "+m.Name)
 			}
 		}
@@ -393,6 +425,7 @@ func (f *fleet) srvJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	m := &fleetMember{ID: randHex(6), Name: name, Status: sanitizeStatus(req.Status), Seen: nowMs(), Joined: nowMs(), token: randHex(16), ip: ip}
 	f.members[m.ID] = m
+	f.touchLocked(m.ID)
 	f.event("join", name+" joined")
 	writeJSONTo(w, http.StatusOK, map[string]any{"id": m.ID, "token": m.token, "fleet": f.viewLocked(m.ID)})
 }
@@ -424,14 +457,7 @@ func (f *fleet) srvSync(w http.ResponseWriter, r *http.Request) {
 		writeJSONTo(w, http.StatusUnauthorized, map[string]string{"error": "Not in this fleet."})
 		return
 	}
-	if st := sanitizeStatus(req.Status); st != nil {
-		m.Status = st
-	}
-	m.Seen = nowMs()
-	if m.Lost {
-		m.Lost = false
-		f.event("back", m.Name+" is back")
-	}
+	f.memberUpdateLocked(m, sanitizeStatus(req.Status))
 	v := f.viewLocked(m.ID)
 	f.mu.Unlock()
 	writeJSONTo(w, http.StatusOK, v) // sent outside the lock: a slow member can't hold up the host's app or the others
@@ -449,7 +475,12 @@ func (f *fleet) srvLeave(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	if m := f.memberByToken(req.Token); m != nil {
 		delete(f.members, m.ID)
+		f.touchLocked(m.ID)
 		f.event("leave", m.Name+" left")
+		if lc := f.lives[m.ID]; lc != nil {
+			lc.bye = "left"
+			lc.poke()
+		}
 	}
 	writeJSONTo(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -471,32 +502,38 @@ func normAddr(a string) (string, error) {
 
 func (f *fleet) newClient() *http.Client {
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true, // self-signed: checked by the pin below instead
-			MinVersion:         tls.VersionTLS12,
-			VerifyConnection: func(cs tls.ConnectionState) error {
-				if len(cs.PeerCertificates) == 0 {
-					return errors.New("no certificate")
-				}
-				sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				if f.pin == nil {
-					f.pin = sum[:]
-					return nil
-				}
-				if !bytes.Equal(f.pin, sum[:]) {
-					return errors.New("the host's certificate changed")
-				}
-				return nil
-			},
-		},
+		TLSClientConfig:     f.tlsConf(),
 		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 5 * time.Second,
 		MaxIdleConns:        2,
 		IdleConnTimeout:     30 * time.Second,
 	}
 	return &http.Client{Transport: tr, Timeout: 8 * time.Second}
+}
+
+// tlsConf: the host's certificate is self-signed, so it's checked against the one
+// remembered on joining (the pin) instead of a certificate authority.
+func (f *fleet) tlsConf() *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: true, // self-signed: checked by the pin below instead
+		MinVersion:         tls.VersionTLS12,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("no certificate")
+			}
+			sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.pin == nil {
+				f.pin = sum[:]
+				return nil
+			}
+			if !bytes.Equal(f.pin, sum[:]) {
+				return errors.New("the host's certificate changed")
+			}
+			return nil
+		},
+	}
 }
 
 func (f *fleet) post(path string, body any, out any) (int, error) {
@@ -537,7 +574,7 @@ func (f *fleet) join(addr, code, myName string) error {
 		return err
 	}
 	f.mu.Lock()
-	f.mode, f.addr, f.pin, f.state, f.lastErr, f.events, f.view = "member", a, nil, "connecting", "", nil, nil
+	f.mode, f.addr, f.pin, f.state, f.lastErr, f.events, f.view, f.link, f.skew = "member", a, nil, "connecting", "", nil, nil, "", 0
 	f.meName = cleanName(myName)
 	f.client = f.newClient()
 	me := f.me
@@ -579,13 +616,49 @@ func friendlyNetErr(err error) string {
 	return s
 }
 
+// memberLoop keeps the member connected: a live connection when the host has one
+// (fleet_live.go), else the old once-a-second poll. Lost connections are retried
+// every 1–5 s until the member leaves or the host says it's over.
 func (f *fleet) memberLoop(quit chan struct{}) {
-	wait := time.Second
+	wait := time.Duration(0)
+	poll := false
 	for {
 		select {
 		case <-quit:
 			return
 		case <-time.After(wait):
+		}
+		if !poll {
+			code, err := f.liveSession(quit)
+			f.mu.Lock()
+			if f.quit != quit {
+				f.mu.Unlock()
+				return
+			}
+			switch {
+			case code == http.StatusNotFound || code == http.StatusMethodNotAllowed: // an older host: poll instead
+				poll, wait = true, 0
+				f.link = "poll"
+			case code == http.StatusUnauthorized || code == http.StatusGone || code == liveBye:
+				f.state = "removed"
+				if f.lastErr == "" {
+					f.lastErr = "The host closed the fleet or removed you."
+				}
+				f.mu.Unlock()
+				return
+			default:
+				if f.state == "live" {
+					f.event("lost", "Lost contact with the host")
+				}
+				f.state, f.lastErr = "reconnecting", friendlyNetErr(err)
+				if wait < time.Second {
+					wait = time.Second
+				} else if wait < 5*time.Second {
+					wait += time.Second
+				}
+			}
+			f.mu.Unlock()
+			continue
 		}
 		f.mu.Lock()
 		tok, me := f.token, f.me
@@ -602,7 +675,7 @@ func (f *fleet) memberLoop(quit chan struct{}) {
 			if f.state != "live" && f.state != "connecting" {
 				f.event("back", "Reconnected to the fleet")
 			}
-			f.view, f.state, f.lastErr, f.lastOK, f.name = &v, "live", "", nowMs(), v.Name
+			f.view, f.state, f.lastErr, f.lastOK, f.name, f.skew = &v, "live", "", nowMs(), v.Name, nowMs()-v.Now
 			wait = time.Second
 		case code == http.StatusUnauthorized || code == http.StatusGone:
 			f.state, f.lastErr = "removed", "The host closed the fleet or removed you."
@@ -625,14 +698,24 @@ func (f *fleet) memberLoop(quit chan struct{}) {
 
 func (f *fleet) stop() {
 	f.mu.Lock()
-	mode, srv, quit, tok, c, addr := f.mode, f.srv, f.quit, f.token, f.client, f.addr
-	f.mode, f.srv, f.quit, f.token, f.code, f.view, f.members, f.state = "", nil, nil, "", "", nil, nil, ""
+	mode, srv, quit, tok, c, addr, lives, pm := f.mode, f.srv, f.quit, f.token, f.client, f.addr, f.lives, f.pm
+	f.mode, f.srv, f.quit, f.token, f.code, f.view, f.members, f.state, f.lives, f.pm, f.link = "", nil, nil, "", "", nil, nil, "", nil, nil, ""
+	for _, lc := range lives { // hijacked connections outlive srv.Close: say goodbye and close them
+		lc.bye = "closed"
+		lc.poke()
+	}
 	f.mu.Unlock()
 	if quit != nil {
 		close(quit)
 	}
 	if srv != nil {
 		_ = srv.Close()
+	}
+	for _, lc := range lives {
+		lc.closeAfter(time.Second)
+	}
+	if pm != nil {
+		pm.stop() // removes the router's port mapping (bounded wait)
 	}
 	if mode == "member" && tok != "" { // tell the host, best effort, without holding up the app
 		done := make(chan struct{})
@@ -687,22 +770,33 @@ func (f *fleet) setMe(status json.RawMessage, name string) {
 	st := sanitizeStatus(status)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	changed := !bytes.Equal(f.me, st)
 	f.me = st
 	if name != "" {
 		f.meName = cleanName(name)
 	}
 	if f.mode == "host" {
 		if m := f.members[f.selfID]; m != nil {
-			m.Status, m.Seen = st, nowMs()
-			if name != "" {
-				m.Name = f.meName
+			m.Seen = nowMs()
+			if changed || (name != "" && m.Name != f.meName) {
+				m.Status = st
+				if name != "" {
+					m.Name = f.meName
+				}
+				f.touchLocked(f.selfID)
 			}
+		}
+	} else if changed {
+		select { // the live connection sends it
+		case f.meWake <- struct{}{}:
+		default:
 		}
 	}
 }
 
 func (f *fleet) snapshot() map[string]any {
 	addrs := lanAddrs() // before taking the fleet lock
+	v6 := lanAddrs6()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string]any{"mode": f.mode, "name": f.name, "now": nowMs()}
@@ -712,15 +806,26 @@ func (f *fleet) snapshot() map[string]any {
 		out["port"] = f.port
 		out["addrs"] = addrs
 		out["fingerprint"] = f.fp
+		out["ipv6"] = v6
+		if f.pm != nil {
+			out["portmap"] = f.pm.info()
+		}
 		out["fleet"] = f.viewLocked(f.selfID)
 	case "member":
 		out["addr"] = f.addr
 		out["state"] = f.state
 		out["error"] = f.lastErr
 		out["lastOK"] = f.lastOK
+		out["link"] = f.link
 		if f.view != nil {
 			v := *f.view
+			v.Members = make([]*fleetMember, len(f.view.Members)) // copies: live updates change them after we unlock
+			for i, m := range f.view.Members {
+				c := *m
+				v.Members[i] = &c
+			}
 			v.Events = append(append([]fleetEvent(nil), f.view.Events...), f.events...)
+			v.Now = nowMs() - f.skew // the host's clock, so "seen" ages are right
 			out["fleet"] = &v
 		}
 	default:
@@ -736,7 +841,12 @@ func (f *fleet) kick(id string) {
 	defer f.mu.Unlock()
 	if m := f.members[id]; f.mode == "host" && m != nil && !m.Host {
 		delete(f.members, id)
+		f.touchLocked(id)
 		f.event("kick", m.Name+" was removed")
+		if lc := f.lives[id]; lc != nil {
+			lc.bye = "removed"
+			lc.poke()
+		}
 	}
 }
 
@@ -778,6 +888,7 @@ func (f *fleet) handle(w http.ResponseWriter, r *http.Request) {
 		Code   string          `json:"code"`
 		ID     string          `json:"id"`
 		Status json.RawMessage `json:"status"`
+		Auto   *bool           `json:"autoport"` // host: open the port on the router (default yes)
 	}
 	if !readJSON(w, r, 4<<10+fleetStatusMax, &req) {
 		return
@@ -785,7 +896,22 @@ func (f *fleet) handle(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch req.Action {
 	case "host":
-		err = f.host(req.Port, req.Fleet, req.Name)
+		err = f.host(req.Port, req.Fleet, req.Name, req.Auto == nil || *req.Auto)
+	case "portmap": // (re)try opening the port on the router
+		f.mu.Lock()
+		hosting := f.mode == "host"
+		f.mu.Unlock()
+		if hosting {
+			f.startPortMap()
+		}
+	case "portmapoff":
+		f.mu.Lock()
+		pm := f.pm
+		f.pm = nil
+		f.mu.Unlock()
+		if pm != nil {
+			pm.stop()
+		}
 	case "join":
 		err = f.join(req.Addr, req.Code, req.Name)
 	case "leave":

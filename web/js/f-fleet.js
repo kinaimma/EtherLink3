@@ -5,7 +5,9 @@
    - What you send is built here, once a second, from what this app already reads: telemetry (when the game serves it:
      ship, hull, shield faces, vitals, location) and Game.log (system, planet or station, quantum target), plus what you
      set by hand (ship, status, a short note). Each part can be switched off. aUEC is never sent.
-   - The Star Map shows fleet members too (App.byId.fleet.positions()). */
+   - The Star Map shows fleet members too (App.byId.fleet.positions()).
+   - Hosting can open the port on the router by itself (UPnP / NAT-PMP / PCP, portmap.go); the address box says whether it
+     worked, whether the internet provider's shared address (CGNAT) blocks it, and whether the fleet answers from outside. */
 (() => {
 const UI = {view: "fleet", focus: null, confirmLeave: false};
 const F = {snap: null, err: "", busy: false, pubip: "", ships: null, viewer: null, host: null, vloading: false, lastSent: "", gl: null, te: null};
@@ -41,7 +43,8 @@ function myStatus(){
   const s = F.gl?.state || F.gl || {}, te = F.te, fr = te && (te.status === "live" || te.status === "stale") ? te.frame : null;
   const vs = fr?.vehicle?.state, act = fr?.actor || {}, vit = act.vitals || {}, ast = act.state || {};
   const g = x => x && x.max ? Math.max(0, Math.min(1, x.current / x.max)) : null;
-  const out = {v: 1, t: Date.now(), tag: cfg.tag, note: (cfg.note || "").slice(0, 80), src: fr ? "telemetry" : F.gl ? "gamelog" : "manual"};
+  /* no timestamp in here: the live link only sends my status when it changes, and the host stamps "seen" itself */
+  const out = {v: 1, tag: cfg.tag, note: (cfg.note || "").slice(0, 80), src: fr ? "telemetry" : F.gl ? "gamelog" : "manual"};
   if (cfg.share.ship){
     const tid = vs ? packId(vs.class_name) : "";
     const id = tid || cfg.ship || "";
@@ -91,7 +94,7 @@ async function loop(){
 function renderKey(){
   const s = F.snap; if (!s) return "none";
   const fl = s.fleet || {}, now = fl.now || Date.now();
-  return JSON.stringify([s.mode, s.state, s.error, s.code, s.port, (s.addrs || []).join(), F.pubip, F.err, F.busy, F.te?.status, !!F.gl?.state?.system,
+  return JSON.stringify([s.mode, s.state, s.error, s.code, s.port, (s.addrs || []).join(), (s.ipv6 || []).join(), s.portmap, s.link, F.pubip, F.err, F.busy, F.te?.status, !!F.gl?.state?.system,
     (fl.members || []).map(m => [m.id, m.name, m.lost, {...(m.status || {}), t: 0}, Math.floor((now - m.seen) / 5000)]), (fl.events || []).length, fl.events?.[fl.events.length - 1]?.at]);
 }
 /* ---------- views ---------- */
@@ -147,8 +150,9 @@ function viewSetup(){
       <p class="muted">Your app opens a fleet server and gives you a 6-digit code. Friends join with your address and the code.</p>
       <label class="fl-f"><span class="lbl">Fleet name</span><input class="inp" value="${esc(cfg.fleetName || "")}" placeholder="${esc(myName())}'s fleet" data-flfleet data-fkey="flfleet"></label>
       <label class="fl-f"><span class="lbl">Port (TCP)</span><input class="inp num" value="${cfg.port}" inputmode="numeric" data-flport data-fkey="flport"></label>
+      <label class="fl-chk"><input type="checkbox" data-flauto ${cfg.autoPort !== false ? "checked" : ""}><span><b>Open the port on my router automatically</b><i>Asks your router (UPnP / NAT-PMP / PCP) while you host, and closes it again when you stop.</i></span></label>
       <button class="btn" data-fl="host" ${F.busy ? "disabled" : ""}>Host a fleet</button>
-      <p class="hint">Friends outside your home network need this port forwarded to your PC on your router, or all of you on the same VPN (Tailscale, ZeroTier, Radmin). Windows may ask to let Ether Link through the firewall: allow it.</p></div>
+      <p class="hint">If your router won't open it, forward this port to your PC by hand, or all of you join the same VPN (Tailscale, ZeroTier, Radmin). Windows may ask to let Ether Link through the firewall: allow it.</p></div>
     <div class="panel fl-card"><div class="fl-ch">Join a fleet</div>
       <p class="muted">Ask the host for their address and code.</p>
       <label class="fl-f"><span class="lbl">Host address</span><input class="inp" value="${esc(cfg.addr || "")}" placeholder="203.0.113.7 or fleet.example.com:47650" data-fladdr data-fkey="fladdr"></label>
@@ -164,10 +168,9 @@ function viewFleet(){
   const live = list.filter(x => x.state !== "lost"), hulls = live.map(x => x.st.ship?.hull).filter(v => v != null), shields = live.map(x => x.st.ship?.shield).filter(v => v != null);
   const avg = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : null;
   let h = `<div class="fl-top panel">
-      <div><div class="fl-fname">${esc(fl.name || s.name || "Fleet")}</div><div class="fl-fsub">${s.mode === "host" ? "You're hosting" : "Connected to " + esc(s.addr || "")} · ${list.length} member${list.length === 1 ? "" : "s"}${s.mode === "member" && s.state !== "live" ? ` · <span class="fl-warn">${esc(s.state)}${s.error ? ": " + esc(s.error) : ""}</span>` : ""}</div></div>
+      <div><div class="fl-fname">${esc(fl.name || s.name || "Fleet")}</div><div class="fl-fsub">${s.mode === "host" ? "You're hosting" : "Connected to " + esc(s.addr || "")} · ${list.length} member${list.length === 1 ? "" : "s"}${s.mode === "member" && s.state !== "live" ? ` · <span class="fl-warn">${esc(s.state)}${s.error ? ": " + esc(s.error) : ""}</span>` : ""}${s.mode === "member" && s.link === "poll" && s.state === "live" ? ` · <span class="muted" title="The host's Ether Link is older: updates come once a second instead of instantly">host on an older version</span>` : ""}</div></div>
       ${s.mode === "host" ? `<div class="fl-code"><span class="lbl">Join code</span><b>${esc((s.code || "").replace(/(\d{3})(\d{3})/, "$1 $2"))}</b><button class="btn ghost xs" data-fl="copy">Copy invite</button><button class="btn ghost xs" data-fl="newcode" title="Members already in stay in">New code</button></div>
-        <div class="fl-addr"><span class="lbl">Your address</span><span>${(s.addrs || []).map(a => `<code>${esc(a)}:${s.port}</code>`).join(" ")} <span class="muted">(home network)</span></span>
-          <span>${F.pubip ? `<code>${esc(F.pubip)}:${s.port}</code> <span class="muted">(internet, needs the port forwarded)</span>` : `<button class="linkish" data-fl="pubip">Show my internet address</button>`}</span></div>` : ""}
+        ${addrH(s)}` : ""}
       <div class="sp"></div><button class="btn ghost sm" data-fl="leave">${UI.confirmLeave ? (s.mode === "host" ? "Close the fleet?" : "Leave?") : s.mode === "host" ? "Close fleet" : "Leave"}</button></div>`;
   const open = cfg.drawers || (cfg.drawers = {roster: true, me: false});
   h += `<div class="fl-stagewrap">
@@ -185,6 +188,30 @@ function viewFleet(){
   </div>`;
   setTimeout(() => mount(list), 0);
   return h;
+}
+/* where friends can reach the host: home network, internet (with the router port status), IPv6 */
+function inviteAddr(s){
+  const pm = s.portmap, pub = pm?.public || F.pubip;
+  if (pm?.state === "open" && !pm.cgnat && (pub || pm.extIP)) return `${pub || pm.extIP}:${pm.extPort || s.port}`;
+  if (pub) return `${pub}:${s.port}`;
+  return (s.addrs || [])[0] ? `${s.addrs[0]}:${s.port}` : `<your address>:${s.port}`;
+}
+function addrH(s){
+  const pm = s.portmap, pub = pm?.public || F.pubip;
+  const reach = r => r === "yes" ? `<span class="fl-ok">✓ answers from the internet</span>` : r === "checking" ? `<span class="muted">checking…</span>`
+    : r === "unknown" ? `<span class="muted" title="Your router doesn't let a PC reach itself through its internet address, so this can only be tested by a friend">can't test from inside your network: ask a friend to try</span>` : "";
+  let net;
+  if (!pm) net = `${pub ? `<code>${esc(pub)}:${s.port}</code> <span class="muted">(needs the port forwarded)</span> ` : `<button class="linkish" data-fl="pubip">Show my internet address</button> · `}<button class="linkish" data-fl="portmap">Open the port on my router</button>`;
+  else if (pm.state === "working") net = `<span class="muted"><span class="spin sm"></span> Opening the port on your router…</span>`;
+  else if (pm.state === "open" && pm.cgnat) net = `<span class="fl-warn">Your router opened the port, but your internet provider shares one address between many customers (CGNAT), so friends can't get in this way. Use a VPN (Tailscale, ZeroTier, Radmin) or let a friend host.</span>`;
+  else if (pm.state === "open") net = `<code>${esc(pub || pm.extIP)}:${pm.extPort || s.port}</code> <span class="muted">(opened on your router via ${esc(pm.method)})</span> ${reach(pm.reach)}`;
+  else net = `<span class="fl-warn" title="${esc(pm.tried || "")}">${esc(pm.error || "Couldn't open the port.")}</span> <button class="linkish" data-fl="portmap">Try again</button>
+    ${pub ? `<br><code>${esc(pub)}:${s.port}</code> <span class="muted">(if you forwarded the port yourself)</span> ${reach(pm.reach)}` : ""}`;
+  const v6 = (s.ipv6 || []).slice(0, 1).map(a => `<code>[${esc(a)}]:${s.port}</code>`).join(" ");
+  return `<div class="fl-addr"><span class="lbl">Your address</span>
+    <span>${(s.addrs || []).map(a => `<code>${esc(a)}:${s.port}</code>`).join(" ")} <span class="muted">(home network)</span></span>
+    <span>${net}</span>
+    ${v6 ? `<span>${v6} <span class="muted" title="Works when your friend has IPv6 too and your router lets the port in">(IPv6, may work without forwarding)</span></span>` : ""}</div>`;
 }
 function rosterRow(m, st, state, now, you, host){
   const t = TAG[st.tag] || TAG.ready, sh = st.ship, vit = st.vitals;
@@ -248,12 +275,13 @@ async function act(body){
 function onClick(e){
   const t = e.target, q = s => t.closest(s); let el;
   if ((el = q("[data-fl]"))){ const a = el.dataset.fl;
-    if (a === "host"){ cfg.port = Math.max(1024, Math.min(65535, +cfg.port || 47650)); App.saveSettings(); return act({action: "host", port: cfg.port, fleet: cfg.fleetName || "", name: myName()}); }
+    if (a === "host"){ cfg.port = Math.max(1024, Math.min(65535, +cfg.port || 47650)); App.saveSettings(); return act({action: "host", port: cfg.port, fleet: cfg.fleetName || "", name: myName(), autoport: cfg.autoPort !== false}); }
+    if (a === "portmap") return act({action: "portmap"});
     if (a === "join"){ const code = document.querySelector("[data-flcode]")?.value || ""; App.saveSettings(); return act({action: "join", addr: cfg.addr || "", code, name: myName()}); }
     if (a === "leave"){ if (!UI.confirmLeave){ UI.confirmLeave = true; setTimeout(() => { UI.confirmLeave = false; if (here()) App.render(); }, 3000); return App.render(); } drop(); return act({action: "leave"}); }
     if (a === "newcode") return act({action: "newcode"});
     if (a === "pubip"){ api({action: "publicip"}).then(r => { if (r.ip) F.pubip = r.ip; else App.toast(r.error || "Couldn't look it up", true); App.render(); }); return; }
-    if (a === "copy"){ const s = F.snap; const addr = F.pubip ? `${F.pubip}:${s.port}` : (s.addrs || [])[0] ? `${s.addrs[0]}:${s.port}` : `<your address>:${s.port}`;
+    if (a === "copy"){ const s = F.snap; const addr = inviteAddr(s);
       const txt = `Join my Ether Link fleet "${s.fleet?.name || s.name}": Fleet › Join › address ${addr} · code ${String(s.code).replace(/(\d{3})(\d{3})/, "$1 $2")}`;
       navigator.clipboard?.writeText(txt).then(() => App.toast("Invite copied"), () => App.toast(txt)); return; }
     if (a === "home") return F.viewer?.home();
@@ -280,6 +308,7 @@ function onChange(e){
   const t = e.target;
   if (t.dataset.flship !== undefined){ cfg.ship = t.value; App.saveSettings(); App.render(); }
   if (t.dataset.flshare !== undefined){ cfg.share[t.dataset.flshare] = t.checked; App.saveSettings(); App.render(); }
+  if (t.dataset.flauto !== undefined){ cfg.autoPort = t.checked; App.saveSettings(); }
 }
 
 App.register({
