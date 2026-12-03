@@ -432,7 +432,10 @@ func (f *fleet) srvSync(w http.ResponseWriter, r *http.Request) {
 		m.Lost = false
 		f.event("back", m.Name+" is back")
 	}
-	writeJSONTo(w, http.StatusOK, f.viewLocked(m.ID))
+	v := f.viewLocked(m.ID)
+	f.mu.Unlock()
+	writeJSONTo(w, http.StatusOK, v) // sent outside the lock: a slow member can't hold up the host's app or the others
+	f.mu.Lock()
 }
 
 func (f *fleet) srvLeave(w http.ResponseWriter, r *http.Request) {
@@ -645,8 +648,26 @@ func (f *fleet) stop() {
 	}
 }
 
+var lanCache struct {
+	sync.Mutex
+	at    time.Time
+	addrs []string
+}
+
+// lanAddrs is cached for 30 s: listing adapters on Windows can take a noticeable moment (VPN and virtual adapters),
+// and it used to run every second under the fleet lock, stalling the host's members.
 func lanAddrs() []string {
-	var out []string
+	lanCache.Lock()
+	defer lanCache.Unlock()
+	if time.Since(lanCache.at) < 30*time.Second && lanCache.addrs != nil {
+		return lanCache.addrs
+	}
+	lanCache.addrs, lanCache.at = lanAddrsNow(), time.Now()
+	return lanCache.addrs
+}
+
+func lanAddrsNow() []string {
+	out := []string{}
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
@@ -681,6 +702,7 @@ func (f *fleet) setMe(status json.RawMessage, name string) {
 }
 
 func (f *fleet) snapshot() map[string]any {
+	addrs := lanAddrs() // before taking the fleet lock
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string]any{"mode": f.mode, "name": f.name, "now": nowMs()}
@@ -688,7 +710,7 @@ func (f *fleet) snapshot() map[string]any {
 	case "host":
 		out["code"] = f.code
 		out["port"] = f.port
-		out["addrs"] = lanAddrs()
+		out["addrs"] = addrs
 		out["fingerprint"] = f.fp
 		out["fleet"] = f.viewLocked(f.selfID)
 	case "member":

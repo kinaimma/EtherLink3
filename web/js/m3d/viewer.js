@@ -797,18 +797,29 @@ export async function createFleetViewer(host, opts = {}){
     return g;
   }
   let userMoved = false;
+  /* Every ship keeps its spot: one you dragged keeps that spot (saved), and one placed automatically stays where it was put
+     when it arrived. Newcomers take the nearest free spot around the table instead of everyone being re-spread. */
   function layout(){
-    const list = [...slots.values()], n = list.length;
+    const list = [...slots.values()];
     const rad = s => Math.max(.7, (s.model?.userData.r || .6) * 1.1);
-    let R = 0;
-    if (n > 1){ const circ = list.reduce((a, s) => a + rad(s) * 2 + .9, 0); R = Math.max(circ / (Math.PI * 2), Math.max(...list.map(rad)) + .5); }
-    let ang = -Math.PI / 2;
-    const circ = list.reduce((a, s) => a + rad(s) * 2 + .9, 0) || 1;
-    list.forEach(s => { const span = (rad(s) * 2 + .9) / circ * Math.PI * 2, a = ang + span / 2; ang += span;
-      s.target = n <= 1 ? new THREE.Vector3() : new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R);
-      if (s.d?.pin && s !== drag?.s) s.target.set(s.d.pin[0], 0, s.d.pin[1]); });
+    const fixed = [];
+    for (const s of list){
+      if (s.d?.pin && s !== drag?.s){ s.target.set(s.d.pin[0], 0, s.d.pin[1]); s.placed = true; }
+      if (s.placed) fixed.push(s);
+    }
+    for (const s of list){
+      if (s.placed || !s.model) continue;                                   // wait for the model so its size is known
+      const r = rad(s), free = p => fixed.every(o => p.distanceTo(o.target) >= r + rad(o) + .6);
+      let spot = null;
+      for (let ring = 0; !spot && ring < 40; ring++){
+        const R = ring * 1.6; if (!ring){ const p = new THREE.Vector3(); if (free(p)) spot = p; continue; }
+        const steps = Math.max(6, Math.round(Math.PI * 2 * R / 1.6));
+        for (let i = 0; i < steps && !spot; i++){ const a = -Math.PI / 2 + i / steps * Math.PI * 2, p = new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R); if (free(p)) spot = p; }
+      }
+      s.target.copy(spot || new THREE.Vector3()); if (!s.pos.lengthSq()) s.pos.copy(s.target); s.placed = true; fixed.push(s);
+    }
     const reach = Math.max(0, ...list.map(s => s.target.length() + rad(s)));
-    const want = Math.max(4, R + Math.max(...list.map(rad), 1) + 1, reach + 1);
+    const want = Math.max(4, reach + 1);
     if (Math.abs(want - tableR) > .3){ buildTable(want); if (!userMoved) home(); }
   }
   let seq = 0;
@@ -835,7 +846,9 @@ export async function createFleetViewer(host, opts = {}){
       s.d = d;
       const col = HOLO_COL[d.state] || HOLO_COL.ok;
       s.mat.uniforms.uColor.value.set(col); s.ring.material.color.set(col); s.beam.material.color.set(col);
-      s.arcs?.removeFromParent(); s.arcs = d.faces?.length ? arcs(d.faces, 1, col) : null; if (s.arcs && s.model) s.arcs.children.forEach(m => m.scale.setScalar(Math.max(.6, (s.model.userData.r || 1) * 1.05))); if (s.arcs){ s.arcs.position.y = .03; s.group.add(s.arcs); }
+      const fk = (d.faces || []).map(x => Math.round(x * 20)).join(",") + "|" + col;          // rebuild the shield arcs only when they change
+      if (fk !== s.fk){ s.fk = fk; if (s.arcs){ s.arcs.removeFromParent(); s.arcs.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); } s.arcs = d.faces?.length ? arcs(d.faces, 1, col) : null; }
+      else if (s.arcs) s.arcs.removeFromParent(); if (s.arcs && s.model) s.arcs.children.forEach(m => m.scale.setScalar(Math.max(.6, (s.model.userData.r || 1) * 1.05))); if (s.arcs){ s.arcs.position.y = .03; s.group.add(s.arcs); }
       if (s.model) placeModel(s);
       const pct = v => v == null ? "" : Math.round(v * 100) + "%";
       s.el.className = `fl-tag st-${d.state}${opts.focus === d.key ? " on" : ""}`;
@@ -870,7 +883,6 @@ export async function createFleetViewer(host, opts = {}){
       s.pos.lerp(s.target, ease); s.group.position.copy(s.pos);
       s.mat.uniforms.uTime.value = now;
       if (s.model && s.fly) s.model.position.y = (s.model.position.y * 0 + (s.model.userData.r * .55 + .5)) + Math.sin(now * 1.3 + s.pos.x) * .06;
-      if (s.model) s.model.rotation.y = s.d?.state === "lost" ? s.model.rotation.y : s.model.rotation.y + .0025;
       s.ring.material.opacity = s.d?.state === "crit" ? .35 + .4 * (0.5 + 0.5 * Math.sin(now * 6)) : .6;
       v.copy(s.pos).setY(s.top || 1.4).project(camera);
       const vis = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
@@ -912,5 +924,5 @@ export async function createFleetViewer(host, opts = {}){
   };
   renderer.domElement.addEventListener("pointerup", endDrag); renderer.domElement.addEventListener("pointercancel", endDrag);
   renderer.domElement.addEventListener("wheel", () => { userMoved = true; }, {passive: true});
-  return {setSlots, focus, home(){ userMoved = false; layout(); home(); }, dispose(){ alive = false; ro.disconnect(); controls.dispose(); renderer.dispose(); renderer.domElement.remove(); layer.remove(); }};
+  return {setSlots, focus, home(){ userMoved = false; layout(); home(); }, relayout(){ for (const s of slots.values()){ s.placed = false; if (s.d) s.d.pin = null; } layout(); }, dispose(){ alive = false; ro.disconnect(); controls.dispose(); renderer.dispose(); renderer.domElement.remove(); layer.remove(); }};
 }

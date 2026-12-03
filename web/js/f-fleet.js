@@ -80,11 +80,20 @@ async function loop(){
       await api({action: "me", status: myStatus(), name: myName()});
     } else if (F.glOn){ F.glOn = false; App.api("/api/gamelog", {json: {enabled: false, user: "fleet"}}).catch(() => {}); }
   } catch(e){ F.snap = F.snap || null; }
-  if (here() && !document.activeElement?.matches?.("input,select,textarea")) App.render(true);
-  else if (here()) mount();
+  /* redraw only when something on screen changed: a full page rebuild every second made the app (and the game, on a busy
+     PC) hitch. "ago" times count in 5 s steps so they still tick. */
+  const key = here() ? renderKey() : "";
+  if (here() && key !== F.rk && !document.activeElement?.matches?.("input,select,textarea")){ F.rk = key; App.render(true); }
+  else if (here() && key !== F.mk){ F.mk = key; mount(); }
   timer = setTimeout(loop, F.snap?.mode ? 1000 : 4000);
 }
 
+function renderKey(){
+  const s = F.snap; if (!s) return "none";
+  const fl = s.fleet || {}, now = fl.now || Date.now();
+  return JSON.stringify([s.mode, s.state, s.error, s.code, s.port, (s.addrs || []).join(), F.pubip, F.err, F.busy, F.te?.status, !!F.gl?.state?.system,
+    (fl.members || []).map(m => [m.id, m.name, m.lost, {...(m.status || {}), t: 0}, Math.floor((now - m.seen) / 5000)]), (fl.events || []).length, fl.events?.[fl.events.length - 1]?.at]);
+}
 /* ---------- views ---------- */
 const members = () => F.snap?.fleet?.members || [];
 const pct = v => v == null ? "—" : Math.round(v * 100) + "%";
@@ -248,7 +257,7 @@ function onClick(e){
       const txt = `Join my Ether Link fleet "${s.fleet?.name || s.name}": Fleet › Join › address ${addr} · code ${String(s.code).replace(/(\d{3})(\d{3})/, "$1 $2")}`;
       navigator.clipboard?.writeText(txt).then(() => App.toast("Invite copied"), () => App.toast(txt)); return; }
     if (a === "home") return F.viewer?.home();
-    if (a === "resetpins"){ cfg.pins = {}; App.saveSettings(); App.render(); setTimeout(() => F.viewer?.home(), 50); return; } }
+    if (a === "resetpins"){ cfg.pins = {}; App.saveSettings(); App.render(); setTimeout(() => { F.viewer?.relayout?.(); F.viewer?.home(); }, 50); return; } }
   if ((el = q("[data-fldrawer]"))){ const k = el.dataset.fldrawer; cfg.drawers ||= {}; cfg.drawers[k] = !cfg.drawers[k]; App.saveSettings();
     /* animate in place: a full re-render would just snap the drawer open or shut */
     el.classList.toggle("on", cfg.drawers[k]); document.querySelector(`[data-fldr="${k}"]`)?.classList.toggle("open", cfg.drawers[k]); return; }
