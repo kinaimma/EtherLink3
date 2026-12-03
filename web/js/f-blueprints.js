@@ -174,11 +174,7 @@ function viewSearch(){
   if (UI.avail === "Unlock") list = list.filter(b => !b.is_available_by_default);
   let h = UIx.head("Crafting database · live", "Blueprints", B.meta ? `<span class="muted mono" style="font-size:12px">${fmtNum(B.meta.total)} match${B.meta.total === 1 ? "" : "es"}</span>` : "");
   h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search blueprints by item name: Arrowhead, P4-AR, Pembroke, Helix…" value="${esc(UI.q)}" data-fkey="bpq" data-input="q" autocomplete="off"></div>`;
-  if (UI.q.trim().length < 2){
-    h += `<div class="panel mt"><div class="panel-title">Quick search</div><div class="chips">${(cfg.recent.length ? cfg.recent : ["Arrowhead","P4-AR","Pembroke","Helix","Medical","Magazine","Power Plant","Quantum Drive"]).map(r => `<button class="chip" data-q="${esc(r)}">${esc(r)}</button>`).join("")}</div>
-      <p class="hint mt">Search any craftable item to see its ingredients, minimum material quality, craft time and <b>which missions drop the blueprint</b> (and the odds). Click ☆ on a blueprint to add it to your tracked list.</p></div>`;
-    return h;
-  }
+  if (UI.q.trim().length < 2) return h + startPage();
   if (B.results.length && (types.length > 1)) h += `<div class="toolbar mt"><div class="chips">${["All", ...types].map(t => `<button class="chip ${UI.type === t ? "on" : ""}" data-type="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="chips">${[["All","Any"],["Default","Default"],["Unlock","Needs unlock"]].map(([k,l]) => `<button class="chip ${UI.avail === k ? "on" : ""}" data-avail="${k}">${l}</button>`).join("")}</div></div>`;
   if (B.loading) return h + `<div class="mt">${UIx.loading("Searching the Star Citizen Wiki…")}</div>`;
   if (B.error) return h + `<div class="note-box bad mt">${esc(B.error)} <button class="btn sm ghost" data-research="1">Retry</button></div>`;
@@ -186,6 +182,32 @@ function viewSearch(){
   h += `<div class="plist mt">${list.map(bpRow).join("")}</div>`;
   if (B.meta && B.meta.current_page < B.meta.last_page) h += `<div style="text-align:center;margin-top:14px"><button class="btn" data-more="1" ${B.loadingMore ? "disabled" : ""}>${B.loadingMore ? '<span class="spin"></span>' : "Load more"}</button></div>`;
   return h;
+}
+/* Start page: what you track, the materials it all needs and your recent searches. Opening Blueprints fetches the
+   tracked blueprints' details (which contracts drop them) in the background, so they're cached when you open one. */
+function prefetchTracked(){ for (const t of cfg.tracked) if (!B.detail[t.uuid]) loadDetail(t.uuid); }
+function materials(){
+  const tot = {};
+  for (const t of cfg.tracked) for (const i of t.ingredients){ const k = i.name + "|" + i.unit; tot[k] = tot[k] || {name:i.name, unit:i.unit, q:0, by:[]}; tot[k].q += +i.q || 0; tot[k].by.push(t.name); }
+  return Object.values(tot).sort((a, b) => a.name.localeCompare(b.name));
+}
+function startPage(){
+  const quick = cfg.recent.length ? cfg.recent : ["Arrowhead","P4-AR","Pembroke","Helix","Medical","Magazine","Power Plant","Quantum Drive"];
+  let h = `<div class="bp-start mt">`;
+  h += `<div class="panel bp-a"><div class="panel-title">${cfg.recent.length ? "Recent searches" : "Quick search"}</div><div class="chips">${quick.map(r => `<button class="chip" data-q="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+    <p class="hint mt">Search any craftable item for its ingredients, minimum material quality, craft time and <b>which missions drop the blueprint</b>. Click ☆ on a blueprint to track it.</p></div>`;
+  if (!cfg.tracked.length){
+    h += `<div class="panel bp-b">${UIx.empty("☆", "Nothing tracked yet", "Track blueprints from search and they collect here with a combined shopping list.")}</div>`;
+    return h + `</div>`;
+  }
+  const drops = t => { const d = B.detail[t.uuid]; if (!d || d.loading) return `<span class="spin sm"></span>`; if (d.error) return "—";
+    const n = d.unlocking_missions_count ?? missionGroups(d).reduce((a, g) => a + g.missions.length, 0); return n ? `${fmtNum(n)} contract${n === 1 ? "" : "s"}` : "Default"; };
+  h += `<div class="panel bp-b"><div class="panel-title">Tracked <span class="muted mono" style="margin-left:auto">${cfg.tracked.length}</span></div><div class="plist">${cfg.tracked.map(t => `<div class="prow"><div class="prow-main" data-q="${esc(t.name)}" style="grid-template-columns:1fr auto auto">
+      <div><div class="prow-name">${esc(t.name)}</div><div class="prow-rw">${esc(t.type)}${t.craft ? " · ⏱ " + esc(t.craft) : ""} · ${t.ingredients.length} materials</div></div>
+      <span class="tag" title="Contracts that can award this blueprint">${drops(t)}</span><span class="chev">▶</span></div></div>`).join("")}</div></div>`;
+  const rows = materials();
+  h += `<div class="panel bp-c"><div class="panel-title">Shopping list · one craft each</div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Material</th><th class="num">Total</th><th>For</th></tr></thead><tbody>${rows.map(r => `<tr><td>${App.matLink(r.name)}</td><td class="num">${r.unit ? fmt(r.q) + " SCU" : fmt(r.q) + "×"}</td><td class="muted" style="font-size:12px">${r.by.map(esc).join(", ")}</td></tr>`).join("")}</tbody></table></div></div>`;
+  return h + `</div>`;
 }
 function viewTracked(){
   let h = UIx.head("Crafting database", "Tracked Blueprints");
@@ -229,7 +251,7 @@ App.register({
   ui: UI, init,
   nav: () => [["Crafting"], ["search","⌕","Search"], ["tracked","★","Tracked", cfg.tracked.length], ["About"], ["about","ⓘ","Data Source"]],
   render: () => ({search:viewSearch, tracked:viewTracked, about:viewAbout}[UI.view] || viewSearch)(),
-  enter: () => { if (UI.q.trim().length >= 2 && !B.results.length && !B.loading && !B.error) runSearch(1); },
+  enter: () => { prefetchTracked(); if (UI.q.trim().length >= 2 && !B.results.length && !B.loading && !B.error) runSearch(1); },
   onClick, onInput,
   focusSearch: () => { if (UI.view !== "search"){ UI.view = "search"; App.render(); } setTimeout(() => $("#searchBox")?.focus(), 0); },
   searchFor: q => { App.switchTo("blueprints"); UI.view = "search"; UI.q = q; UI.type = "All"; App.syncHistory(); runSearch(1); },

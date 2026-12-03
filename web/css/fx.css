@@ -1,0 +1,143 @@
+/* ===================================================================
+   Polish layer (fx.js, 2026-12-03): the Deck's look on every module.
+   Tiles with brackets that light on hover, glowing readouts, light-up on
+   change, draw-in on open, a slow light sweep over the page, HUD-style
+   spinners and buttons, and the app powering on after the start-up animation.
+   Motion follows Settings › Terminal effects (body.no-termfx) and
+   prefers-reduced-motion; the static look stays either way.
+   =================================================================== */
+
+/* ---------- panels: Deck tiles ---------- */
+.panel{background:linear-gradient(180deg,rgba(var(--acc-rgb),.05),rgba(var(--acc-rgb),0) 42%),linear-gradient(180deg,rgba(255,255,255,.022),rgba(255,255,255,0) 60%),linear-gradient(var(--panel),var(--panel)),var(--bg1);
+  border-color:rgba(var(--acc-rgb),.17);
+  box-shadow:inset 0 1px 0 rgba(var(--acc2-rgb),.08),inset 0 0 44px rgba(var(--acc-rgb),.03),0 10px 30px rgba(0,0,0,.28);transition:border-color .3s,box-shadow .3s}
+.panel::before,.panel::after{transition:width .3s,height .3s,opacity .3s,filter .3s}
+.panel:hover{border-color:rgba(var(--acc-rgb),.3);box-shadow:inset 0 1px 0 rgba(var(--acc2-rgb),.1),inset 0 0 50px rgba(var(--acc-rgb),.05),0 10px 30px rgba(0,0,0,.3),0 0 18px rgba(var(--acc-rgb),.06)}
+.panel:hover::before,.panel:hover::after{width:18px;height:18px;opacity:1;filter:drop-shadow(0 0 5px var(--acc))}
+.panel-title{text-shadow:0 0 10px rgba(var(--acc-rgb),.35)}
+.panel-title::before{box-shadow:0 0 8px var(--acc)}
+.panel-title::after{background:linear-gradient(90deg,rgba(var(--acc-rgb),.45),rgba(var(--acc-rgb),.08) 40%,transparent)}
+
+/* ---------- readouts glow like the Deck's ---------- */
+.page-head h1{text-shadow:0 0 22px rgba(var(--acc-rgb),.28)}
+.page-head h1 small{text-shadow:0 0 10px rgba(var(--acc-rgb),.55)}
+.stat{position:relative;background:linear-gradient(180deg,rgba(var(--acc-rgb),.06),transparent 60%),var(--panel2);transition:border-color .3s,box-shadow .3s}
+.stat::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-right:2px solid var(--acc);border-bottom:2px solid var(--acc);opacity:.6;transition:.3s}
+.stat:hover{box-shadow:0 0 16px rgba(var(--acc-rgb),.1)}
+.stat:hover::after{opacity:1;width:14px;height:14px;filter:drop-shadow(0 0 4px var(--acc))}
+.stat .v{text-shadow:0 0 14px rgba(var(--acc-rgb),.35)}
+.stat.amber .v{text-shadow:0 0 14px rgba(255,181,71,.35)}.stat.green .v{text-shadow:0 0 14px rgba(62,240,160,.35)}.stat.red .v{text-shadow:0 0 14px rgba(255,84,104,.35)}
+.tbl td.price,.tbl td.num b{text-shadow:0 0 10px rgba(var(--acc-rgb),.25)}
+
+/* ---------- buttons, chips, inputs ---------- */
+.btn{position:relative;overflow:hidden;transition:background .15s,border-color .15s,box-shadow .2s,color .15s,transform .08s}
+.btn::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.16) 50%,transparent 70%);transform:translateX(-130%)}
+.btn:hover::after{transform:translateX(130%);transition:transform .65s ease}
+.btn:active{transform:translateY(1px);filter:brightness(1.35)}
+.btn.primary{box-shadow:0 0 14px rgba(var(--acc-rgb),.18),inset 0 0 12px rgba(var(--acc-rgb),.12)}
+.chip{transition:color .15s,border-color .15s,background .15s,box-shadow .2s}
+.chip:hover{box-shadow:0 0 10px rgba(var(--acc-rgb),.12)}
+.chip.on{text-shadow:0 0 8px rgba(var(--acc-rgb),.6);box-shadow:0 0 12px rgba(var(--acc-rgb),.22),inset 0 0 10px rgba(var(--acc-rgb),.12)}
+.inp{transition:border-color .15s,box-shadow .2s,background .15s;caret-color:var(--acc)}
+.inp:hover{border-color:var(--line2)}
+.inp:focus{background:rgba(0,0,0,.55);box-shadow:0 0 0 1px rgba(var(--acc-rgb),.45),0 0 18px rgba(var(--acc-rgb),.18),inset 0 0 12px rgba(var(--acc-rgb),.06)}
+
+/* ---------- menu ---------- */
+.nav-btn{transition:background .15s,border-color .15s,color .15s,padding-left .2s}
+.nav-btn:hover{padding-left:13px}
+.nav-btn:hover .ic{text-shadow:0 0 8px var(--acc);opacity:1}
+.nav-btn.on{box-shadow:inset 0 0 18px rgba(var(--acc-rgb),.08)}
+.nav-btn.on .ic{opacity:1;text-shadow:0 0 10px var(--acc)}
+.nav-btn.on::before{animation:fxBar 2.8s ease-in-out infinite}
+@keyframes fxBar{50%{box-shadow:0 0 16px var(--acc),0 0 4px #fff;opacity:.75}}
+.nav-btn.on .badge{box-shadow:0 0 8px rgba(var(--acc-rgb),.25)}
+.side-feature .sfi{box-shadow:inset 0 0 12px rgba(var(--acc-rgb),.15),0 0 12px rgba(var(--acc-rgb),.12)}
+
+/* ---------- tables and lists ---------- */
+.tbl tbody tr{transition:background .15s}
+.tbl tbody tr:not(.hl):hover td:first-child{box-shadow:inset 2px 0 0 var(--acc)}
+.tbl th{text-shadow:0 0 8px rgba(var(--acc-rgb),.18)}
+
+/* ---------- empty states and loading ---------- */
+.empty .big{position:relative;display:inline-block;animation:fxBreathe 3s ease-in-out infinite}
+.empty .big::after{content:"";position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border:1px solid var(--acc);border-radius:50%;opacity:0;animation:fxPing 2.8s ease-out infinite}
+@keyframes fxBreathe{50%{text-shadow:0 0 28px var(--acc),0 0 4px #fff}}
+@keyframes fxPing{0%{opacity:.7;transform:scale(.5)}100%{opacity:0;transform:scale(2.1)}}
+.spin{border:0;background:conic-gradient(var(--acc) 0 22%,transparent 22% 34%,rgba(var(--acc-rgb),.55) 34% 52%,transparent 52% 64%,rgba(var(--acc-rgb),.3) 64% 76%,transparent 76%);
+  -webkit-mask:radial-gradient(circle,transparent 48%,#000 51%);mask:radial-gradient(circle,transparent 48%,#000 51%);filter:drop-shadow(0 0 4px rgba(var(--acc-rgb),.6))}
+
+/* ---------- modal and toast open like a display ---------- */
+.modal:not(.hidden)>.panel{animation:fxModal .38s cubic-bezier(.2,.8,.2,1)}
+@keyframes fxModal{0%{clip-path:inset(49% 0 49% 0);filter:brightness(2)}45%{clip-path:inset(0 0 0 0)}100%{clip-path:inset(0 0 0 0);filter:none}}
+.toast.show{animation:fxToast .4s cubic-bezier(.2,.8,.2,1)}
+@keyframes fxToast{0%{clip-path:inset(0 100% 0 0);filter:brightness(2)}100%{clip-path:inset(0 0 0 0);filter:none}}
+
+/* ---------- ship cards wear their maker's HUD colour (game palette) ---------- */
+.sy-pcard.mk{border-top-color:color-mix(in srgb,var(--mk) 70%,transparent);box-shadow:inset 0 2px 0 color-mix(in srgb,var(--mk) 55%,transparent),inset 0 0 44px rgba(var(--acc-rgb),.03),0 10px 30px rgba(0,0,0,.28)}
+.sy-pcard.mk .sy-cmeta .muted{color:color-mix(in srgb,var(--mk) 75%,var(--dim))}
+.sy-pcard.mk:hover{box-shadow:inset 0 2px 0 var(--mk),0 0 18px color-mix(in srgb,var(--mk) 22%,transparent)}
+
+/* ---------- the page: a slow light sweep and a soft vignette, as on the Deck ---------- */
+.layout::after{content:"";position:absolute;left:var(--side);right:0;top:0;height:28%;pointer-events:none;z-index:20;
+  background:linear-gradient(180deg,transparent,rgba(var(--acc-rgb),.028) 60%,transparent);animation:fxSweep 11s linear infinite}
+@keyframes fxSweep{from{transform:translateY(-100%)}to{transform:translateY(420%)}}
+body::after{background:repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,transparent 1px 3px),radial-gradient(130% 105% at 50% 45%,transparent 64%,rgba(0,0,0,.32))}
+.topbar::before{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;pointer-events:none;z-index:1;
+  background:linear-gradient(90deg,transparent 0,rgba(var(--acc2-rgb),.9) 50%,transparent 100%) -30% 0/30% 100% no-repeat;animation:fxGlint 7s ease-in-out infinite}
+@keyframes fxGlint{0%,55%{background-position:-30% 0}100%{background-position:130% 0}}
+
+/* ---------- light-up on change (Deck dkLit) ---------- */
+.fx-lit{animation:fxLit .85s ease-out}
+@keyframes fxLit{0%{text-shadow:0 0 14px rgba(var(--acc-rgb),1),0 0 2px #fff;filter:brightness(1.7)}100%{filter:none}}
+
+/* ---------- draw-in on open ---------- */
+.fx-in{animation:fxIn .46s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--fx-i,0) * 30ms)}
+tr.fx-in{animation-name:fxRow;animation-duration:.32s}
+@keyframes fxIn{0%{opacity:0;transform:translateY(8px);filter:brightness(2.2) saturate(.4)}55%{opacity:1}100%{opacity:1;transform:none;filter:none}}
+@keyframes fxRow{0%{opacity:0;transform:translateX(-8px);filter:brightness(1.8)}100%{opacity:1;transform:none;filter:none}}
+.panel.fx-in::before,.panel.fx-in::after{animation:fxBracket .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--fx-i,0) * 30ms + 120ms)}
+@keyframes fxBracket{0%{width:40px;height:40px;opacity:0}40%{opacity:1;filter:drop-shadow(0 0 8px var(--acc))}100%{opacity:.7}}
+.fx-type{animation:fxType .5s steps(16) both}
+@keyframes fxType{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+/* Term's older draw-in is replaced by the one above */
+main.term-enter .page-head,main.term-enter .panel,main.term-enter .prow,main.term-enter .stats>*{animation:none}
+main.term-enter .fx-in{animation:fxIn .46s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--fx-i,0) * 30ms)}
+main.term-enter tr.fx-in{animation-name:fxRow;animation-duration:.32s}
+
+/* ---------- the app powering on after the start-up animation ---------- */
+body.fx-boot .topbar{animation:fxTop .6s cubic-bezier(.2,.8,.2,1) both}
+body.fx-boot .newsbar,body.fx-boot .nb{animation:fxFade .5s .25s both}
+body.fx-boot .sidebar .side-feature,body.fx-boot .sidebar .nav-sec,body.fx-boot .sidebar .nav-btn{animation:fxSide .4s cubic-bezier(.2,.8,.2,1) both}
+body.fx-boot .sidebar>*:nth-child(1){animation-delay:.2s}body.fx-boot .sidebar>*:nth-child(2){animation-delay:.24s}body.fx-boot .sidebar>*:nth-child(3){animation-delay:.28s}
+body.fx-boot .sidebar>*:nth-child(4){animation-delay:.32s}body.fx-boot .sidebar>*:nth-child(5){animation-delay:.36s}body.fx-boot .sidebar>*:nth-child(6){animation-delay:.4s}
+body.fx-boot .sidebar>*:nth-child(7){animation-delay:.44s}body.fx-boot .sidebar>*:nth-child(8){animation-delay:.48s}body.fx-boot .sidebar>*:nth-child(n+9){animation-delay:.52s}
+body.fx-boot #termFrame{animation:fxFrame .9s cubic-bezier(.2,.8,.2,1) both}
+@keyframes fxTop{0%{opacity:0;transform:translateY(-100%);filter:brightness(2)}100%{opacity:1;transform:none;filter:none}}
+@keyframes fxSide{0%{opacity:0;transform:translateX(-14px);filter:brightness(2)}100%{opacity:1;transform:none;filter:none}}
+@keyframes fxFade{from{opacity:0}}
+@keyframes fxFrame{0%{opacity:0;inset:40%}60%{opacity:1}100%{inset:3px}}
+
+/* ---------- off switches ---------- */
+body.no-termfx .layout::after,body.no-termfx .topbar::before,body.no-termfx .nav-btn.on::before,body.no-termfx .empty .big,body.no-termfx .empty .big::after{animation:none}
+body.no-termfx .fx-in,body.no-termfx .fx-type,body.no-termfx .fx-lit{animation:none}
+@media (prefers-reduced-motion:reduce){
+  .layout::after,.topbar::before,.nav-btn.on::before,.empty .big,.empty .big::after,.fx-in,.fx-type,.fx-lit,body.fx-boot *{animation:none!important}
+  .btn::after{display:none}
+}
+
+/* ---------- opening a module: the access prompt sits top-right and its bar scans down the page ---------- */
+#termAccess{bottom:0;height:auto}
+#termAccess span{left:auto;right:36px;top:12px;padding:4px 0 4px 8px}
+#termAccess::before{top:0;height:2px;background:linear-gradient(90deg,transparent,rgba(var(--acc2-rgb),.9) 30%,rgba(var(--acc2-rgb),.9) 70%,transparent)}
+#termAccess.go::before{animation:fxScanDown .6s cubic-bezier(.4,0,.2,1) forwards}
+#termAccess::after{content:"";position:absolute;left:0;right:0;top:0;height:120px;pointer-events:none;opacity:0;background:linear-gradient(0deg,rgba(var(--acc-rgb),.07),transparent)}
+#termAccess.go::after{animation:fxScanTrail .6s cubic-bezier(.4,0,.2,1) forwards}
+@keyframes fxScanDown{0%{top:0;opacity:1}85%{opacity:1}100%{top:100%;opacity:0}}
+@keyframes fxScanTrail{0%{top:-120px;opacity:1}85%{opacity:1}100%{top:calc(100% - 120px);opacity:0}}
+
+/* ---------- progress bars are segmented, as on the Deck ---------- */
+.bar:not(.aff){background:repeating-linear-gradient(90deg,rgba(var(--acc-rgb),.12) 0 6px,transparent 6px 8px);border-color:rgba(var(--acc-rgb),.18)}
+.bar:not(.aff) i{-webkit-mask:repeating-linear-gradient(90deg,#000 0 6px,transparent 6px 8px);mask:repeating-linear-gradient(90deg,#000 0 6px,transparent 6px 8px);
+  -webkit-mask-size:100% 100%;transition:width .45s cubic-bezier(.2,.8,.2,1)}
+.bar.tall:not(.aff){background:repeating-linear-gradient(90deg,rgba(var(--acc-rgb),.12) 0 8px,transparent 8px 11px)}
+.bar.tall:not(.aff) i{-webkit-mask:repeating-linear-gradient(90deg,#000 0 8px,transparent 8px 11px);mask:repeating-linear-gradient(90deg,#000 0 8px,transparent 8px 11px)}

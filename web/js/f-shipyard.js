@@ -373,7 +373,8 @@ const pickerOpen = () => UI.shipOpen || !!UI.shipQ.trim() || !L().ship;
 function shipCard(s, ids, attr, isCur, note){
   const own = s.cls && ids.has(s.cls), wiki = s.slug ? baseImg(s) : "", pic = wiki || (own ? m3url(`tex/ship.${s.cls}.34.webp`) : "");     // wiki art first, our render as the fallback
   const cur = attr ? isCur : L().ship === s.slug;
-  return `<button class="panel lcard sy-pcard ${cur ? "on" : ""}" ${attr || `data-ship="${esc(s.slug)}"`}>
+  const mk = typeof FX !== "undefined" ? FX.makerColor(s.cls || s.mfr) : "";   // the maker's HUD colour from the game's palette
+  return `<button class="panel lcard sy-pcard ${cur ? "on" : ""} ${mk ? "mk" : ""}" ${mk ? `style="--mk:${mk}"` : ""} ${attr || `data-ship="${esc(s.slug)}"`}>
     <div class="sy-cimg ${wiki ? "wiki" : own ? "own" : ""}">${pic ? `<img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : `<span>⬡</span>`}${own ? `<i class="sy-c3d" title="3D model in this build">3D</i>` : ""}</div>
     <h4>${esc(s.name)}</h4>
     <div class="sy-cmeta"><span class="muted">${esc(s.mfr)}</span></div>

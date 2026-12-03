@@ -1,24 +1,30 @@
 "use strict";
-/* Start-up animation: the ship's computer powering on, themed for a random
-   manufacturer. Each maker has its own colours, emblem, screen effect, boot log
-   and synthesized start-up sound, styled on what the company is known for.
+/* Start-up animation: a cold start of the ship's computer.
+   Left: Ether Link's own terminal running its power-on self test (real values: build, screen, game data, modules).
+   Right: a cockpit display booting with the manufacturer's HUD profile. The colours are the game's own:
+   each maker's BuildingBlocks_Style HUD record (S_ANVL_HUD, S_DRAK_HUD, ...) read from Game2.dcb
+   (probe/mfr_ui_colors.json). A hologram of one of that maker's ships (our own renders) scans in.
    The emblems are original geometric marks, not the makers' logos.
    Click or any key skips it. */
 const Boot = (() => {
   const MAKERS = [
-    {id:"aegis",    name:"Aegis Dynamics",        c:"#7fa8d6", c2:"#e2f0ff", bg:"#050c16", shape:"shield",  inner:"cross",    ticks:8,  fx:"radar",   sub:"Military flight systems",          sys:["Threat assessment", "Targeting array", "Countermeasures"], ok:"ARMED"},
-    {id:"anvil",    name:"Anvil Aerospace",       c:"#9fc26a", c2:"#eaf7d4", bg:"#080d04", shape:"hex",     inner:"chevrons", ticks:6,  fx:"hud",     sub:"Combat-rated avionics",            sys:["Weapon hardpoints", "Armour plating", "Gimbal servos"], ok:"GREEN"},
-    {id:"argo",     name:"ARGO Astronautics",     c:"#ffc21a", c2:"#fff1c2", bg:"#110d02", shape:"sqr",     inner:"crate",    ticks:4,  fx:"hazard",  sub:"Logistics & industrial control",   sys:["Cargo grid", "Tractor assembly", "Load balancing"]},
-    {id:"cnou",     name:"Consolidated Outland",  c:"#7fe6ff", c2:"#f2fdff", bg:"#061216", shape:"circ",    inner:"hover",    ticks:0,  fx:"hover",   sub:"Clean-drive flight computer",      sys:["Anti-grav landing gear", "Battery matrix", "Autopilot assist"]},
-    {id:"crusader", name:"Crusader Industries",   c:"#78bcff", c2:"#e6f4ff", bg:"#04101c", shape:"circ",    inner:"horizon",  ticks:12, fx:"pfd",     sub:"Avionics suite · civil & military", sys:["Attitude indicator", "Passenger systems", "Approach guidance"]},
-    {id:"drake",    name:"Drake Interplanetary",  c:"#ff9a2e", c2:"#ffe0b8", bg:"#120902", shape:"hex",     inner:"claw",     ticks:6,  fx:"grunge",  sub:"Systems mostly nominal",           sys:["Bypass relays", "Salvaged firmware", "Hull plating, probably"]},
-    {id:"esperia",  name:"Esperia",               c:"#ff3b52", c2:"#ffd3d9", bg:"#150307", shape:"tri",     inner:"eye",      ticks:3,  fx:"cloak",   sub:"Restored alien flight core",       sys:["Stealth envelope", "Hull resonance", "Dropship bay"]},
-    {id:"kruger",   name:"Kruger Intergalactic",  c:"#ff6a3d", c2:"#ffffff", bg:"#0d0d10", shape:"dia",     inner:"speed",    ticks:4,  fx:"chrome",  sub:"Performance avionics",             sys:["Thruster sync", "Afterburner tuning", "Pilot telemetry"]},
-    {id:"misc",     name:"MISC",                  c:"#a9bfcc", c2:"#eef6fb", bg:"#0a0f13", shape:"capsule", inner:"rings",    ticks:8,  fx:"steel",   sub:"Industrial starflight systems",    sys:["Freight modules", "Mining rig interlock", "Reactor balance"]},
-    {id:"origin",   name:"Origin Jumpworks",      c:"#e9dcc0", c2:"#ffffff", bg:"#0d0c0a", shape:"circ",    inner:"orbit",    ticks:0,  fx:"luxury",  sub:"Elegance, engaged",                sys:["Cabin climate", "Ambient lighting", "Concierge services"]},
-    {id:"aopoa",    name:"Aopoa",                 c:"#c8f04a", c2:"#f6ffd6", bg:"#0a1203", shape:"leaf",    inner:"petals",   ticks:5,  fx:"bio",     sub:"Translated Xi'an interface",       sys:["Field harmonics", "Bio-lattice", "Drive resonance"]},
-    {id:"gatac",    name:"Gatac Manufacture",     c:"#b36bff", c2:"#f0e2ff", bg:"#0c0418", shape:"hex",     inner:"facet",    ticks:6,  fx:"crystal", sub:"Translated Banu interface",        sys:["Trade ledger", "Crystal lattice", "Drive harmonics"]},
-    {id:"rsi",      name:"Roberts Space Industries", c:"#8fc4ff", c2:"#f2f8ff", bg:"#050b18", shape:"delta", inner:"chev2",   ticks:0,  fx:"wedge",   sub:"Standard flight operating system", sys:["Avionics core", "Flight controller", "Ship registry"]},
+    {id:"aegis",    name:"Aegis Dynamics",        c:"#7fa8d6", c2:"#e2f0ff", bg:"#050c16", shape:"shield",  inner:"cross",    ticks:8,  fx:"radar",   sub:"Military flight systems",          sys:["Threat assessment", "Targeting array", "Countermeasures"], ok:"ARMED", hud:"S_AEGS_HUD", pal:"6cb8c7 00ff00 fffd6c db193b 63f6ff 00646d ddf0f4 63f6ff 253d42 1a1a1a", ships:"AEGS"},
+    {id:"anvil",    name:"Anvil Aerospace",       c:"#9fc26a", c2:"#eaf7d4", bg:"#080d04", shape:"hex",     inner:"chevrons", ticks:6,  fx:"hud",     sub:"Combat-rated avionics",            sys:["Weapon hardpoints", "Armour plating", "Gimbal servos"], ok:"GREEN", hud:"S_ANVL_HUD", pal:"36ffd0 76d96e ffea53 fa1b1f 5ca9de aaabd6 86e3fc bae1e7 132d44 08111c", ships:"ANVL"},
+    {id:"argo",     name:"ARGO Astronautics",     c:"#ffc21a", c2:"#fff1c2", bg:"#110d02", shape:"sqr",     inner:"crate",    ticks:4,  fx:"hazard",  sub:"Logistics & industrial control",   sys:["Cargo grid", "Tractor assembly", "Load balancing"], hud:"S_ARGO_HUD", pal:"f16604 59ff65 ffd726 db3432 887d1c adffae c0dec2 b9ffad 21292b 181b1b", ships:"ARGO"},
+    {id:"cnou",     name:"Consolidated Outland",  c:"#7fe6ff", c2:"#f2fdff", bg:"#061216", shape:"circ",    inner:"hover",    ticks:0,  fx:"hover",   sub:"Clean-drive flight computer",      sys:["Anti-grav landing gear", "Battery matrix", "Autopilot assist"], hud:"S_CNOU_HUD", pal:"ebfafb 4fb12e fed352 ed3132 dbf73d 109992 efefef b8fcff 252d31 080919", ships:"CNOU"},
+    {id:"crusader", name:"Crusader Industries",   c:"#78bcff", c2:"#e6f4ff", bg:"#04101c", shape:"circ",    inner:"horizon",  ticks:12, fx:"pfd",     sub:"Avionics suite · civil & military", sys:["Attitude indicator", "Passenger systems", "Approach guidance"], hud:"S_CRUS_HUD", pal:"0084dd 51b267 fee752 ce2127 0be3f9 266ab2 d3deea 80bbff 373a3d 000657", ships:"CRUS"},
+    {id:"drake",    name:"Drake Interplanetary",  c:"#ff9a2e", c2:"#ffe0b8", bg:"#120902", shape:"hex",     inner:"claw",     ticks:6,  fx:"grunge",  sub:"Systems mostly nominal",           sys:["Bypass relays", "Salvaged firmware", "Hull plating, probably"], hud:"S_DRAK_HUD", pal:"ff9e39 cfd300 ff9e39 fd3326 f3504d de5803 ffffe0 ff7700 140d05 261b0a", ships:"DRAK"},
+    {id:"esperia",  name:"Esperia",               c:"#ff3b52", c2:"#ffd3d9", bg:"#150307", shape:"tri",     inner:"eye",      ticks:3,  fx:"cloak",   sub:"Restored alien flight core",       sys:["Stealth envelope", "Hull resonance", "Dropship bay"], hud:"S_ESPR_HUD", pal:"f70c2d 52b187 fee752 ce2127 788ca7 788ca7 fffefd 788ca7 2b3135 0f1014", ships:"ESPR"},
+    {id:"kruger",   name:"Kruger Intergalactic",  c:"#ff6a3d", c2:"#ffffff", bg:"#0d0d10", shape:"dia",     inner:"speed",    ticks:4,  fx:"chrome",  sub:"Performance avionics",             sys:["Thruster sync", "Afterburner tuning", "Pilot telemetry"], hud:"S_KRIG_HUD", pal:"dddbb7 51b267 fee752 ce2127 48e4ac dddbb7 48e4ac 9dbe98 1e261e 161f19", ships:"KRIG"},
+    {id:"misc",     name:"MISC",                  c:"#a9bfcc", c2:"#eef6fb", bg:"#0a0f13", shape:"capsule", inner:"rings",    ticks:8,  fx:"steel",   sub:"Industrial starflight systems",    sys:["Freight modules", "Mining rig interlock", "Reactor balance"], hud:"S_MISC_HUD", pal:"c2a957 40e031 ffe100 ff0049 00d7c8 008b81 fffefd 00ffee 281b16 1b1a17", ships:"MISC"},
+    {id:"origin",   name:"Origin Jumpworks",      c:"#e9dcc0", c2:"#ffffff", bg:"#0d0c0a", shape:"circ",    inner:"orbit",    ticks:0,  fx:"luxury",  sub:"Elegance, engaged",                sys:["Cabin climate", "Ambient lighting", "Concierge services"], hud:"S_ORIG_HUD", pal:"77a9f4 78c263 e0e675 ea7b61 78b0de 4f72ee fffefd 77a9f4 202020 172232", ships:"ORIG"},
+    {id:"aopoa",    name:"Aopoa",                 c:"#c8f04a", c2:"#f6ffd6", bg:"#0a1203", shape:"leaf",    inner:"petals",   ticks:5,  fx:"bio",     sub:"Translated Xi'an interface",       sys:["Field harmonics", "Bio-lattice", "Drive resonance"], hud:"S_XNAA_HUD", pal:"2b92cc 27a84a e7ab22 be2626 a0d223 a0d223 f9faf7 819b34 0e3649 111f19", ships:"XNAA XIAN"},
+    {id:"gatac",    name:"Gatac Manufacture",     c:"#b36bff", c2:"#f0e2ff", bg:"#0c0418", shape:"hex",     inner:"facet",    ticks:6,  fx:"crystal", sub:"Translated Banu interface",        sys:["Trade ledger", "Crystal lattice", "Drive harmonics"], hud:"S_GAMA_HUD", pal:"a56dfd 52b167 fee752 ce2127 71def7 751ffb fffefd a56dfd 331e53 110d24", ships:"GAMA"},
+    {id:"rsi",      name:"Roberts Space Industries", c:"#8fc4ff", c2:"#f2f8ff", bg:"#050b18", shape:"delta", inner:"chev2",   ticks:0,  fx:"wedge",   sub:"Standard flight operating system", sys:["Avionics core", "Flight controller", "Ship registry"], hud:"S_RSI_HUD_2025", pal:"aba7d5 00b462 ffe856 ff3535 ff9300 b8d3ef fffefd 374047 233261 040a0b", ships:"RSI"},
+    {id:"mirai",    name:"Mirai",                 c:"#4488ea", c2:"#fffefd", bg:"#0e0e2e", shape:"dia",     inner:"speed",    ticks:4,  fx:"chrome",  sub:"Racing-bred flight systems",        sys:["Pulse drive", "Grav-lev trim", "Pilot assist"], voice:"kruger", hud:"S_MIRAI_HUD", pal:"4488ea 52b167 fee752 ce2127 20edf8 c9005b fffefd f83c6d 262c56 0e0e2e", ships:"MRAI"},
+    {id:"tumbril",  name:"Tumbril Land Systems",  c:"#ee4925", c2:"#fffefd", bg:"#0e0909", shape:"hex",     inner:"chevrons", ticks:6,  fx:"hud",     sub:"Ground combat vehicle systems",    sys:["Drive train", "Turret traverse", "Suspension"], voice:"anvil", hud:"S_TMBL_HUD", pal:"ee4925 34a85e eabc31 db0035 13b4e3 13b4e3 fffefd 13b4e3 2d424b 0e0909", ships:"TMBL"},
+    {id:"greycat",  name:"Greycat Industrial",    c:"#93caa0", c2:"#fffefd", bg:"#120d1b", shape:"sqr",     inner:"bars",     ticks:4,  fx:"steel",   sub:"Industrial utility control",       sys:["Tool arm", "Traction control", "Battery pack"], voice:"argo", hud:"S_GRIN_HUD", pal:"93caa0 52b167 fee752 f93838 fcf19e fcb632 fffefd 593f24 302f21 120d1b", ships:"GRIN"},
+    {id:"banu",     name:"Banu",                  c:"#ff4300", c2:"#ffffc9", bg:"#11090f", shape:"hex",     inner:"facet",    ticks:6,  fx:"crystal", sub:"Souli-pattern flight core",        sys:["Hull lattice", "Trade beacon", "Drive harmonics"], voice:"gatac", hud:"S_BANU_HUD", pal:"ff4300 21ab64 fecf21 d31f5c eef73d eef73d ffffc9 f3fc68 48170c 11090f", ships:"BANU"},
   ];
   const COMMON = ["Power plant", "Coolant loop", "Shield emitters", "Quantum drive", "Comms array", "Radar"];
   const GROUPS = ["PWR", "WPN", "THR", "SHLD", "COOL"];
@@ -180,25 +186,73 @@ const Boot = (() => {
         ready(){ tone("triangle", 523.3, null, 0.18, 0.04); tone("triangle", 784, null, 0.18, 0.04, 0.12); [523.3, 659.3, 784, 1046.5].forEach(f => tone("sawtooth", f, null, 1.3, 0.014, 0.24, {lp: [3000, 800]})); }},
     };
     const v = V[id] || V.rsi;
-    return {start: v.start, tick: v.tick, ready: v.ready, glitch: v.glitch || (() => noise(0.1, 0.06, 0, {bp: 1000})), close(){ setTimeout(() => ctx?.close().catch(() => {}), 2400); }};
+    return {start: v.start, tick: v.tick, ready: v.ready, glitch: v.glitch || (() => noise(0.1, 0.06, 0, {bp: 1000})),
+      // shared by every maker: the tube warming up, terminal key clicks and the hologram projector
+      crt(){ noise(0.22, 0.09, 0, {lp: [900, 160]}); tone("sine", 62, 38, 0.4, 0.07); tone("sine", 15600, null, 1.4, 0.004, 0.05, {atk: 0.3}); },
+      key(){ noise(0.012, 0.035, 0, {hp: 2600}); if (Math.random() < 0.5) noise(0.01, 0.02, 0.03, {hp: 3400}); },
+      holo(){ tone("sine", 420, 1700, 0.9, 0.018, 0, {atk: 0.15, vib: [14, 18]}); noise(0.9, 0.018, 0, {bp: [500, 4200], q: 4, atk: 0.2}); },
+      close(){ setTimeout(() => ctx?.close().catch(() => {}), 2400); }};
   }
 
   /* ---------- the sequence ---------- */
+  const hx = h => "#" + h;
+  // a ship of this maker from our own renders (desktop app only); resolves to null when there is none
+  let shipList = null;
+  function pickShip(m){
+    const t = new URLSearchParams(location.search).get("t");
+    if (!t || !m.ships || !location.protocol.startsWith("http")) return Promise.resolve(null);
+    const url = n => `/api/m3d?t=${encodeURIComponent(t)}&n=${encodeURIComponent(n)}`;
+    shipList = shipList || fetch(url("item/ships.json.gz")).then(r => r.ok ? r.json() : []).catch(() => []);
+    return shipList.then(list => {
+      const codes = m.ships.split(" "), mine = (list || []).filter(x => codes.some(c => x.id.startsWith(c + "_")));
+      if (!mine.length) return null;
+      const s = mine[Math.floor(Math.random() * mine.length)];
+      return new Promise(res => { const img = new Image(); img.onload = () => res({...s, src: img.src}); img.onerror = () => res(null); img.src = url(`tex/ship.${s.id}.34.webp`); setTimeout(() => res(null), 2500); });
+    });
+  }
+  function post(m){
+    const scr = `${screen.width}×${screen.height}${devicePixelRatio !== 1 ? " @" + (+devicePixelRatio.toFixed(2)) + "x" : ""}`;
+    const gv = (document.getElementById("verTag")?.textContent || "").trim();
+    const n = ((typeof App !== "undefined" && App)?.features || []).filter(f => !f.hidden).length;
+    const desk = !!new URLSearchParams(location.search).get("t");
+    return [
+      ["POST · CORE " + (navigator.hardwareConcurrency || "?") + " THREADS", "OK"],
+      ["DISPLAY " + scr, "OK"],
+      ["LOCAL LINK " + (desk ? location.host : "BROWSER"), desk ? "UP" : "LOCAL"],
+      ["GAME DATA" + (gv ? " " + gv : "") + (n ? " · " + n + " MODULES" : ""), "MOUNTED"],
+      ["TELEMETRY 127.0.0.1:2942", "STANDBY"],
+      ["HUD PROFILE " + m.hud, "LOADED"],
+      ["HANDSHAKE " + m.name.toUpperCase(), "OK"],
+    ];
+  }
+  const hexDump = () => Array.from({length: 46}, (_, i) => (0x7f3a00 + i * 16).toString(16).toUpperCase().padStart(8, "0") + "  " +
+    Array.from({length: 8}, () => Math.floor(Math.random() * 65536).toString(16).toUpperCase().padStart(4, "0")).join(" ")).join("\n");
+
   function play(opts = {}){
     return new Promise(resolve => {
       const p = pref();
       const m = MAKERS.find(x => x.id === (opts.maker || (p.mode !== "random" && p.mode !== "off" ? p.mode : ""))) || MAKERS[Math.floor(Math.random() * MAKERS.length)];
       const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const snd = (opts.sound ?? p.sound) && !reduce ? sfx(m.id) : null;
+      const snd = (opts.sound ?? p.sound) && !reduce ? sfx(m.voice || m.id) : null;
+      const P = (m.pal || "").split(" "), col = (i, d) => P[i] ? hx(P[i]) : d;
       const el = document.createElement("div");
       el.id = "boot"; el.className = `boot fx-${m.fx} mk-${m.id}`;
-      el.style.cssText = `--b1:${m.c};--b2:${m.c2};--bbg:${m.bg}`;
+      // b1 primary, b2 bright text, bacc accent, bok positive, bwarn warning, bbg background, bpan panel (the game's HUD slots)
+      el.style.cssText = `--b1:${col(0, m.c)};--b2:${col(6, m.c2)};--bacc:${col(4, m.c)};--bok:${col(1, "#3ef0a0")};--bwarn:${col(2, "#ffb547")};--bcrit:${col(3, "#ff4d5e")};--bbg:${col(9, m.bg)};--bpan:${col(8, m.bg)}`;
       el.innerHTML = `<div class="b-fx">${fxLayer(m)}</div><div class="b-power"></div>
-        <div class="b-stage"><div class="b-emb">${emblem(m)}</div>
-          <div class="b-name${m.name.length > 16 ? " long" : ""}">${m.name.toUpperCase()}</div><div class="b-sub">${m.sub} · Ether Link interface</div>
-          <div class="b-log"></div>
-          <div class="b-pips">${GROUPS.map(gp => `<div class="b-grp"><div class="b-segs">${"<i></i>".repeat(4)}</div><span>${gp}</span></div>`).join("")}</div>
-          <div class="b-ready">${m.fx === "grunge" ? "Systems online (mostly)" : "Systems online"}</div></div>
+        <section class="b-term"><pre class="b-hex" aria-hidden="true">${hexDump()}</pre>
+          <header><svg viewBox="0 0 64 64"><path d="M32 6 56 32 32 58 8 32Z"/><path class="f" d="M32 20 44 32 32 44 20 32Z"/></svg><b>ETHER LINK</b><span class="b-osv">OS</span><em>TERMINAL EL-04</em></header>
+          <div class="b-tlog"></div><div class="b-tbar"><i></i></div></section>
+        <section class="b-mfd">
+          <header class="b-mhead"><span><i></i>HUD PROFILE · ${m.hud || m.id.toUpperCase()}</span><span class="b-mid">MFD 01 · COLD START</span></header>
+          <div class="b-mbody">
+            <div class="b-stage"><div class="b-emb">${emblem(m)}</div><div class="b-nm"><div class="b-name${m.name.length > 12 ? " long" : ""}">${m.name.toUpperCase()}</div><div class="b-sub">${m.sub}</div></div></div>
+            <div class="b-holo"><div class="b-hgrid"></div><div class="b-hship"><div class="b-hfill"></div><img alt=""><div class="b-hlines"></div></div><i class="b-hscan"></i><div class="b-hcap"></div></div>
+            <div class="b-log"></div>
+            <div class="b-side"><div class="b-pips">${GROUPS.map(gp => `<div class="b-grp"><div class="b-segs">${"<i></i>".repeat(4)}</div><span>${gp}</span></div>`).join("")}</div>
+              <div class="b-ready">${m.fx === "grunge" ? "Systems online (mostly)" : "Systems online"}</div></div>
+          </div>
+        </section>
         <div class="b-skip">Click or press any key to skip</div>`;
       document.body.appendChild(el);
       let done = false;
@@ -208,28 +262,54 @@ const Boot = (() => {
         if (done) return; done = true; timers.forEach(clearTimeout);
         el.classList.add("out"); if (fast) el.classList.add("fast");
         removeEventListener("keydown", skip, true); el.removeEventListener("pointerdown", skip);
-        setTimeout(() => { el.remove(); snd?.close(); resolve(m); }, fast ? 220 : 600);
+        document.body.classList.add("el-intro"); setTimeout(() => document.body.classList.remove("el-intro"), 1600);
+        dispatchEvent(new CustomEvent("el-booted", {detail: m}));
+        setTimeout(() => { el.remove(); snd?.close(); resolve(m); }, fast ? 240 : 820);
       };
       const skip = e => { e?.preventDefault?.(); finish(true); };
       addEventListener("keydown", skip, true); el.addEventListener("pointerdown", skip);
 
-      const slow = m.fx === "luxury" || m.fx === "cloak" ? 1.15 : m.fx === "chrome" ? 0.85 : 1;
-      at(0, () => { el.classList.add("s-power"); snd?.start(); });
-      at(380 * slow, () => el.classList.add("s-open"));
-      at(700 * slow, () => el.classList.add("s-emb"));
-      at(1300 * slow, () => el.classList.add("s-name"));
-      const lines = [...m.sys, ...COMMON.slice().sort(() => Math.random() - 0.5).slice(0, 3)];
+      const tok = new URLSearchParams(location.search).get("t");
+      if (tok) fetch("/api/info", {headers: {"X-Token": tok}}).then(r => r.json()).then(i => { if (i?.version) el.querySelector(".b-osv").textContent = "OS " + i.version; }).catch(() => {});
+      // hologram: load in parallel, show it if it's ready in time
+      const holo = el.querySelector(".b-holo");
+      let shipReady = null;
+      pickShip(m).then(s => { if (!s || done) { if (!s) el.classList.add("no-holo"); return; }
+        holo.querySelector("img").src = s.src;
+        holo.querySelector(".b-hship").style.setProperty("--ship", `url("${s.src}")`);
+        holo.querySelector(".b-hcap").innerHTML = `<b>${s.name.toUpperCase()}</b><span>${s.id}</span>`;
+        shipReady = s; if (el.classList.contains("s-holo")) { el.classList.add("holo-on"); snd?.holo(); } });
+
+      const slow = m.fx === "luxury" || m.fx === "cloak" ? 1.12 : m.fx === "chrome" ? 0.9 : 1;
+      at(0, () => { el.classList.add("s-power"); snd?.crt(); });
+      at(240, () => el.classList.add("s-term"));
+      const tlog = el.querySelector(".b-tlog"), bar = el.querySelector(".b-tbar i"), lines = post(m);
+      lines.forEach(([t, ok], i) => at(320 + i * 165, () => {
+        const row = document.createElement("div"); row.className = "b-tl";
+        row.innerHTML = `<span>${t}</span><i></i><b>${ok}</b>`; tlog.appendChild(row); snd?.key();
+        const v = (typeof App !== "undefined" && App)?.info?.version; if (v) el.querySelector(".b-osv").textContent = "OS " + v;
+        bar.style.width = Math.round((i + 1) / (lines.length + 1) * 100) + "%";
+      }));
+      at(560 * slow, () => { el.classList.add("s-open"); snd?.start(); });
+      at(900 * slow, () => el.classList.add("s-mfd"));
+      at(1150 * slow, () => el.classList.add("s-emb"));
+      at(1550 * slow, () => { el.classList.add("s-name", "s-holo"); if (shipReady){ el.classList.add("holo-on"); snd?.holo(); } });
+      const sys = [...m.sys, ...COMMON.slice().sort(() => Math.random() - 0.5).slice(0, 3)];
       const log = el.querySelector(".b-log");
-      lines.forEach((ln, i) => at((1650 + i * 150) * slow, () => {
+      sys.forEach((ln, i) => at((1800 + i * 150) * slow, () => {
         const row = document.createElement("div"); row.className = "b-ln";
-        row.innerHTML = `<span>› ${ln.toUpperCase()}</span><i></i><b>${m.fx === "grunge" && i === 4 ? "RETRY… OK" : m.ok && i < m.sys.length ? m.ok : "OK"}</b>`;
+        const glitch = m.fx === "grunge" && i === 4;
+        row.innerHTML = `<span>› ${ln.toUpperCase()}</span><i></i><b class="${glitch ? "w" : ""}">${glitch ? "RETRY… OK" : m.ok && i < m.sys.length ? m.ok : "OK"}</b>`;
         log.appendChild(row); snd?.tick(i);
-        if (m.fx === "grunge" && i === 4){ el.classList.add("jolt"); snd?.glitch(); setTimeout(() => el.classList.remove("jolt"), 260); }
+        if (glitch){ el.classList.add("jolt"); snd?.glitch(); setTimeout(() => el.classList.remove("jolt"), 260); }
       }));
       const segs = el.querySelectorAll(".b-segs i");
-      segs.forEach((s, i) => at((2600 + Math.floor(i / 4) * 90 + (i % 4) * 30) * slow, () => s.classList.add("on")));
-      at(3250 * slow, () => { el.classList.add("s-ready"); snd?.ready(); });
-      at(4050 * slow, () => finish(false));
+      segs.forEach((s, i) => at((2750 + Math.floor(i / 4) * 80 + (i % 4) * 28) * slow, () => s.classList.add("on")));
+      at(3350 * slow, () => {
+        el.classList.add("s-ready"); snd?.ready(); bar.style.width = "100%";
+        const row = document.createElement("div"); row.className = "b-tl fin"; row.innerHTML = `<span>&gt; LINK ESTABLISHED</span><u></u>`; tlog.appendChild(row);
+      });
+      at(4350 * slow, () => finish(false));
     });
   }
 

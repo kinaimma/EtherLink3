@@ -12,7 +12,7 @@
 const UI = {view: "fleet", focus: null, confirmLeave: false};
 const F = {snap: null, err: "", busy: false, pubip: "", ships: null, viewer: null, host: null, vloading: false, lastSent: "", gl: null, te: null};
 let cfg;
-/* on screen: the Fleet module itself, or the Fleet tab of the Telemetry deck */
+/* on screen: the Fleet module itself, or the Fleet tab of the Deck */
 const here = () => App.cur?.id === "fleet" || (App.cur?.id === "telemetry" && window.Deck?.tab === "fleet" && document.body.classList.contains("dk-on"));
 const m3url = n => `/api/m3d?t=${encodeURIComponent(App.token)}&n=${encodeURIComponent(n)}`;
 const TAGS = [["ready", "Ready", "#7dff9a"], ["busy", "Busy", "#5fe3ff"], ["help", "Need help", "#ffc04a"], ["down", "Down", "#ff5a4a"], ["afk", "AFK", "#8a96a3"]];

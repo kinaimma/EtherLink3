@@ -51,12 +51,15 @@ async function loadAll(force){
   if (ALL.loading || (ALL.list && !force) || !App.desktop) return;
   ALL.loading = true; ALL.err = ""; rr();
   try {
-    let page = 1, last = 1; const out = [];
-    do {
-      const r = await App.wiki("/api/missions", {"page[size]": 100, "page[number]": page});
-      out.push(...(r.data || [])); last = r.meta?.last_page || 1; ALL.page = page; ALL.pages = last; page++; rr();
-    } while (page <= last && page <= 80);
-    ALL.list = out.filter(m => m.released !== false && !m.not_for_release && !m.work_in_progress);
+    // page 1 says how many there are; the rest come 4 at a time (the server caches each page for 12 h)
+    const get = p => App.wiki("/api/missions", {"page[size]": 100, "page[number]": p});
+    const first = await get(1), last = Math.min(first.meta?.last_page || 1, 80), pages = [first.data || []];
+    ALL.page = 1; ALL.pages = last; rr();
+    let next = 2, t = 0;
+    const worker = async () => { while (next <= last){ const p = next++; pages[p - 1] = (await get(p)).data || []; ALL.page++;
+      if (Date.now() - t > 400){ t = Date.now(); rr(); } } };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    ALL.list = pages.flat().filter(m => m.released !== false && !m.not_for_release && !m.work_in_progress);
   } catch(e){ ALL.err = e.message; }
   ALL.loading = false; rr();
 }
@@ -98,17 +101,41 @@ function groupRow(g){
 }
 
 /* ---------------- views ---------------- */
+/* Start page: quick search and what you looked at, plus an overview of every contract. The full list loads in the
+   background as soon as Missions opens (and is cached for the session, the server caches the Wiki for 12 h), so
+   Browse and the panels here fill in while you look around. */
+function startPage(){
+  if (!ALL.list && !ALL.loading && !ALL.err) setTimeout(() => loadAll(), 0);
+  const L = ALL.list, G = L ? groupByTitle(L) : null;
+  const caching = !L ? `<p class="hint">${ALL.err ? `Couldn't load the contract list: ${esc(ALL.err)} <button class="btn sm ghost" data-mreloadall>Retry</button>`
+    : `<span class="spin sm"></span> Caching every contract${ALL.pages ? ` · page ${ALL.page} of ${ALL.pages}` : ""}…`}</p>` : "";
+  const row = g => `<div class="prow"><div class="prow-main" data-mopen="${esc(g.items[0].uuid)}" style="grid-template-columns:minmax(0,1fr) auto"><div style="min-width:0"><div class="prow-name ms-nm">${esc(g.title)}</div>
+    <div class="prow-rw">${[...g.givers].slice(0, 1).map(esc).join("")}${g.types.size ? " · " + esc([...g.types][0]) : ""}${g.items.length > 1 ? ` · ${g.items.length} versions` : ""}</div></div><b class="ms-rw">${g.rmax ? fmtNum(g.rmax) + " <small>aUEC</small>" : ""}</b></div></div>`;
+  const chip = (attr, label, n) => `<button class="chip" ${attr}>${esc(label)}${n != null ? `<span class="n">${fmtNum(n)}</span>` : ""}</button>`;
+  let h = `<div class="ms-start mt">`;
+  h += `<div class="ms-col">`;
+  h += `<div class="panel ms-a"><div class="panel-title">Quick search</div><div class="chips">${["Purchase Order","Bounty","Wikelo","Hauling","Salvage","Delivery","Defend","Rescue"].map(r => `<button class="chip" data-mquick="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+    <p class="hint mt">Every contract in the game files: who offers it, where, what it pays, the reputation you need and earn, the cargo for hauling jobs, and the odds of each blueprint drop.</p></div>`;
+  h += `<div class="panel ms-b"><div class="panel-title">Recently viewed</div>${cfg.recent.length ? `<div class="plist">${cfg.recent.slice(0, 6).map(r => `<div class="prow"><div class="prow-main" data-mopen="${esc(r.id)}" style="grid-template-columns:1fr auto"><div class="prow-name">${esc(r.title)}</div><span class="chev">▶</span></div></div>`).join("")}</div>` : `<p class="muted">Contracts you open show up here.</p>`}</div></div>`;
+  if (G){
+    const types = [...new Set(L.map(typeOf).filter(Boolean))].map(t => [t, groupByTitle(L.filter(m => typeOf(m) === t)).length]).sort((a, b) => b[1] - a[1]);
+    const sys = SYSTEMS.map(s => [s, groupByTitle(L.filter(m => systemsOf(m).includes(s))).length]);
+    const bp = G.filter(g => g.bp), top = G.filter(g => !g.illegal && g.rmax).sort((a, b) => b.rmax - a.rmax).slice(0, 7);
+    h += `<div class="panel ms-c"><div class="panel-title">Every contract <span class="muted mono" style="margin-left:auto;letter-spacing:.1em">${fmtNum(G.length)} · ${fmtNum(L.length)} versions</span></div>
+      <label class="ms-lbl">By system</label><div class="chips">${sys.map(([s, n]) => `<button class="chip sys-chip c-${s.toLowerCase()}" data-mgo-sys="${s}">${s}<span class="n">${fmtNum(n)}</span></button>`).join("")}</div>
+      <label class="ms-lbl">By type</label><div class="chips">${types.map(([t, n]) => chip(`data-mgo-type="${esc(t)}"`, t, n)).join("")}</div>
+      <label class="ms-lbl">Blueprints</label><div class="chips">${chip("data-mgo-bp", "Awards blueprints", bp.length)}${chip(`data-mgo-legal="Illegal"`, "Illegal", G.filter(g => g.illegal).length)}</div></div>`;
+    h += `<div class="panel ms-d"><div class="panel-title">Highest paying · legal</div><div class="plist">${top.map(row).join("")}</div></div>`;
+    h += `<div class="panel ms-e"><div class="panel-title">Blueprint drops</div><div class="plist">${bp.sort((a, b) => b.rmax - a.rmax).slice(0, 7).map(row).join("")}</div></div>`;
+  } else h += `<div class="panel ms-c ms-wait"><div class="panel-title">Every contract</div>${caching}</div>`;
+  return h + `</div>`;
+}
 const needDesktop = t => App.desktop ? "" : UIx.head("Missions", t) + UIx.empty("◇", "Needs the desktop app", "Mission data loads through SCEtherLink.exe.");
 function viewSearch(){
   const nd = needDesktop("Search"); if (nd) return nd;
   let h = UIx.head("Contracts · game data", "Missions", MS.res ? `<span class="muted mono" style="font-size:12px">${fmtNum(MS.res.length)} result${MS.res.length === 1 ? "" : "s"}</span>` : "");
   h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search contracts by title: Purchase Order, Bounty, Wikelo, Hauling…" value="${esc(UI.q)}" data-mq data-fkey="mq" autocomplete="off"></div>`;
-  if (UI.q.trim().length < 2){
-    h += `<div class="grid2 mt"><div class="panel"><div class="panel-title">Quick search</div><div class="chips">${["Purchase Order","Bounty","Wikelo","Hauling","Salvage","Delivery","Defend","Rescue"].map(r => `<button class="chip" data-mquick="${esc(r)}">${esc(r)}</button>`).join("")}</div>
-      <p class="hint mt">Every contract in the game files: who offers it, where, what it pays, the reputation you need and earn, the cargo for hauling jobs, and the odds of each blueprint drop. Use <b>Browse</b> to filter all of them by system, type and blueprint rewards.</p></div>
-      <div class="panel"><div class="panel-title">Recently viewed</div>${cfg.recent.length ? `<div class="plist">${cfg.recent.map(r => `<div class="prow"><div class="prow-main" data-mopen="${esc(r.id)}" style="grid-template-columns:1fr auto"><div class="prow-name">${esc(r.title)}</div><span class="chev">▶</span></div></div>`).join("")}</div>` : `<p class="muted">Contracts you open show up here.</p>`}</div></div>`;
-    return h;
-  }
+  if (UI.q.trim().length < 2) return h + startPage();
   if (MS.loading) return h + `<div class="mt">${UIx.loading("Searching contracts…")}</div>`;
   if (MS.err) return h + `<div class="note-box bad mt">${esc(MS.err)} <button class="btn sm ghost" data-mretry>Retry</button></div>`;
   const groups = groupByTitle(MS.res || []);
@@ -269,6 +296,9 @@ function onClick(e){
   if (t.closest("[data-mretry]")) return runSearch();
   if (t.closest("[data-mretrydet]")){ delete DET[UI.id]; return loadDetail(UI.id); }
   if (t.closest("[data-mreloadall]")){ ALL.list = null; ALL.err = ""; if (UI.view !== "browse") App.nav("browse"); else loadAll(true); return; }
+  const go = t.closest("[data-mgo-sys],[data-mgo-type],[data-mgo-bp],[data-mgo-legal]");
+  if (go){ UI.sys = go.dataset.mgoSys || "All"; UI.type = go.dataset.mgoType || "All"; UI.bp = go.dataset.mgoBp !== undefined; UI.legal = go.dataset.mgoLegal || "All"; UI.bq = "";
+    Object.assign(cfg, {sys: UI.sys, type: UI.type, bp: UI.bp, legal: UI.legal}); persist(); return App.nav("browse"); }
   const sy = t.closest("[data-msys]"); if (sy){ UI.sys = cfg.sys = sy.dataset.msys; persist(); return App.render(); }
   const lg = t.closest("[data-mlegal]"); if (lg){ UI.legal = cfg.legal = lg.dataset.mlegal; persist(); return App.render(); }
 }
@@ -298,7 +328,7 @@ App.register({
     if (key.startsWith("fx:")){ UI.view = "fx"; FX().onNav(key.slice(3)); FX().enter?.(); }
     else if (key.startsWith("detail:")){ UI.view = "detail"; UI.id = key.slice(7); } else UI.view = key; },
   render: () => UI.view === "fx" ? FX().render() : ({search: viewSearch, browse: viewBrowse, detail: viewDetail, about: viewAbout}[UI.view] || viewSearch)(),
-  enter: () => { if (UI.view === "fx") return FX().enter?.(); if (UI.view === "search" && UI.q.trim().length >= 2 && !MS.res && !MS.loading) runSearch(); },
+  enter: () => { loadAll(); if (UI.view === "fx") return FX().enter?.(); if (UI.view === "search" && UI.q.trim().length >= 2 && !MS.res && !MS.loading) runSearch(); },
   onClick: e => UI.view === "fx" ? FX().onClick(e) : onClick(e),
   onInput: e => UI.view === "fx" ? FX().onInput?.(e) : onInput(e),
   onChange: e => UI.view === "fx" ? FX().onChange?.(e) : onChange(e),

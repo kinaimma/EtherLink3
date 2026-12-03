@@ -91,7 +91,7 @@ function viewSettings(){
       <option value="off" ${App.settings.app?.gpu === "off" ? "selected" : ""}>Off: software rendering, slow (after a restart)</option></select></div>
     <label class="opt-chk" style="margin-top:6px"><input type="checkbox" data-termfx ${App.sec("app").termFx !== false ? "checked" : ""}> Terminal effects (access animation, hologram glow on 3D views)</label>
     <label class="opt-chk" style="margin-top:6px"><input type="checkbox" data-news ${App.sec("app").news !== false ? "checked" : ""}> HCN news ticker under the top bar</label>
-    <p class="hint">Telemetry auto-connect is under Telemetry → Setup. Radio volume and favorites are remembered automatically.</p>
+    <p class="hint">Telemetry auto-connect is under Deck → Setup. Radio volume and favorites are remembered automatically.</p>
     <div class="kv mt"><b>Version</b><span class="mono">SC · Ether Link ${esc(i.version || "dev")}</span><b>Game data</b><span class="mono">Alpha 4.10.3</span></div></div></div>`;
 }
 

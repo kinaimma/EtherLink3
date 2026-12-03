@@ -84,14 +84,14 @@ const smooth = k => k * k * (3 - 2 * k);
 function demoFrame(T){
   const t = T % DEMO_LEN, A = "ANNUNCIATOR_STATE_";
   const vit = {health: {current: 100, max: 100}, oxygen: {current: 98, max: 100}, hunger: {current: 71 - T / 60 % 20, max: 100}, thirst: {current: 84 - T / 45 % 25, max: 100},
-    body_temperature: {current: 36.6 + wave(T, 40, .15), max: 45}, heart_rate: 72 + wave(T, 9, 4), gravity: 1, pressure: 1.0, intoxication_level: 0};
+    body_temperature: {current: 36.6 + wave(T, 40, .15), max: 45}, heart_rate: 72 + wave(T, 47, 4) + wave(T, 13, 1.5), gravity: 1, pressure: 1.0, intoxication_level: 0};
   const env = {external_temperature: 21.3 + wave(T, 70, .6), ambient_radiation_rate: 0, breathable_atmosphere: true};
   const st = {locomotion: "ACTOR_LOCOMOTION_STATE_ON_FOOT", crew_role: "ACTOR_CREW_ROLE_UNSPECIFIED", seat_name: "", uec_balance: 1284650};
   const f = {actor: {vitals: vit, environment: env, state: st}, weapons: {}, events: {events: []}};
   const evAt = [];
   if (t < 24){                                   // on foot in Lorville, walking to the hangar
-    vit.heart_rate = 74 + wave(T, 6, 5) + (t > 14 ? 14 : 0); vit.gravity = 1.0;
-    return {f, phase: "foot", ev: t < 1 ? "Demo: on foot in Lorville" : ""};
+    vit.heart_rate = 74 + wave(T, 31, 4) + (t > 14 ? 14 * smooth(seg(t, 14, 18)) : 0); vit.gravity = 1.0;
+    return {f, phase: "foot", ev: t < 1 ? "Demo: on foot in Lorville" : t >= 5 && t < 6 ? "Contract accepted: Recover abandoned cargo" : t >= 10 && t < 11 ? "Arrived at Teasa Spaceport" : t >= 15 && t < 16 ? "Heart rate up: running to the hangar" : t >= 20 && t < 21 ? "Hangar assigned: Hornet F7C" : ""};
   }
   // seated
   st.locomotion = "ACTOR_LOCOMOTION_STATE_SEATED"; st.crew_role = "ACTOR_CREW_ROLE_PILOT";
@@ -101,7 +101,7 @@ function demoFrame(T){
     const k = t - 132, sp = smooth(seg(k, 0, 5)) * 24 + wave(k, 4, 2);
     f.vehicle = {state: {name: "Cyclone", class_name: "TMBL_Cyclone", manufacturer: "Tumbril", type: "VEHICLE_TYPE_GROUND", lights_enabled: k > 8, health: .71,
       doors: {open_state: "DOOR_OPEN_STATE_CLOSED", lock_state: "DOOR_LOCK_STATE_LOCKED"},
-      annunciators: Object.fromEntries(ANN.map(a => [a, A + (a === "shld" ? "MINOR_ON" : "NOMINAL")])),
+      annunciators: Object.fromEntries(ANN.map(a => [a, A + "NOMINAL"])),
       power: {powerplants: true, engines: true, weapons: true, coolers: true, life_support: true, gravity_generators: false, sensors: true, shield_generators: false, shield_emitters: false},
       flight: {state: {is_landed: true}, instruments: {speed: sp, heading: (268 + k * 2) % 360, altitude: 312, radar_altitude: 1.2, vertical_speed_indicator: wave(k, 3, .4), g_meter: {current: 1 + Math.abs(wave(k, 2.5, .25)), max: 6}, hydrogen_fuel: .83, quantum_fuel: 0, atmospheric_density: 1}}}};
     return {f, phase: "ground", ev: k < 1 ? "Now in CYCLONE" : ""};
@@ -148,7 +148,7 @@ function demoFrame(T){
     if (k >= 9 && k < 13){ vs.annunciators.misl = A + "MAJOR_FLASHING"; if (k < 9.6) ev = "Missile lock"; }
     if (k >= 11) f.weapons.countermeasures[0].amount = 24 - Math.min(4, Math.floor(k - 10));
     if (k < 1) ev = "Under fire";
-    fi.g_meter.current = 2 + Math.abs(wave(k, 2.1, 2.5)); vit.heart_rate = 118 + wave(k, 3, 12);
+    fi.g_meter.current = 2 + Math.abs(wave(k, 2.1, 2.5)); vit.heart_rate = 84 + 38 * Math.sin(seg(k, 0, 30) * Math.PI) + wave(k, 7, 3);
   }
   if (t >= 82){ vs.health = .71; vs.shields.faces = [.85, .9, .92, .88].map(x => Math.min(1, x + (t - 82) * .01)); vs.shields.level = vs.shields.faces.reduce((a, b) => a + b, 0) / 4; }
   if (t >= 100 && t < 118){                      // quantum travel
@@ -182,12 +182,12 @@ function ensureRoot(){
     <header class="dk-head">
       <div class="dk-brand"><b>ETHER LINK</b><i>//</i><span>DECK</span><small>Star Citizen telemetry</small></div>
       <nav class="dk-tabs">${TABS.map(([k, l]) => `<button class="dk-tab" data-dktab="${k}"><span>${l}</span></button>`).join("")}</nav>
-      <button class="dk-auto" data-dk="auto" title="Follow the seat you're in: on foot, ship or ground vehicle"><i></i>Auto switch</button>
+      <button class="dk-auto" data-dk="auto" title="Follow the seat you're in: on foot, ship or ground vehicle"><i></i>Auto<span> switch</span></button>
       <div class="dk-sp"></div>
       <button class="dk-src" data-dk="src"><i></i><b data-h="src">DEMO</b><small data-h="srcsub">no telemetry</small></button>
       <button class="dk-btn" data-dk="sister" data-h="sister" title="Open Fleet in its own window">${IC.fleet}<span>Fleet</span></button>
       <button class="dk-ib" data-dk="popself" title="Open this tab in its own window">${IC.pop}</button>
-      <button class="dk-ib" data-dk="setup" title="Telemetry setup">${IC.wrench}</button>
+      <button class="dk-ib" data-dk="setup" title="Deck setup: connect the game's telemetry">${IC.wrench}</button>
       <button class="dk-ib" data-dk="close" title="Close the deck">${IC.x}</button>
     </header>
     <main class="dk-body" data-dkbody></main>
@@ -210,7 +210,7 @@ const H = k => D.root.querySelector(`[data-h="${k}"]`);
 function fleetEvent(fn, e){ if (D.tab === "fleet" && D.root.querySelector("[data-dkbody]").contains(e.target)) App.byId.fleet?.[fn]?.(e); }
 
 /* ---------- building blocks (built once, updated through data-b / data-p / data-st) ---------- */
-const tile = (ic, title, body, o = {}) => `<section class="dk-t ${o.cls || ""}" ${o.st ? `data-st="${o.st}"` : ""} ${o.style ? `style="${o.style}"` : ""}>
+const tile = (ic, title, body, o = {}) => `<section class="dk-t ${o.cls || ""}" ${o.a ? `data-a="${o.a}"` : ""} ${o.st ? `data-st="${o.st}"` : ""} ${o.style ? `style="${o.style}"` : ""}>
   <header><span class="ic">${ic || ""}</span><span class="tt">${esc2(title)}</span>${o.right ? `<span class="rt">${o.right}</span>` : ""}</header>${body}</section>`;
 const B = (k, v = "—") => `<b data-b="${k}">${v}</b>`;
 const bigv = (k, unit, sub) => `<div class="dk-v"><b data-b="${k}">—</b>${unit ? `<small data-b="${k}_u">${unit}</small>` : ""}</div>${sub ? `<div class="dk-sub" data-b="${sub}">&nbsp;</div>` : ""}`;
@@ -235,23 +235,25 @@ function pageFoot(){
         <div class="dk-hr"><div class="dk-hrv"><small>Heart rate</small><div><b data-b="hr">—</b><span>BPM</span></div><em data-b="hrst">—</em></div><div class="dk-ecg"><svg viewBox="0 0 200 50" preserveAspectRatio="none"><path data-ecg d="M0 25h200"/></svg></div></div></div>
       <div class="dk-kvs"><div class="dk-kv"><span>Drug level (BDL)</span><b data-b="bdl">CLEAR</b></div>${bar("bdl", "warn")}
         <div class="dk-kv dk-note"><span data-b="bdlnote">Nothing in your system</span></div>
-        <div class="dk-kv"><span>Stance</span><b data-b="stance">—</b></div><div class="dk-kv"><span>aUEC</span><b data-b="uec">—</b></div><div class="dk-kv"><span>Zone</span><b data-b="zone2">—</b></div><div class="dk-kv"><span>CrimeStat</span><b data-b="cs">—</b></div></div>`, {cls: "dk-span2r dk-personal"})}
-    ${tile(IC.drop, "Hydration", `${bigv("thirst", "%")}${segbar("thirst")}`, {cls: "dk-small"})}
-    ${tile(IC.fork, "Nutrition", `${bigv("hunger", "%")}${segbar("hunger")}`, {cls: "dk-small"})}
-    ${tile(IC.o2, "Oxygen", `${bigv("o2", "%")}${segbar("o2")}`, {cls: "dk-small"})}
-    ${tile(IC.thermo, "Body temp", `${bigv("bt", "°C", "btst")}`, {cls: "dk-small"})}
-    ${tile(IC.lungs, "Atmosphere", `<div class="dk-v txt"><b data-b="atm">—</b></div><div class="dk-sub" data-b="atmsub">&nbsp;</div>`, {cls: "dk-small"})}
-    ${tile(IC.thermo, "Outside", `${bigv("ext", "°C")}`, {cls: "dk-small"})}
-    ${tile(IC.press, "Pressure", `${bigv("press", "ATM")}`, {cls: "dk-small"})}
-    ${tile(IC.grav, "Gravity", `${bigv("grav", "G")}`, {cls: "dk-small"})}
-    ${tile(IC.rad, "Radiation", `${bigv("rad", "rad/s")}`, {cls: "dk-small"})}
-    ${tile(IC.zone, "Zone", `<div class="dk-v txt"><b data-b="zone">—</b></div><div class="dk-sub" data-b="zonesub">&nbsp;</div>`, {cls: "dk-small"})}
-    ${tile(IC.log, "Event log", `<div class="dk-log" data-log></div>`, {cls: "dk-logt", right: `<span data-b="logn">0 entries</span>`})}
+        <div class="dk-kv"><span>Stance</span><b data-b="stance">—</b></div><div class="dk-kv"><span>aUEC</span><b data-b="uec">—</b></div><div class="dk-kv"><span>Zone</span><b data-b="zone2">—</b></div><div class="dk-kv"><span>CrimeStat</span><b data-b="cs">—</b></div></div>`, {cls: "dk-span2r dk-personal", a: "pers"})}
+    ${tile(IC.drop, "Hydration", `${bigv("thirst", "%")}${segbar("thirst")}`, {cls: "dk-small", a: "th"})}
+    ${tile(IC.fork, "Nutrition", `${bigv("hunger", "%")}${segbar("hunger")}`, {cls: "dk-small", a: "hu"})}
+    ${tile(IC.o2, "Oxygen", `${bigv("o2", "%")}${segbar("o2")}`, {cls: "dk-small", a: "o2"})}
+    ${tile(IC.thermo, "Body temp", `${bigv("bt", "°C", "btst")}`, {cls: "dk-small", a: "bt"})}
+    ${tile(IC.lungs, "Atmosphere", `<div class="dk-v txt"><b data-b="atm">—</b></div><div class="dk-sub" data-b="atmsub">&nbsp;</div>`, {cls: "dk-small", a: "atm"})}
+    ${tile(IC.thermo, "Outside", `${bigv("ext", "°C")}`, {cls: "dk-small", a: "ext"})}
+    ${tile(IC.press, "Pressure", `${bigv("press", "ATM")}`, {cls: "dk-small", a: "prs"})}
+    ${tile(IC.grav, "Gravity", `${bigv("grav", "G")}`, {cls: "dk-small", a: "grv"})}
+    ${tile(IC.rad, "Radiation", `${bigv("rad", "rad/s")}`, {cls: "dk-small", a: "rad"})}
+    ${tile(IC.zone, "Zone", `<div class="dk-v txt"><b data-b="zone">—</b></div><div class="dk-sub" data-b="zonesub">&nbsp;</div>`, {cls: "dk-small", a: "zone"})}
+    ${tile(IC.log, "Event log", `<div class="dk-log" data-log></div>`, {cls: "dk-logt", a: "log", right: `<span data-b="logn">0 entries</span>`})}
+    ${tile(IC.life, "Vitals · last 5 min", `<div class="dk-trend" data-trend><svg viewBox="0 0 300 100" preserveAspectRatio="none"><g class="gr"></g><path data-tr="hr"/><path data-tr="thirst"/><path data-tr="hunger"/><path data-tr="o2"/></svg></div>
+      <div class="dk-trleg"><span class="hr">Heart rate <b data-b="tr_hr">—</b></span><span class="thirst">Hydration <b data-b="tr_thirst">—</b></span><span class="hunger">Nutrition <b data-b="tr_hunger">—</b></span><span class="o2">Oxygen <b data-b="tr_o2">—</b></span></div>`, {cls: "dk-trendt", a: "trend"})}
     ${contractsTile()}
   </div>`;
 }
 function contractsTile(){
-  return tile(IC.ctr, "Active contracts", `<div class="dk-ctr" data-ctr></div>`, {cls: "dk-ctrt amber", right: `<span data-b="ctrn">—</span>`});
+  return tile(IC.ctr, "Contracts", `<div class="dk-ctr" data-ctr></div>`, {cls: "dk-ctrt amber", a: "ctr", right: `<span data-b="ctrn">—</span>`});
 }
 function vehicleTile(ground){
   return tile(ground ? IC.gear : IC.ship, "Active vehicle", `<div class="dk-chips" data-chips></div>
@@ -262,38 +264,40 @@ function vehicleTile(ground){
     <div class="dk-vbars"><div><div class="dk-kv"><span>Hull</span><b data-b="hull">—</b></div>${segbar("hull")}
       <div class="dk-kv"><span>Shields</span><b data-b="shld">—</b></div>${segbar("shld")}</div>
       <div class="dk-me">${[["hp", "Health"], ["hunger", "Nutrition"], ["thirst", "Hydration"]].map(([k, l]) => `<div class="dk-kv"><span>${l}</span><b data-b="me_${k}">—</b></div>${bar("me_" + k, "thin")}`).join("")}</div></div>`,
-    {cls: "dk-vehicle", right: `<span data-b="vtype">—</span>`});
+    {cls: "dk-vehicle", a: "veh", right: `<span data-b="vtype">—</span>`});
 }
 const PWRS = [["weapons", "Weapons", IC.wpn], ["engines", "Thrusters", IC.thr], ["shield_generators", "Shields", IC.shd], ["shield_emitters", "Emitters", IC.emit], ["life_support", "Life support", IC.life],
   ["sensors", "Radar", IC.radar], ["coolers", "Coolers", IC.cool], ["gravity_generators", "Gravity gen", IC.gen]];
+const PSHORT = {weapons: "WPN", engines: "THR", shield_generators: "SHLD", shield_emitters: "EMIT", life_support: "LIFE", sensors: "RADR", coolers: "COOL", gravity_generators: "GRAV"};
 function powerTile(list){
   return tile(IC.bolt, "Power management", `<div class="dk-pwr">
     <div class="dk-pp" data-st="" data-pp><small>Power plant</small><div class="dk-ppbars">${"<i></i>".repeat(10)}</div><span><b data-b="ppn">—</b> powered</span><div class="dk-ppst" data-b="pp">—</div></div>
     ${list.map(([k, l, ic]) => `<div class="dk-sys" data-st="" data-sys="${k}"><small>${l}</small><div class="dk-sysic">${ic}</div><div class="dk-pips">${"<i></i>".repeat(4)}</div><b data-b="sys_${k}">—</b></div>`).join("")}</div>`,
-    {cls: "dk-power", right: `<span data-b="pwrsum">—</span>`});
+    {cls: "dk-power", a: "pwr", right: `<span data-b="pwrsum">—</span>`});
 }
 function pageFlight(){
   return `<div class="dk-g dk-flight-g">
     ${vehicleTile(false)}
-    ${tile(IC.spd, "Velocity", `<div class="dk-velo">${bigv("spd", "m/s", "spdsub")}${arc("spd")}</div><div class="dk-kv"><span>Boost</span><b data-b="boost">—</b></div>${segbar("boost", "fine")}`, {cls: "dk-velt"})}
-    ${tile(IC.grav, "G-load", `${bigv("gl", "G")}${segbar("gl", "short")}`)}
-    ${tile(IC.hdg, "Heading", `${bigv("hdg", "°")}${tape("hdg")}`)}
-    ${tile(IC.h2, "Hydrogen", `<div class="dk-kv"><span>Hydrogen tanks</span><b data-b="h2">—</b></div>${segbar("h2", "fine")}`, {cls: "dk-fuel"})}
-    ${tile(IC.qt, "Quantum", `<div class="dk-kv"><span data-b="qtst">Drive idle</span><b data-b="qf">—</b></div>${segbar("qf", "fine")}`, {cls: "dk-fuel"})}
-    ${tile(IC.vs, "Vertical speed", `${bigv("vsi", "m/s", "vsist")}`)}
-    ${tile(IC.alt, "Altitude", `${bigv("alt", "m", "altsub")}`)}
-    ${tile(IC.ctl, "Controls", `<div class="dk-ctl">${lamp("lights", "Lights")}${lamp("coupled", "Flight")}${lamp("vtol", "VTOL")}${lamp("ready", "Flight ready")}</div>`, {cls: "dk-ctlt"})}
+    ${tile(IC.spd, "Velocity", `<div class="dk-velo">${bigv("spd", "m/s", "spdsub")}${arc("spd")}</div><div class="dk-kv"><span>Boost</span><b data-b="boost">—</b></div>${segbar("boost", "fine")}`, {cls: "dk-velt", a: "velo"})}
+    ${tile(IC.grav, "G-load", `${bigv("gl", "G")}${segbar("gl", "short")}`, {a: "gl"})}
+    ${tile(IC.hdg, "Heading", `${bigv("hdg", "°")}${tape("hdg")}`, {a: "hdg"})}
+    ${tile(IC.h2, "Hydrogen", `<div class="dk-kv"><span>Hydrogen tanks</span><b data-b="h2">—</b></div>${segbar("h2", "fine")}`, {cls: "dk-fuel", a: "h2"})}
+    ${tile(IC.qt, "Quantum", `<div class="dk-kv"><span data-b="qtst">Drive idle</span><b data-b="qf">—</b></div>${segbar("qf", "fine")}<div class="dk-sub" data-b="qteta">&nbsp;</div>`, {cls: "dk-fuel", a: "qt"})}
+    ${tile(IC.vs, "Vertical speed", `${bigv("vsi", "m/s", "vsist")}`, {a: "vsi"})}
+    ${tile(IC.alt, "Altitude", `${bigv("alt", "m", "altsub")}`, {a: "alt"})}
+    ${tile(IC.ctl, "Controls", `<div class="dk-ctl">${lamp("lights", "Lights")}${lamp("coupled", "Flight")}${lamp("vtol", "VTOL")}${lamp("ready", "Flight ready")}</div>`, {cls: "dk-ctlt", a: "ctl"})}
+    ${tile(IC.wpn, "Weapons", `<div class="dk-wpns" data-wpns></div>`, {cls: "dk-wpnt", a: "wpn", right: `<span data-b="wpreset">—</span>`})}
     ${powerTile(PWRS)}
   </div>`;
 }
 function pageGround(){
   return `<div class="dk-g dk-ground-g">
     ${vehicleTile(true)}
-    ${tile(IC.spd, "Velocity", `<div class="dk-velo">${bigv("spd", "m/s", "spdsub")}${arc("spd")}</div>`, {cls: "dk-velt"})}
-    ${tile(IC.hdg, "Heading", `${bigv("hdg", "°")}${tape("hdg")}`)}
-    ${tile(IC.grav, "G-load", `${bigv("gl", "G")}${segbar("gl", "short")}`)}
-    ${tile(IC.ctl, "Controls", `<div class="dk-ctl">${lamp("lights", "Lights")}${lamp("doors", "Doors")}</div>`, {cls: "dk-ctlt"})}
-    ${tile(IC.h2, "Fuel", `<div class="dk-kv"><span>Hydrogen</span><b data-b="h2">—</b></div>${segbar("h2", "fine")}`, {cls: "dk-fuel"})}
+    ${tile(IC.spd, "Velocity", `<div class="dk-velo">${bigv("spd", "m/s", "spdsub")}${arc("spd")}</div>`, {cls: "dk-velt", a: "velo"})}
+    ${tile(IC.hdg, "Heading", `${bigv("hdg", "°")}${tape("hdg")}`, {a: "hdg"})}
+    ${tile(IC.grav, "G-load", `${bigv("gl", "G")}${segbar("gl", "short")}`, {a: "gl"})}
+    ${tile(IC.ctl, "Controls", `<div class="dk-ctl">${lamp("lights", "Lights")}${lamp("doors", "Doors")}</div>`, {cls: "dk-ctlt", a: "ctl"})}
+    ${tile(IC.h2, "Fuel", `<div class="dk-kv"><span>Hydrogen</span><b data-b="h2">—</b></div>${segbar("h2", "fine")}`, {cls: "dk-fuel", a: "h2"})}
     ${powerTile(PWRS.filter(p => ["weapons", "engines", "life_support", "sensors", "coolers"].includes(p[0])))}
   </div>`;
 }
@@ -312,7 +316,7 @@ function pageMfd(){
           <div class="dk-faces" data-faces><svg viewBox="0 0 120 120"><circle class="core" cx="60" cy="60" r="22"/>${[0, 1, 2, 3].map(i => `<path data-face="${i}" d=""/>`).join("")}<text x="60" y="64" data-b="shldc">—</text></svg></div>
           <div class="dk-vbar" data-p="shld"><i></i><small>Shields</small><b data-b="shld">—</b></div></div>
         <div class="dk-selfrow"><div><small>Decoy</small>${B("decoy")}</div><div><small>Noise</small>${B("noise")}</div><div><small>Weapons ready</small>${B("wready")}</div></div>`, {cls: "dk-mfdp"})}
-      ${tile(IC.bolt, "Power", `<div class="dk-pcols">${PWRS.map(([k, l, ic]) => `<div class="dk-pcol" data-st="" data-sys="${k}"><div class="dk-pstack">${"<i></i>".repeat(8)}</div><span>${ic}</span><small>${l}</small></div>`).join("")}</div>
+      ${tile(IC.bolt, "Power", `<div class="dk-pcols">${PWRS.map(([k, l, ic]) => `<div class="dk-pcol" data-st="" data-sys="${k}" title="${l}"><div class="dk-pstack">${"<i></i>".repeat(8)}</div><span>${ic}</span><small>${PSHORT[k]}</small></div>`).join("")}</div>
         <div class="dk-kv"><span>Power plant</span><b data-b="pp">—</b></div>`, {cls: "dk-mfdp"})}
       ${tile(IC.ctl, "IFCS", `<div class="dk-ifcs">${IFCS.map(([k, l]) => `<div class="dk-if" data-st="" data-if="${k}"><b>${l}</b><small data-b="if_${k}">—</small></div>`).join("")}</div>`, {cls: "dk-mfdp"})}
       ${tile(IC.cfg, "Configuration", `<div class="dk-conf">${CONF.map(([k, l]) => `<div class="dk-cf" data-st="" data-cf="${k}"><span>${l}</span><i></i></div>`).join("")}</div>`, {cls: "dk-mfdp"})}
@@ -326,6 +330,7 @@ function values(f, gl){
   const hp = gp(av.health), th = gp(av.thirst), hu = gp(av.hunger), o2 = gp(av.oxygen), bt = num(av.body_temperature?.current), hr = Math.round(num(av.heart_rate));
   V.hp = av.health ? Math.round(hp) : "—"; P.hp = hp; ST.hp = hp < 25 ? "crit" : hp < 60 ? "warn" : "";
   V.hr = hr || "—"; V.hrst = hr > 150 ? "STRESSED" : hr > 100 ? "ELEVATED" : hr ? "RESTING" : "—";
+  V.tr_hr = hr ? hr + " bpm" : "—"; V.tr_thirst = av.thirst ? Math.round(th) + "%" : "—"; V.tr_hunger = av.hunger ? Math.round(hu) + "%" : "—"; V.tr_o2 = av.oxygen ? Math.round(o2) + "%" : "—";
   V.thirst = av.thirst ? Math.round(th) : "—"; P.thirst = th; V.hunger = av.hunger ? Math.round(hu) : "—"; P.hunger = hu; V.o2 = av.oxygen ? Math.round(o2) : "—"; P.o2 = o2;
   for (const [k, l] of [["me_hp", hp], ["me_hunger", hu], ["me_thirst", th]]){ V[k] = Math.round(l) + "%"; P[k] = l; }
   V.bt = av.body_temperature ? bt.toFixed(1) : "—"; V.btst = bt > 38.5 ? "OVERHEATING" : bt && bt < 35.5 ? "HYPOTHERMIA" : bt ? "NORMAL" : "";
@@ -364,6 +369,8 @@ function values(f, gl){
         : /ALIGNING/.test(qs) ? `ALIGNING · SPOOL ${Math.round(p01(qt.spool_ratio))}% · CAL ${Math.round(p01(qt.calibration_ratio))}%` : /COOLDOWN/.test(qs) ? "COOLING DOWN" : /IDLE/.test(qs) ? (dest ? "READY · " + dest : "DRIVE IDLE") : "DRIVE OFF")
       : sp > 100000 ? "IN QUANTUM" : qa === "warn" ? "SPOOLING · CALIBRATING" : /NAV/.test(mm) ? "DRIVE READY" : "DRIVE IDLE";
     V.qtst = V.qtst.toUpperCase();
+    V.qteta = qt && dest ? (`→ ${dest}` + (qt.eta_seconds ? ` · ETA ${hhmmss(qt.eta_seconds * 1000)}` : "") + (qt.remaining_distance_m ? ` · ${(qt.remaining_distance_m / 1e9).toFixed(2)} Gm` : "")).toUpperCase() : "";
+    D.wpn = f.weapons?.weapons || []; V.wpreset = f.weapons?.preset_name ? String(f.weapons.preset_name).toUpperCase() : "—";
     const gear = String(fs.gear || ""); V.gear = /DEPLOYED/.test(gear) ? "GEAR DOWN" : /DEPLOYING/.test(gear) ? "DEPLOYING" : /RETRACTING/.test(gear) ? "RETRACTING" : /RETRACTED/.test(gear) ? "GEAR UP" : vs.type === "VEHICLE_TYPE_GROUND" ? "WHEELS" : "—";
     ST.gearchip = /DEPLOYED/.test(gear) ? "warn" : /ING/.test(gear) ? "flash" : "";
     const hull = vs.health != null ? p01(vs.health) : null; V.hull = hull == null ? "—" : Math.round(hull) + "%"; P.hull = hull ?? 0; ST.hull = hull != null && hull < 25 ? "crit" : hull != null && hull < 50 ? "warn" : "";
@@ -406,7 +413,7 @@ function alertText(f, ann){
 /* ---------- derived events (the event log): what changed between frames ---------- */
 function events(f, prev, demoEv){
   const now = Date.now(), add = (lvl, text) => { D.ev.unshift({at: now, lvl, text}); if (D.ev.length > 60) D.ev.pop(); };
-  if (demoEv && demoEv !== D.lastDemoEv) add(/fire|lock|hit/i.test(demoEv) ? "crit" : /quantum|gear|spool/i.test(demoEv) ? "warn" : "", demoEv);
+  if (demoEv && demoEv !== D.lastDemoEv){ add(/fire|lock|hit/i.test(demoEv) ? "crit" : /quantum|gear|spool/i.test(demoEv) ? "warn" : "", demoEv); D.ev[0].demo = 1; }
   D.lastDemoEv = demoEv;
   if (D.demo || !prev) return;
   const vs = g(f, "vehicle.state"), pv = g(prev, "vehicle.state");
@@ -497,6 +504,36 @@ function updateContracts(){
     || `<div class="dk-none">No accepted contracts in Game.log this session.</div>`;
   const n = D.root.querySelector('[data-b="ctrn"]'); if (n) setText(n, list.length ? String(list.length).padStart(2, "0") + " ACTIVE" : "NONE");
 }
+/* weapons list (Flight, 16:9) */
+function updateWeapons(){
+  const el = D.root.querySelector("[data-wpns]"); if (!el) return;
+  const L = D.wpn || [], key = JSON.stringify(L); if (el._k === key) return; el._k = key;
+  el.innerHTML = L.map((w, i) => `<div class="dk-wr" data-st="${w.ready_to_fire ? "on" : w.is_powered ? "avail" : ""}"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc2(String(w.name || "Weapon").replace(/_\d{6,}$/, ""))}</b><em>${w.ready_to_fire ? "READY" : w.is_powered ? "POWERED" : "OFF"}</em></div>`).join("")
+    || `<div class="dk-none">No weapons reported.</div>`;
+}
+/* vitals trend (On foot, 16:9): a sample every 2 s, 5 minutes kept; the demo fills its history at once */
+const TR = {hr: [40, 180], thirst: [0, 100], hunger: [0, 100], o2: [0, 100]};
+function sampleOf(f){ const av = g(f, "actor.vitals") || {}; return {hr: num(av.heart_rate), thirst: gp(av.thirst), hunger: gp(av.hunger), o2: gp(av.oxygen)}; }
+function trackTrends(f){
+  const now = Date.now(); D.hist ||= [];
+  if (D.demo && !D.histDemo){ D.histDemo = true; D.hist = []; const T = (now - D.t0) / 1000; for (let k = 149; k > 0; k--) D.hist.push({t: now - k * 2000, ...sampleOf(demoFrame(T - k * 2).f)}); }
+  if (!D.demo && D.histDemo){ D.histDemo = false; D.hist = []; }
+  if (D.hist.length && now - D.hist[D.hist.length - 1].t < 2000) return false;
+  if (!g(f, "actor.vitals")) return false;
+  D.hist.push({t: now, ...sampleOf(f)}); while (D.hist.length && now - D.hist[0].t > 300000) D.hist.shift();
+  return true;
+}
+function updateTrends(force){
+  const el = D.root.querySelector("[data-trend]"); if (!el) return;
+  if (!force && el._n === D.hist?.length && el._t === D.hist?.[D.hist.length - 1]?.t) return;
+  const H = D.hist || []; el._n = H.length; el._t = H[H.length - 1]?.t;
+  const now = Date.now();
+  for (const [k, [lo, hi]] of Object.entries(TR)){
+    const p = el.querySelector(`[data-tr="${k}"]`); if (!p) continue;
+    p.setAttribute("d", H.map((s, i) => `${i ? "L" : "M"}${(300 - (now - s.t) / 300000 * 300).toFixed(1)} ${(96 - clamp((s[k] - lo) / (hi - lo) * 100) * .92).toFixed(1)}`).join(""));
+  }
+  const gr = el.querySelector(".gr"); if (gr && !gr.childNodes.length) gr.innerHTML = [25, 50, 75].map(y => `<line x1="0" x2="300" y1="${y}" y2="${y}"/>`).join("") + [60, 120, 180, 240].map(x => `<line y1="0" y2="100" x1="${x}" x2="${x}"/>`).join("");
+}
 /* the heartbeat trace: a beat every 60/bpm seconds, drawn as it scrolls */
 function ecgStep(){
   const p = D.root?.querySelector("[data-ecg]"); if (!p) return;
@@ -566,14 +603,24 @@ function tabs(){
   for (const b of D.root.querySelectorAll("[data-dktab]")) b.classList.toggle("on", b.dataset.dktab === D.tab);
   D.root.querySelector('[data-dk="auto"]').classList.toggle("on", !!D.cfg.autoTab);
 }
+// demo: fill the event log with what the loop "already did", so a fresh demo doesn't open on a near-empty log
+function demoBackfill(){
+  if (D.evDemo) return; D.evDemo = true;
+  const now = Date.now(), T = (now - D.t0) / 1000; let last = "";
+  D.ev = D.ev.filter(e => !e.demo);
+  for (let s = Math.max(0, T - DEMO_LEN + 1); s < T; s += .5){ const e = demoFrame(s).ev;
+    if (e && e !== last) D.ev.unshift({at: now - (T - s) * 1000, demo: 1, lvl: /fire|lock|hit/i.test(e) ? "crit" : /quantum|gear|spool/i.test(e) ? "warn" : "", text: e});
+    last = e; }
+  D.ev = D.ev.slice(0, 60); D.lastDemoEv = demoFrame(T).ev;
+}
 /* ctx: {frame, demo, state, gl, alerts, cfg, rate} */
 function show(ctx){
   ensureRoot(); D.ctx = ctx; D.cfg = ctx.cfg;
   if (!D.started){ D.started = true; if (!D.tabSet && TABS.some(t => t[0] === ctx.cfg.tab)) D.tab = ctx.cfg.tab; if (ctx.cfg.autoTab == null) ctx.cfg.autoTab = true; } D.lowfx = !!ctx.cfg.lowFx;
-  document.body.classList.add("dk-on"); D.root.classList.toggle("lowfx", D.lowfx);
+  document.body.classList.add("dk-on"); D.root.classList.toggle("lowfx", D.lowfx); shape();
   let f = ctx.frame, demoEv = "";
   D.demo = !f && ctx.cfg.demo !== false;
-  if (D.demo){ const r = demoFrame((Date.now() - D.t0) / 1000); f = r.f; demoEv = r.ev; }
+  if (D.demo){ const r = demoFrame((Date.now() - D.t0) / 1000); f = r.f; demoEv = r.ev; demoBackfill(); }
   D.root.classList.toggle("demo", D.demo);
   if (D.cfg.autoTab && f && D.tab !== "fleet" && D.tab !== "mfd"){ const w = wantTab(f); if (w !== D.tab){ D.tab = w; D.cfg.tab = w; } }
   if (D.page !== D.tab) build();
@@ -586,7 +633,7 @@ function show(ctx){
   H("srcsub").textContent = D.demo ? (ctx.state?.enabled ? "waiting for the game" : "no telemetry") : live ? (ctx.state.rate ? ctx.state.rate + " updates/s" : "game connected") : (ctx.state?.status || "");
   D.root.querySelector('[data-dk="src"]').dataset.st = D.demo ? "demo" : live ? "live" : "off";
   const isFleet = D.tab === "fleet";
-  const sis = H("sister"); sis.dataset.dk = "sister"; sis.innerHTML = isFleet ? `${IC.deck}<span>Telemetry</span>` : `${IC.fleet}<span>Fleet</span>`; sis.title = isFleet ? "Open Telemetry in its own window" : "Open Fleet in its own window";
+  const sis = H("sister"); sis.dataset.dk = "sister"; sis.innerHTML = isFleet ? `${IC.deck}<span>Deck</span>` : `${IC.fleet}<span>Fleet</span>`; sis.title = isFleet ? "Open the Deck in its own window" : "Open Fleet in its own window";
   if (D.tab === "fleet") { D.root.querySelector('[data-dk="popself"]').title = "Open Fleet in its own window"; }
   // footer
   const R = values(f, ctx.gl);
@@ -599,12 +646,21 @@ function show(ctx){
   if (D.page !== "fleet"){
     const body = D.root.querySelector("[data-dkbody]"), novh = (D.page === "flight" || D.page === "ground" || D.page === "mfd") && !g(f, "vehicle.state");
     if (body.classList.contains("novh") !== novh) body.classList.toggle("novh", novh);
-    update(R); updateLog(); updateContracts();
+    trackTrends(f);
+    update(R); updateLog(); updateContracts(); updateWeapons(); updateTrends();
     if (D.page === "flight" || D.page === "ground") holo(g(f, "vehicle.state"));
   }
   else update(R);
   tick();
 }
+/* layout by shape: wide terminal (about 2.3:1 and wider), standard (16:9 / 16:10, the default), narrow (pop-outs, portrait) */
+function shape(){
+  if (!D.root) return;
+  const w = window.innerWidth, h = window.innerHeight, r = w / Math.max(1, h);
+  const s = r >= 2.3 ? "wide" : (r < 1.2 || w < 1000) ? "narrow" : "std";
+  if (D.root.dataset.shape !== s){ D.root.dataset.shape = s; if (D.els) for (const el of D.els.tape) el.style.transform = ""; }
+}
+window.addEventListener("resize", shape);
 function tick(){
   if (!D.root) return;
   setText(H("clock"), new Date().toLocaleTimeString([], {hour12: false}));
@@ -644,6 +700,6 @@ function onClick(e){
   fleetEvent("onClick", e);
 }
 
-window.Deck = {show, hide, refreshFleet, loopFx, demoFrame, seek: s => { D.t0 = Date.now() - s * 1000; }, get tab(){ return D.tab; }, set tab(v){ D.tabSet = true; if (v && v !== D.tab){ D.tab = v; D.page = ""; } }, get demo(){ return D.demo; }, get root(){ return D.root; }};
+window.Deck = {show, hide, refreshFleet, loopFx, demoFrame, seek: s => { D.t0 = Date.now() - s * 1000; D.histDemo = D.evDemo = false; }, get tab(){ return D.tab; }, set tab(v){ D.tabSet = true; if (v && v !== D.tab){ D.tab = v; D.page = ""; } }, get demo(){ return D.demo; }, get root(){ return D.root; }};
 loopFx();
 })();

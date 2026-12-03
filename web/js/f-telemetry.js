@@ -205,7 +205,7 @@ function flatten(v, prefix, out){
 function viewRaw(){
   hideDeck();
   const f = T.state?.frame;
-  let h = UIx.head("Telemetry · deck", "Raw Data");
+  let h = UIx.head("Deck · telemetry", "Raw Data");
   if (!f) return h + UIx.empty("⌁", T.state?.enabled ? "Waiting for the game" : "Not connected", "Raw fields appear once the game streams telemetry.");
   const q = UI.rawQ.toLowerCase();
   const rows = flatten(f, "", []).filter(([k]) => !q || k.toLowerCase().includes(q)).sort((a,b) => a[0].localeCompare(b[0]));
@@ -226,7 +226,7 @@ function diag(){
 }
 function viewSetup(){
   hideDeck();
-  let h = UIx.head("Telemetry · deck", "Setup");
+  let h = UIx.head("Deck · telemetry", "Setup");
   h += `<div class="grid2"><div class="panel"><div class="panel-title">Star Citizen 4.10.3 (LIVE): read-only</div>
     <ol class="hint" style="margin-top:0;padding-left:18px;line-height:1.9">
       <li>Open a Command Prompt and run:<br>${UIx.copy("setx GRPC_CLIENT_SERVER_ENABLED true")}</li>
@@ -249,7 +249,7 @@ function viewSetup(){
     <label class="opt"><span class="chk"><input type="checkbox" data-lowfx ${cfg.lowFx ? "checked" : ""}><span></span></span>Low-impact mode: update once a second, no glow, animation or blinking</label>
     ${diag()}
     <p class="hint">The game serves telemetry only to programs on the same PC (<code>127.0.0.1:2942</code>), about 14–20 updates per second. It contains no mods or memory reading, just the game's own local API. Session details (location, zones, contracts, server) come from the game's own <code>Game.log</code>, read-only.</p>
-    <p class="hint"><b>Stacking screens:</b> the pop-out button on the deck opens the tab you're on in its own window, and the Fleet / Telemetry button opens the other module in its own window. Open as many as you like and arrange them across monitors.</p>
+    <p class="hint"><b>Stacking screens:</b> the pop-out button on the deck opens the tab you're on in its own window, and the Fleet / Deck button opens the other module in its own window. Open as many as you like and arrange them across monitors.</p>
     <p class="hint"><b>Alerts:</b> critical values flash red and warnings turn amber; the strip along the bottom of the deck names the worst ones and lights the ten warning lamps. Thresholds: health, shields, hull 25 % · oxygen 20 % · hydration, nutrition 15 % · fuel 10 % · radiation 0.5 rad/s · pulse 175 · G-force 80 % of the limit · low altitude with the gear up · any MAJOR warning light.</p>
     <p class="hint"><b>Hyper-hydrating / hyper-metabolic:</b> the API sends the hydration and nutrition gauges but not the effects, so the deck measures how fast they drop. A drain well above your normal rate this session (1.8× or more) is flagged.</p>
     <p class="hint">Field reference: <a href="https://github.com/SpartanWolf723/sc-telemetry-api">sc-telemetry-api</a> · idea credit: <a href="https://github.com/Sokren/sc-telemetry-deck">sc-telemetry-deck</a></p>
@@ -284,10 +284,10 @@ function onNav(key){
 }
 
 App.register({
-  id: "telemetry", name: "Telemetry", tagline: "Deck", icon: "⌁", theme: "fleet", rgb: "95,227,255",
+  id: "telemetry", name: "Deck", tagline: "Live telemetry", icon: "⌁", theme: "fleet", rgb: "95,227,255",
   desc: "Live ship and character status from the game's local telemetry API on a full-screen deck: on foot, flight, ground, MFD and your fleet. Demo when the game isn't running.",
   ui: UI, init,
-  nav: () => [["Telemetry"], ["deck", "◫", "Deck"], ["raw", "≡", "Raw Data"], ["setup", "⚙", "Setup Guide"]],
+  nav: () => [["Deck"], ["deck", "◫", "Deck"], ["raw", "≡", "Raw Data"], ["setup", "⚙", "Setup Guide"]],
   current: () => UI.view,
   onNav,
   render: () => ({deck: viewDeck, raw: viewRaw, setup: viewSetup}[UI.view] || viewDeck)(),
