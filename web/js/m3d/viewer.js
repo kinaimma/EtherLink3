@@ -727,7 +727,7 @@ export async function createShipViewer(host, id, opts = {}){
     /* What to shoot: cols = colour per hull draw group (null = faint), onPick(groupIndex | -1, "click" | "hover", x, y); setParts(null) ends it */
     setParts(cols, onPick){ setParts(cols, onPick); },
     /* deploy animation: null, or {name}; deployed(true) unfolds (the built pose), deployed(false) folds up */
-    get anim(){ return AN ? {name: AN.name, deployed: animTo === 1} : null; },
+    get anim(){ return AN ? {name: AN.name, deployed: animTo === 1, labels: AN.labels || ["Fold up", "Unfold"]} : null; },   // labels: [go to the other end, back to the built pose]
     deployed(on){ if (!AN) return; animTo = on ? 1 : 0; animPrev = 0; dirty = true; },
     get groupCount(){ return hull ? hull.geometry.groups.length : 0; },
     get el(){ return renderer.domElement; },
