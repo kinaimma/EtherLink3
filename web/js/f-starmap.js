@@ -167,6 +167,10 @@ function findSel(sys, raw){
   d.places.forEach((p, i) => { const k = norm(p.name); if (k.length > bl && n.includes(k)){ best = {kind: "place", idx: i}; bl = k.length; } });
   for (const b of d.bodies){ const k = norm(b.name); if (k.length > bl && new RegExp("\\b" + k.replace(/ /g, "\\s") + "\\b").test(n)){ best = {kind: "body", id: b.id}; bl = k.length; } }
   if (best) return best;
+  /* Lagrange stations ("CRU-L1 rest stop", "HUR-L2 …"): that station if the map has it, else the planet it belongs to */
+  const lg = n.match(/\b(arc|cru|hur|mic)\s?l\s?(\d)\b/);
+  if (lg){ const pre = `${lg[1]} l${lg[2]}`, pi2 = d.places.findIndex(p => norm(p.name).startsWith(pre)); if (pi2 >= 0) return {kind: "place", idx: pi2};
+    const pl = {arc: "arccorp", cru: "crusader", hur: "hurston", mic: "microtech"}[lg[1]], b = d.bodies.find(x => norm(x.name) === pl); if (b) return {kind: "body", id: b.id}; }
   const c = String(raw).toLowerCase().match(/(stanton\d[a-d]?|pyro\d[a-f]?)/); if (c && CODE[c[1]]){ const b = d.bodies.find(x => x.name.toLowerCase() === CODE[c[1]].toLowerCase()); if (b) return {kind: "body", id: b.id}; }
   return null;
 }
