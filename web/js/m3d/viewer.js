@@ -254,9 +254,39 @@ export async function createFpsViewer(host, cls, opts = {}){
   const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);
   const ctx = {THREE, B: "", MODE: "final", means, renderer, vehicle: true};
   const gun = new THREE.Group(); root.add(gun);
-  for (const p of doc.parts){ const m = await buildPlaced(p, new THREE.Matrix4().fromArray(p.place), ctx); if (m) gun.add(m); }
+  const gunParts = [];
+  for (const p of doc.parts){ const m = await buildPlaced(p, new THREE.Matrix4().fromArray(p.place), ctx); if (m){ gun.add(m); m.userData.mesh = p.mesh; gunParts.push(m); } }
   const slots = {};                                          // port -> group with the fitted attachment
   for (const pn of Object.keys(doc.ports || {})){ const g = new THREE.Group(); g.matrixAutoUpdate = false; g.matrix.fromArray(doc.ports[pn].m); root.add(g); slots[pn] = g; }
+  /* fold / unfold (fps_anim.py: MaxLift tractor, multi-tool): the game's select animation, built unfolded; each main bone's run of
+     vertices and the ports on moving bones follow B(t) = S(t)·S(unfolded)⁻¹ */
+  const GA = doc.anim || null; let gT = 1, gTo = 1, gPrev = 0, GV = null;
+  function gPrep(){
+    if (GV || !GA) return GV;
+    const m = gunParts.find(x => x.userData.mesh === GA.mesh); if (!m) return null;
+    const g = m.geometry; GV = {g, pos: g.attributes.position.array.slice(), nrm: g.attributes.normal ? g.attributes.normal.array.slice() : null,
+      ports: Object.entries(GA.ports || {}).filter(([pn]) => slots[pn]).map(([pn, arr]) => [slots[pn], slots[pn].matrix.clone(), arr])};
+    return GV;
+  }
+  const _G = new Float32Array(12), _GM = new THREE.Matrix4();
+  function gApply(t){
+    const A = gPrep(); if (!A) return;
+    const F = GA.frames, f = Math.max(0, Math.min(1, t)) * (F - 1), i0 = Math.floor(f), i1 = Math.min(F - 1, i0 + 1), u = f - i0;
+    const D = arr => { for (let j = 0; j < 12; j++) _G[j] = arr[i0 * 12 + j] * (1 - u) + arr[i1 * 12 + j] * u; return _G; };
+    const P = A.g.attributes.position, N = A.g.attributes.normal, pa = P.array, na = N && N.array;
+    for (const [first, count, arr] of GA.bones){ const d = D(arr);
+      for (let v = first; v < first + count; v++){ const o = v * 3, x = A.pos[o], y = A.pos[o + 1], z = A.pos[o + 2];
+        pa[o] = d[0] * x + d[1] * y + d[2] * z + d[3]; pa[o + 1] = d[4] * x + d[5] * y + d[6] * z + d[7]; pa[o + 2] = d[8] * x + d[9] * y + d[10] * z + d[11];
+        if (na && A.nrm){ const a = A.nrm[o], b = A.nrm[o + 1], c = A.nrm[o + 2]; na[o] = d[0] * a + d[1] * b + d[2] * c; na[o + 1] = d[4] * a + d[5] * b + d[6] * c; na[o + 2] = d[8] * a + d[9] * b + d[10] * c; } } }
+    P.needsUpdate = true; if (N) N.needsUpdate = true; A.g.computeBoundingSphere();
+    for (const [g, base, arr] of A.ports){ const d = D(arr); _GM.set(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11], 0, 0, 0, 1); g.matrix.multiplyMatrices(_GM, base); }
+  }
+  function gStep(now){
+    if (gT === gTo) return false;
+    const dt = gPrev ? (now - gPrev) / 1000 : 0; gPrev = now;
+    gT = gTo > gT ? Math.min(gTo, gT + dt / 0.9) : Math.max(gTo, gT - dt / 0.9);     // about as quick as drawing it in game
+    gApply(gT); if (gT === gTo) gPrev = 0; return true;
+  }
   const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = !opts.snap; controls.screenSpacePanning = true;
   let box = new THREE.Box3(), center = new THREE.Vector3(), R = 0.3;
   const frame = () => { root.updateMatrixWorld(true); box = new THREE.Box3().setFromObject(gun); center = box.getCenter(new THREE.Vector3()); R = Math.max(0.05, box.getSize(new THREE.Vector3()).length() / 2);
@@ -273,9 +303,12 @@ export async function createFpsViewer(host, cls, opts = {}){
   resize(); home();
   let alive = true, dirty = true, seq = 0; controls.addEventListener("change", () => { dirty = true; });
   const ro = new ResizeObserver(() => { resize(); dirty = true; }); ro.observe(host);
-  if (!opts.snap) (function loop(){ if (!alive) return; requestAnimationFrame(loop); if (controls.update() || dirty){ renderer.render(scene, camera); dirty = false; } })();
+  if (!opts.snap) (function loop(t){ if (!alive) return; requestAnimationFrame(loop); if (gStep(t || performance.now())) dirty = true; if (controls.update() || dirty){ renderer.render(scene, camera); dirty = false; } })();
   return {
     doc, home: () => { home(); dirty = true; },
+    /* fold / unfold: null, or {name, deployed, labels}; deployed(true) unfolds (the built pose) */
+    get anim(){ return GA ? {name: GA.name, deployed: gTo === 1, labels: GA.labels || ["Fold up", "Unfold"]} : null; },
+    deployed(on){ if (!GA) return; gTo = on ? 1 : 0; gPrev = 0; dirty = true; },
     /* fit: {port: CLASS | null}; a port left out keeps its default (the magazine), null leaves it empty */
     async setFit(fit = {}){
       const my = ++seq, want = {};
@@ -749,7 +782,7 @@ function holoMaterial(color){
         float scan = 0.5 + 0.5 * sin(vW.y * 40.0 - uTime * 3.0); float band = smoothstep(0.97, 1.0, sin(vW.y * 2.0 - uTime * 1.2));
         gl_FragColor = vec4(uColor * (0.55 + f), clamp(0.05 + f * 0.85 + scan * 0.04 + band * 0.2, 0.0, 1.0)); }`});
 }
-const HIDE_SHADER = new Set(["NoDraw", "MeshDecal"]);
+const HIDE_SHADER = new Set(["NoDraw", "MeshDecal", "UIPlane"]);
 const SUBGEO = new Map();
 async function drawnGeo(it){
   const key = it.mesh + "|" + JSON.stringify(it.groups);

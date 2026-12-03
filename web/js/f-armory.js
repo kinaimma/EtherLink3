@@ -388,6 +388,7 @@ function viewViewer(){
     + ports.map(pn => { const pt = doc.ports[pn], opts = fitsFor(pt);
         return `<label class="av-c"><span class="lbl">${PORT_LABEL[pn]} <i class="muted">S${pt.min}${pt.max !== pt.min ? "–" + pt.max : ""}</i></span><select class="inp" data-vport="${pn}" ${opts.length ? "" : "disabled"}><option value="">${opts.length ? "None" : "Nothing fits"}</option>${opts.map(o => `<option value="${esc(o.cls)}" ${fit[pn] === o.cls ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>`; }).join("")
     + (doc?.ports?.magazine_attach ? `<label class="opt-chk av-c av-mag"><input type="checkbox" data-vmag ${UI.vMag ? "checked" : ""}> Magazine</label>` : "")
+    + (doc?.anim ? `<button class="btn sm av-c ${AV.viewer?.anim?.deployed === false ? "" : "ghost"}" data-act="vfold" title="Play the game's own animation">${AV.viewer?.anim ? AV.viewer.anim.labels[AV.viewer.anim.deployed ? 0 : 1] : doc.anim.labels?.[0] || "Fold up"}</button>` : "")
     + (doc ? `<button class="btn ghost sm av-c" data-act="vhome">Reset view</button>${Object.keys(fit).length ? `<button class="btn ghost sm av-c" data-act="vclear">Strip attachments</button>` : ""}` : "");
   const nm = doc ? cleanName(doc.name) : cur?.items.find(i => i.cls === UI.vGun)?.name || "";
   h += `<div class="av-wrap">
@@ -594,6 +595,7 @@ function onClick(e){
   const so = t.closest("[data-sort]"); if (so){ const key = so.dataset.sort; if (UI.sort === key) UI.dir = -UI.dir; else { UI.sort = key; UI.dir = ["name","mfr","wType","mode","price"].includes(key) ? 1 : -1; } if (key === "_s" && UI.dir < 0) UI.sort = null; return App.render(); }
   const a = t.closest("[data-act]"); if (!a) return;
   if (a.dataset.act === "vhome") return AV.viewer?.home();
+  if (a.dataset.act === "vfold"){ const v = AV.viewer; if (v?.anim){ v.deployed(!v.anim.deployed); App.render(); } return; }
   if (a.dataset.act === "whome") return SV.viewer?.home();
   if (a.dataset.act === "chome") return CV.viewer?.home();
   if (a.dataset.act === "vclear"){ cfg.vfit[UI.vGun] = {}; persist(); return App.render(); }

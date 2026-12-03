@@ -102,7 +102,7 @@ window.makeMat2 = async (it, index, ctx) => {
     if (D[0] + D[1] + D[2] < 0.01) return new THREE.MeshBasicMaterial({visible: false});
     return new THREE.MeshBasicMaterial({color: new THREE.Color(...D), transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide});
   }
-  if (m.shader === "MeshDecal" || m.shader === "NoDraw"){   // NoDraw: hidden proxy geometry; MeshDecal: decal geometry: decals are skipped (KinaImma, 2026-11-24), so draw nothing
+  if (m.shader === "MeshDecal" || m.shader === "NoDraw" || m.shader === "UIPlane"){   // NoDraw: hidden proxy geometry; MeshDecal: decal geometry: decals are skipped (KinaImma, 2026-11-24); UIPlane: an in-game screen the game draws its HUD into (multi-tool heads): nothing to show here
     return new THREE.MeshBasicMaterial({visible: false});
   }
   if (m.shader === "HairPBR"){   // hair cards (feathers, fur): colour from the shader's own params, opacity map as cut-out
