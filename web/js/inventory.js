@@ -144,6 +144,58 @@ function locSelect(cur, attrs = "", placeholder = "Stored at…"){
 }
 Inv.locSelect = locSelect; Inv.locNames = locNames; Inv.loadLocations = loadLocations; Inv.LOCS = LOCS;
 
+/* ---------- type-to-search for every place dropdown (select.loc) ----------
+   Clicking a place dropdown opens a search box with the same list, grouped as before: type part of a name ("hur l2",
+   "levski", "babbage") and pick with Enter/arrows or a click. The real <select> stays underneath, so saving reads it as before. */
+let LP = null;
+const lpn = x => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();   // "HUR-L2" matches "hur l2" and "hurl2"
+function lpClose(){ if (LP){ LP.el.remove(); LP = null; } }
+function lpOpen(sel){
+  lpClose();
+  const items = []; let grp = "";
+  for (const o of sel.querySelectorAll("option")){ const g = o.parentElement.tagName === "OPTGROUP" ? o.parentElement.label : ""; items.push({v: o.value, t: o.textContent, g}); }
+  const el = document.createElement("div"); el.className = "loc-pop";
+  el.innerHTML = `<input class="inp" placeholder="Type to search places…" autocomplete="off"><div class="loc-list"></div>`;
+  document.body.appendChild(el);
+  const r = sel.getBoundingClientRect(), below = window.innerHeight - r.bottom;
+  el.style.left = r.left + "px"; el.style.width = Math.max(r.width, 260) + "px";
+  if (below > 300 || below > r.top){ el.style.top = r.bottom + 2 + "px"; el.style.maxHeight = Math.max(180, below - 12) + "px"; }
+  else { el.style.bottom = (window.innerHeight - r.top + 2) + "px"; el.style.maxHeight = Math.max(180, r.top - 12) + "px"; }
+  const inp = el.querySelector("input"), list = el.querySelector(".loc-list");
+  LP = {el, sel, act: 0, shown: []};
+  const draw = () => {
+    const w = lpn(inp.value).split(" ").filter(Boolean);
+    LP.shown = items.filter(x => { if (x.v === "") return false; const h = lpn(x.t + " " + x.g); return w.every(k => h.includes(k) || h.replace(/ /g, "").includes(k)); });
+    if (!w.length) LP.shown = items.filter(x => x.v !== "");
+    LP.act = Math.min(LP.act, Math.max(0, LP.shown.length - 1)); grp = null;
+    list.innerHTML = LP.shown.length ? LP.shown.map((x, i) => { const head = x.g !== grp ? `<div class="loc-g">${esc((grp = x.g) || "")}</div>` : "";
+      return head + `<div class="loc-o ${i === LP.act ? "act" : ""} ${x.v === sel.value ? "cur" : ""}" data-i="${i}">${esc(x.t)}</div>`; }).join("")
+      : `<div class="loc-none">No place matches. Pick “＋ Type a new place…” to add your own.</div>`;
+    const a = list.querySelector(".act"); if (a){ if (a.offsetTop < list.scrollTop) list.scrollTop = a.offsetTop - 24; else if (a.offsetTop + a.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = a.offsetTop + a.offsetHeight - list.clientHeight; }
+  };
+  const pick = i => { const x = LP?.shown[i]; if (!x) return; sel.value = x.v; sel.classList.toggle("has", !!x.v); lpClose(); sel.dispatchEvent(new Event("change", {bubbles: true})); sel.dispatchEvent(new Event("input", {bubbles: true})); };
+  inp.addEventListener("input", () => { LP.act = 0; draw(); });
+  inp.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp"){ e.preventDefault(); LP.act = Math.max(0, Math.min(LP.shown.length - 1, LP.act + (e.key === "ArrowDown" ? 1 : -1))); draw(); }
+    else if (e.key === "Enter"){ e.preventDefault(); e.stopPropagation(); pick(LP.act); }
+    else if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); lpClose(); sel.focus(); }
+    else if (e.key === "Tab") lpClose();
+  });
+  list.addEventListener("mousedown", e => { const o = e.target.closest(".loc-o"); if (o){ e.preventDefault(); pick(+o.dataset.i); } });
+  draw(); inp.focus({preventScroll: true}); LP.t0 = Date.now();
+}
+document.addEventListener("mousedown", e => {
+  const s = e.target.closest?.("select.loc");
+  if (s && !s.disabled){ e.preventDefault(); if (LP?.sel === s) lpClose(); else lpOpen(s); return; }
+  if (LP && !e.target.closest(".loc-pop")) lpClose();
+}, true);
+document.addEventListener("keydown", e => {                                  // keyboard users: typing a letter or Enter/Space on the dropdown opens the search
+  const s = e.target.matches?.("select.loc") && e.target; if (!s || LP) return;
+  if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown" || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey)){
+    e.preventDefault(); lpOpen(s); if (e.key.length === 1 && e.key !== " "){ const i = LP.el.querySelector("input"); i.value = e.key; i.dispatchEvent(new Event("input")); } }
+}, true);
+window.addEventListener("resize", lpClose); document.addEventListener("scroll", e => { if (LP && Date.now() - LP.t0 > 250 && !LP.el.contains(e.target)) lpClose(); }, true);
+
 /* ---------- item search across the app's catalogues ----------
    Modules register what they know (Inv.addCatalog("wikelo", () => [{name, kind}])); UEX commodities and the
    wiki's item search fill in the rest. */
