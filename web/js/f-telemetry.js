@@ -233,7 +233,9 @@ function viewSetup(){
       <li><b>Fully quit the RSI Launcher</b>, including its tray icon, then start it again. The game picks up the setting from the launcher.</li>
       <li>Launch the game and spawn in, then press <b>Connect</b>.</li></ol>
     <div class="panel-title mt">Star Citizen 5.0 (PTU)</div>
-    <p class="hint" style="margin-top:0">On in recent PTU builds. If it isn't, add this line to <code>USER.cfg</code> in your PTU folder and restart the game:<br>${UIx.copy("server.game.telemetry.enabled = 1")}<br> 5.0 also adds a list of allowlisted actions. This app only reads that list and never triggers actions.</p>
+    <p class="hint" style="margin-top:0">Telemetry is <b>off by default</b> in the 5.0 PTU (checked on build 5.0.203, Dec 3). Add this line to <code>USER.cfg</code> in your PTU folder (next to <code>Bin64</code>) and restart the game:<br>${UIx.copy("server.game.telemetry.enabled = 1")}<br>
+      5.0 sends more than 4.10: where you are (planet, station, jurisdiction, armistice), quantum travel (destination, spool, ETA), the contract you track and its objective, CrimeStat, and the game's FPS and ping. The deck uses all of it.<br>
+      The game can also take a list of allowlisted actions. Those need a second line, <code>server.game.telemetry.trigger.actions.enabled = 1</code>; this app only reads the list for now.</p>
     <button class="btn sm" data-act="actions">List 5.0 actions</button>
     ${T.actionsErr ? `<div class="note-box bad">${esc(T.actionsErr)}</div>` : ""}
     ${T.actions ? `<div class="tbl-wrap mt" style="max-height:260px;overflow:auto"><table class="tbl"><tbody>${(T.actions.actions || []).map(a => `<tr>${Object.values(a).map(v => `<td class="mono" style="font-size:12px">${esc(String(v))}</td>`).join("")}</tr>`).join("") || `<tr><td class="muted">No actions returned.</td></tr>`}</tbody></table></div>` : ""}

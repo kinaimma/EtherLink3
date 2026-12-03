@@ -677,6 +677,47 @@ export async function createShipViewer(host, id, opts = {}){
       if (vis) k.el.style.transform = `translate(${((s.x + 1) / 2 * w).toFixed(1)}px,${((1 - s.y) / 2 * hgt).toFixed(1)}px)`;
     }
   }
+  /* ---- shield wall (the Deck's active-vehicle hologram): a ring of upright panels around the ship, one per shield face,
+     brighter the fuller the face; a face that drops flares red and fades back. A hull hit flashes the whole hologram red.
+     Faces are matched to directions by the order the telemetry sends them, assumed front, back, left, right (then top,
+     bottom, which have no wall panel). */
+  let SW = null, flashT = -1e9, flashCol = new THREE.Color(0xff3b3b), baseCol = new THREE.Color(0x5fe3ff);
+  const swMat = () => new THREE.ShaderMaterial({uniforms: {uColor: {value: new THREE.Color(0x5fe3ff)}, uA: {value: .5}, uHit: {value: 0}, uTime: holoU.uTime},
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uA, uHit, uTime; varying vec2 vUv;
+      void main(){ float h = 1.0 - vUv.y; float fade = pow(h, 1.6);
+        float lines = 0.75 + 0.25 * step(0.5, fract(vUv.y * 26.0 - uTime * 0.6));
+        float edge = smoothstep(0.0, 0.04, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
+        vec3 c = mix(uColor, vec3(1.0, 0.16, 0.12), clamp(uHit, 0.0, 1.0));
+        float a = (uA * 0.55 + uHit * 0.9) * fade * lines * edge + h * h * 0.08 * uA;
+        gl_FragColor = vec4(c * (1.0 + uHit * 0.6), clamp(a, 0.0, 1.0)); }`});
+  function buildShieldWall(n){
+    if (SW){ scene.remove(SW.group); SW.group.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); SW = null; }
+    if (!n) return;
+    const sz = box.getSize(new THREE.Vector3()), rad = Math.max(sz.x, sz.z) * .62, h = Math.max(sz.y * 1.1, rad * .45);
+    const group = new THREE.Group(); group.position.set(center.x, box.min.y - R * .02, center.z); scene.add(group);
+    const centre = [Math.PI, 0, Math.PI * 1.5, Math.PI * .5];          // front (-Z), back (+Z), left (-X), right (+X): CylinderGeometry theta 0 = +Z
+    const faces = [];
+    for (let i = 0; i < Math.min(4, n); i++){
+      const span = Math.PI / 2 * .94, g = new THREE.CylinderGeometry(rad, rad, h, 32, 1, true, centre[i] - span / 2, span);
+      g.translate(0, h / 2, 0); const m = new THREE.Mesh(g, swMat()); group.add(m); faces.push({m, v: 1, hit: 0});
+    }
+    const ring = new THREE.Mesh(new THREE.RingGeometry(rad * .985, rad, 128), new THREE.MeshBasicMaterial({color: 0x5fe3ff, transparent: true, opacity: .45, side: THREE.DoubleSide, depthWrite: false}));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = .01; group.add(ring);
+    const ticks = [];                                                    // a tick ring just outside the wall
+    for (let i = 0; i < 72; i++){ const a = i / 72 * Math.PI * 2, l = i % 6 ? .03 : .08; ticks.push(Math.cos(a) * rad * 1.04, 0, Math.sin(a) * rad * 1.04, Math.cos(a) * rad * (1.04 + l), 0, Math.sin(a) * rad * (1.04 + l)); }
+    const tg = new THREE.BufferGeometry(); tg.setAttribute("position", new THREE.Float32BufferAttribute(ticks, 3));
+    const tk = new THREE.LineSegments(tg, new THREE.LineBasicMaterial({color: 0x5fe3ff, transparent: true, opacity: .35, depthWrite: false})); tk.position.y = .01; group.add(tk);
+    SW = {group, faces, ring, tk, n};
+  }
+  function shieldStep(t){
+    let busy = false; const now = t / 1000;
+    if (SW) for (const f of SW.faces){ if (f.hit > 0.001){ f.hit *= .93; busy = true; } else f.hit = 0; f.m.material.uniforms.uHit.value = f.hit; }
+    const k = (now - flashT) / 1.4;
+    if (k >= 0 && k <= 1.05){ const e = Math.min(1, k); const c = flashCol.clone().lerp(baseCol, e * e); holoU.uColor.value.copy(c); edgeMat.color.copy(c); busy = true; }
+    return busy;
+  }
   const resize = () => { const w = host.clientWidth || 300, h = host.clientHeight || 300; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty = true; };
   const ro = new ResizeObserver(resize); ro.observe(host); resize(); setView(opts.view || "34");
   renderer.domElement.addEventListener("pointerdown", () => host.classList.add("touched"), {once: true});
@@ -685,7 +726,7 @@ export async function createShipViewer(host, id, opts = {}){
   (function loop(t = 0){ if (!alive) return; requestAnimationFrame(loop);
     const anim = (holoMode !== "solid" || marks.some(k => k.ring)) && t - lastT > 33;     // hologram shimmer and pulsing rings at ~30 fps
     if (anim){ lastT = t; holoU.uTime.value = t / 1000; dirty = true; }
-    animStep(t); gearStep(t);
+    animStep(t); gearStep(t); if (shieldStep(t)) dirty = true;
     if (controls.update() || dirty){ renderer.render(scene, camera); placePins(); placeMarks(t / 1000); dirty = false; } })();
   opts.onBusy?.(false);
   return {
@@ -793,7 +834,19 @@ export async function createShipViewer(host, id, opts = {}){
     highlight(name){ for (const p of pins) p.el.classList.toggle("on", p.h.name === name); for (const k of marks) k.el.classList.toggle("on", k.m.key === name); dirty = true; },
     /* Ship Intel: "solid" (normal), "holo" (hologram skin + wire edges), "xray" (faint ghost + edges, markers stand out).
        color: hex for the hologram tint. */
-    setHolo(mode, color = 0x5fe3ff){ holo(mode, color); },
+    setHolo(mode, color = 0x5fe3ff){ holo(mode, color); baseCol.set(color); },
+    /* the Deck: shields(faces 0..1 or null, colour) draws / updates the shield wall; a face that dropped since the last call
+       flares. hullHit() flashes the hologram red. */
+    shields(faces, color = 0x5fe3ff){
+      const n = Array.isArray(faces) ? faces.length : 0;
+      if (!SW || SW.n !== n) buildShieldWall(n);
+      if (!SW) return;
+      SW.faces.forEach((f, i) => { const v = Math.max(0, Math.min(1, +faces[i] || 0));
+        if (v < f.v - .004) f.hit = Math.min(1, f.hit + .55 + (f.v - v) * 4);
+        f.v = v; const u = f.m.material.uniforms; u.uA.value = .12 + v * .88; u.uColor.value.set(v < .25 ? 0xffb03a : color); });
+      SW.ring.material.color.set(color); SW.tk.material.color.set(color); dirty = true;
+    },
+    hullHit(){ flashT = performance.now() / 1000; dirty = true; },
     /* markers: [{key, pos (game space), kind, label, primary}] → glowing points seen through the hull + labelled chips.
        onMark(key) when a chip is clicked. */
     setMarkers(list, onMark){ markers(list || [], onMark); },

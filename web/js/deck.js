@@ -235,7 +235,7 @@ function pageFoot(){
         <div class="dk-hr"><div class="dk-hrv"><small>Heart rate</small><div><b data-b="hr">—</b><span>BPM</span></div><em data-b="hrst">—</em></div><div class="dk-ecg"><svg viewBox="0 0 200 50" preserveAspectRatio="none"><path data-ecg d="M0 25h200"/></svg></div></div></div>
       <div class="dk-kvs"><div class="dk-kv"><span>Drug level (BDL)</span><b data-b="bdl">CLEAR</b></div>${bar("bdl", "warn")}
         <div class="dk-kv dk-note"><span data-b="bdlnote">Nothing in your system</span></div>
-        <div class="dk-kv"><span>Stance</span><b data-b="stance">—</b></div><div class="dk-kv"><span>aUEC</span><b data-b="uec">—</b></div><div class="dk-kv"><span>Zone</span><b data-b="zone2">—</b></div></div>`, {cls: "dk-span2r dk-personal"})}
+        <div class="dk-kv"><span>Stance</span><b data-b="stance">—</b></div><div class="dk-kv"><span>aUEC</span><b data-b="uec">—</b></div><div class="dk-kv"><span>Zone</span><b data-b="zone2">—</b></div><div class="dk-kv"><span>CrimeStat</span><b data-b="cs">—</b></div></div>`, {cls: "dk-span2r dk-personal"})}
     ${tile(IC.drop, "Hydration", `${bigv("thirst", "%")}${segbar("thirst")}`, {cls: "dk-small"})}
     ${tile(IC.fork, "Nutrition", `${bigv("hunger", "%")}${segbar("hunger")}`, {cls: "dk-small"})}
     ${tile(IC.o2, "Oxygen", `${bigv("o2", "%")}${segbar("o2")}`, {cls: "dk-small"})}
@@ -335,10 +335,14 @@ function values(f, gl){
   const ix = num(av.intoxication_level); V.bdl = ix ? Math.round(ix * 10) + "%" : "CLEAR"; P.bdl = ix * 10; V.bdlnote = ix ? (ix * 10 > 50 ? "Overdose: get medical help" : "Substances in your system") : "Nothing in your system";
   V.stance = /SEATED/.test(as.locomotion) ? "SEATED" : /EVA/.test(as.locomotion) ? "EVA" : /ON_FOOT/.test(as.locomotion) ? "STANDING" : "—";
   V.uec = as.uec_balance != null ? fmt(as.uec_balance) : "—";
-  const s = gl?.state || {}, loc = D.demo ? DEMO_LOC : [s.system, s.body, s.location].filter(Boolean);
+  const s = gl?.state || {}, al = as.location;                       // 5.0: the game's own location; else Game.log
+  const tl = (al?.hierarchy || []).map(h => h.display_name || h.id).filter(Boolean);
+  const loc = D.demo ? DEMO_LOC : tl.length ? tl : [s.system, s.body, s.location].filter(Boolean);
   V.loc = loc.length ? loc.join("  ›  ").toUpperCase() : "LOCATION UNKNOWN";
-  V.zone = D.demo ? "OPEN" : s.armistice ? "ARMISTICE" : s.monitored === false ? "UNMONITORED" : s.system ? "OPEN" : "—";
-  V.zonesub = D.demo ? "Hurston Dynamics" : s.jurisdiction || ""; V.zone2 = V.zone; ST.zone = s.armistice ? "info" : s.monitored === false ? "warn" : "";
+  const arm = al ? !!al.armistice_zone : !!s.armistice, jur = al?.jurisdiction?.display_name || s.jurisdiction || "";
+  V.zone = D.demo ? "OPEN" : arm ? "ARMISTICE" : s.monitored === false ? "UNMONITORED" : (al || s.system) ? "OPEN" : "—";
+  V.zonesub = D.demo ? "Hurston Dynamics" : jur; V.zone2 = V.zone; ST.zone = arm ? "info" : s.monitored === false ? "warn" : "";
+  const cs = num(as.crime_stat); V.cs = as.crime_stat == null && !D.demo ? "—" : String(cs); ST.cs = cs >= 3 ? "crit" : cs > 0 ? "warn" : "";
   // vehicle
   if (vs){
     const fi = g(vs, "flight.instruments") || {}, fs = g(vs, "flight.state") || {}, se = g(vs, "flight.settings") || {};
@@ -354,8 +358,12 @@ function values(f, gl){
     const alt = num(fi.altitude); V.alt = alt > 1e7 || !isFinite(alt) ? "—" : fmt(alt); V.altsub = `RADAR ${fi.radar_altitude && fi.radar_altitude < 1e7 ? fmt(fi.radar_altitude) + " m" : "—"} · ATMO ${num(fi.atmospheric_density).toFixed(2)}`;
     const h2 = p01(fi.hydrogen_fuel), qf = p01(fi.quantum_fuel); V.h2 = Math.round(h2) + "%"; P.h2 = h2; V.qf = Math.round(qf) + "%"; P.qf = qf; ST.h2 = h2 < 10 ? "crit" : h2 < 25 ? "warn" : "";
     const bo = fi.boost || {}; V.boost = Math.round(p01(bo.reserves)) + "%"; P.boost = p01(bo.reserves); ST.boost = bo.critical ? "crit" : bo.engaged ? "warn" : "";
-    const qa = annOn(vs.annunciators?.qdrv);
-    V.qtst = sp > 100000 ? "IN QUANTUM" : qa === "warn" ? "SPOOLING · CALIBRATING" : /NAV/.test(mm) ? "DRIVE READY" : "DRIVE IDLE";
+    const qa = annOn(vs.annunciators?.qdrv), qt = vs.quantum_travel, qs = String(qt?.state || "");
+    const dest = qt?.destination?.display_name || "";
+    V.qtst = qt ? (/TRAVELING/.test(qs) ? "TRAVELING" + (dest ? " · " + dest : "") + (qt.eta_seconds ? ` · ${Math.round(qt.eta_seconds)} s` : "")
+        : /ALIGNING/.test(qs) ? `ALIGNING · SPOOL ${Math.round(p01(qt.spool_ratio))}% · CAL ${Math.round(p01(qt.calibration_ratio))}%` : /COOLDOWN/.test(qs) ? "COOLING DOWN" : /IDLE/.test(qs) ? (dest ? "READY · " + dest : "DRIVE IDLE") : "DRIVE OFF")
+      : sp > 100000 ? "IN QUANTUM" : qa === "warn" ? "SPOOLING · CALIBRATING" : /NAV/.test(mm) ? "DRIVE READY" : "DRIVE IDLE";
+    V.qtst = V.qtst.toUpperCase();
     const gear = String(fs.gear || ""); V.gear = /DEPLOYED/.test(gear) ? "GEAR DOWN" : /DEPLOYING/.test(gear) ? "DEPLOYING" : /RETRACTING/.test(gear) ? "RETRACTING" : /RETRACTED/.test(gear) ? "GEAR UP" : vs.type === "VEHICLE_TYPE_GROUND" ? "WHEELS" : "—";
     ST.gearchip = /DEPLOYED/.test(gear) ? "warn" : /ING/.test(gear) ? "flash" : "";
     const hull = vs.health != null ? p01(vs.health) : null; V.hull = hull == null ? "—" : Math.round(hull) + "%"; P.hull = hull ?? 0; ST.hull = hull != null && hull < 25 ? "crit" : hull != null && hull < 50 ? "warn" : "";
@@ -366,7 +374,7 @@ function values(f, gl){
     const wl = f.weapons?.weapons || []; V.wready = wl.length ? `${wl.filter(w => w.ready_to_fire).length} / ${wl.length}` : "—";
     const doors = vs.doors; const locked = /LOCKED/.test(doors?.lock_state || "") && !/UNLOCKED/.test(doors?.lock_state || "");
     D.chips = [V.mode !== "—" && V.mode !== "GROUND" ? [V.mode, V.mode === "NAV" ? "amber" : ""] : null, doors ? [locked ? "DOORS LOCKED" : /OPENED/.test(doors.open_state) ? "DOORS OPEN" : "DOORS UNLOCKED", /OPENED/.test(doors.open_state) ? "amber" : ""] : null,
-      qa === "warn" ? ["QT ALIGNING", "amber"] : null, fs.is_landed && vs.type !== "VEHICLE_TYPE_GROUND" ? ["LANDED", ""] : null].filter(Boolean);
+      qa === "warn" || /ALIGNING/.test(qs) ? ["QT ALIGNING", "amber"] : /TRAVELING/.test(qs) ? ["QUANTUM", "amber"] : null, fs.is_landed && vs.type !== "VEHICLE_TYPE_GROUND" ? ["LANDED", ""] : null].filter(Boolean);
     V.lights = vs.lights_enabled ? "ON" : "OFF"; ST.lights = vs.lights_enabled ? "on" : "";
     V.coupled = se.ifcs_coupled ? (se.ifcs_coupled.active ? "COUPLED" : "DECOUPLED") : "—"; ST.coupled = se.ifcs_coupled?.active ? "on" : se.ifcs_coupled ? "warn" : "";
     V.vtol = /DEPLOYED/.test(fs.vtol || "") ? "ON" : "—"; ST.vtol = /DEPLOYED/.test(fs.vtol || "") ? "on" : "";
@@ -472,10 +480,20 @@ function updateContracts(){
   const el = D.root.querySelector("[data-ctr]"); if (!el) return;
   let list;
   if (D.demo) list = DEMO_CONTRACTS;
-  else list = (D.ctx?.gl?.state?.contracts || []).filter(c => /accept/i.test(c.state)).slice(-3).reverse().map(c => ({title: c.title, kind: "Accepted", where: "", steps: [], reward: ""}));
+  else {
+    list = (D.ctx?.gl?.state?.contracts || []).filter(c => /accept/i.test(c.state)).slice(-3).reverse().map(c => ({title: c.title, kind: "Accepted", where: "", steps: [], reward: ""}));
+    const tc = g(D.frame, "actor.state.tracked_contract.details");        // 5.0: the contract you track, with its objective
+    if (tc?.title){
+      list = list.filter(c => c.title !== tc.title);
+      const left = tc.ends_at_unix_ms ? Math.max(0, tc.ends_at_unix_ms - Date.now()) : null;
+      list.unshift({title: tc.title, kind: "Tracked" + (tc.giver_name ? " · " + tc.giver_name : ""), where: "",
+        steps: [[tc.current_objective?.text || "Objective", tc.objectives_total ? `${num(tc.objectives_completed)} / ${tc.objectives_total}` : ""]],
+        reward: left != null ? "" : "", left: left != null ? hhmmss(left) : ""});
+    }
+  }
   const key = JSON.stringify(list); if (el._k === key) return; el._k = key;
   el.innerHTML = list.map(c => `<div class="dk-c"><small>${esc2(c.kind)}</small><b>${esc2(c.title)}</b>${c.where ? `<div class="dk-cw">${IC.pin}${esc2(c.where)}</div>` : ""}
-    ${c.steps.map(([s, n]) => `<div class="dk-cs"><i></i><span>${esc2(s)}</span><em>${esc2(n)}</em></div>`).join("")}${c.reward ? `<div class="dk-cr"><span>Reward</span><b>${esc2(c.reward)}</b></div>` : ""}</div>`).join("")
+    ${c.steps.map(([s, n]) => `<div class="dk-cs"><i></i><span>${esc2(s)}</span><em>${esc2(n)}</em></div>`).join("")}${c.reward ? `<div class="dk-cr"><span>Reward</span><b>${esc2(c.reward)}</b></div>` : ""}${c.left ? `<div class="dk-cr"><span>Time left</span><b>${esc2(c.left)}</b></div>` : ""}</div>`).join("")
     || `<div class="dk-none">No accepted contracts in Game.log this session.</div>`;
   const n = D.root.querySelector('[data-b="ctrn"]'); if (n) setText(n, list.length ? String(list.length).padStart(2, "0") + " ACTIVE" : "NONE");
 }
@@ -517,9 +535,9 @@ async function holo(vs){
     D.vloading = false; slot.classList.remove("busy");
   }
   if (D.viewer && vs){
-    D.viewer.shields(D.faces || [], 0x5fe3ff);
+    D.viewer.shields?.(D.faces || [], 0x5fe3ff);                  // (needs the matching viewer.js)
     const hull = vs.health != null ? p01(vs.health) : null;
-    if (hull != null && D.lastHull != null && hull < D.lastHull - .5) D.viewer.hullHit();
+    if (hull != null && D.lastHull != null && hull < D.lastHull - .5) D.viewer.hullHit?.();
     D.lastHull = hull;
   }
 }
@@ -576,7 +594,8 @@ function show(ctx){
   const stE = H("state"); if (stE.dataset.st !== lvl){ stE.dataset.st = lvl; lightUp(stE); } setText(H("statetxt"), D.demo && lvl === "ok" ? "ALL SYSTEMS NOMINAL" : txt);
   D.root.dataset.alert = lvl;
   setText(H("seat"), R.seat);
-  setText(H("rate"), D.demo ? "DEMO · NO LIVE DATA" : live ? `${ctx.state.rate || "—"} UPDATES/S` : String(ctx.state?.status || "off").toUpperCase());
+  const dbg = g(f, "game.debug"), ping = num(dbg?.network?.ping_ms);
+  setText(H("rate"), D.demo ? "DEMO · NO LIVE DATA" : live ? (dbg?.fps ? `FPS ${Math.round(dbg.fps)} · PING ${ping ? Math.round(ping) + " MS" : "—"}${dbg.server?.fps ? " · SERVER " + Math.round(dbg.server.fps) : ""}` : `${ctx.state.rate || "—"} UPDATES/S`) : String(ctx.state?.status || "off").toUpperCase());
   if (D.page !== "fleet"){
     const body = D.root.querySelector("[data-dkbody]"), novh = (D.page === "flight" || D.page === "ground" || D.page === "mfd") && !g(f, "vehicle.state");
     if (body.classList.contains("novh") !== novh) body.classList.toggle("novh", novh);
