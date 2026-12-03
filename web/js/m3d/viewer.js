@@ -335,7 +335,12 @@ export async function createShipViewer(host, id, opts = {}){
   const hull = await build(doc.ship); if (hull) root.add(hull);
   if (hull && doc.ship.anim) hull.geometry = hull.geometry.clone();   // its own copy: the deploy animation moves vertices (the cache is shared)
   const sameJSON = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
-  await Promise.all(doc.parts.map(async it => { const m = await build(Object.assign({}, it)); if (m){ m.userData.path = it.path; root.add(m); parts.push(m); } }));
+  await Promise.all(doc.parts.map(async it => { const m = await build(Object.assign({}, it)); if (m){ m.userData.path = it.path; m.userData.mesh = it.mesh; root.add(m); parts.push(m); } }));
+  /* rigged parts (skin_parts.py: Hull C struts, walkway) bend during Fold / Unfold: this viewer's own copy of each such mesh, shared by
+     the identical parts that use it (they all fold the same way) */
+  const SKN = doc.ship.skin || {};
+  for (const mid of Object.keys(SKN)){ const ms = parts.filter(m => m.userData.mesh === mid); if (!ms.length) continue;
+    const g = ms[0].geometry.clone(); for (const m of ms) m.geometry = g; }
   const swapRoot = new THREE.Group(); root.add(swapRoot);
   const cargoRoot = new THREE.Group(); root.add(cargoRoot); const cargoBoxes = [];
   if (opts.onCargo){ const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -526,7 +531,9 @@ export async function createShipViewer(host, id, opts = {}){
       let L = by.get(n); if (!L){ L = []; by.set(n, L); }
       for (let i = first; i < first + count; i++){ const v = I.getX(i); if (!seen[v]){ seen[v] = 1; L.push(v); } } });
     AV = {verts: [...by].map(([n, L]) => [AN.nodes[n], Uint32Array.from(L)]), pos: G.attributes.position.array.slice(), nrm: G.attributes.normal ? G.attributes.normal.array.slice() : null,
-      parts: parts.map(m => [m, m.matrix.clone(), AN.nodes[doc.parts.find(p => p.path === m.userData.path)?.anchor]]).filter(x => x[2])};
+      parts: parts.map(m => [m, m.matrix.clone(), AN.nodes[doc.parts.find(p => p.path === m.userData.path)?.anchor]]).filter(x => x[2]),
+      skins: Object.entries(SKN).map(([mid, S]) => { const g = parts.find(m => m.userData.mesh === mid)?.geometry; if (!g) return null;
+        return {S, g, pos: g.attributes.position.array.slice(), nrm: g.attributes.normal ? g.attributes.normal.array.slice() : null}; }).filter(Boolean)};
     return AV;
   }
   const _D = new Float32Array(12), _M = new THREE.Matrix4();
@@ -543,6 +550,18 @@ export async function createShipViewer(host, id, opts = {}){
     }
     P.needsUpdate = true; if (N) N.needsUpdate = true; hull.geometry.computeBoundingSphere();
     for (const [m, base, arr] of A.parts){ const d = D(arr); _M.set(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11], 0, 0, 0, 1); m.matrix.multiplyMatrices(_M, base); }
+    for (const K of A.skins){                                                  // rigged parts: each main bone's run of vertices, in the part's own space
+      const [s0, s1] = K.S.span || [0, 1], tt = Math.max(0, Math.min(1, (Math.max(0, Math.min(1, t)) - s0) / Math.max(1e-6, s1 - s0)));
+      const SF = K.S.frames, sf = tt * (SF - 1), j0 = Math.floor(sf), j1 = Math.min(SF - 1, j0 + 1), su = sf - j0;
+      const P2 = K.g.attributes.position, N2 = K.g.attributes.normal, qa = P2.array, qn = N2 && N2.array;
+      for (const [first, count, arr] of K.S.bones){
+        for (let j = 0; j < 12; j++) _D[j] = arr[j0 * 12 + j] * (1 - su) + arr[j1 * 12 + j] * su; const d = _D;
+        for (let v = first; v < first + count; v++){ const o = v * 3, x = K.pos[o], y = K.pos[o + 1], z = K.pos[o + 2];
+          qa[o] = d[0] * x + d[1] * y + d[2] * z + d[3]; qa[o + 1] = d[4] * x + d[5] * y + d[6] * z + d[7]; qa[o + 2] = d[8] * x + d[9] * y + d[10] * z + d[11];
+          if (qn && K.nrm){ const a = K.nrm[o], b = K.nrm[o + 1], c = K.nrm[o + 2]; qn[o] = d[0] * a + d[1] * b + d[2] * c; qn[o + 1] = d[4] * a + d[5] * b + d[6] * c; qn[o + 2] = d[8] * a + d[9] * b + d[10] * c; } }
+      }
+      P2.needsUpdate = true; if (N2) N2.needsUpdate = true; K.g.computeBoundingSphere();
+    }
     if (edgesBuilt){ holoRoot.clear(); edgesBuilt = false; }                  // outlines are rebuilt for the new pose when it settles
     if (occl){ root.remove(occl); occl = null; }
     dirty = true;
