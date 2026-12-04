@@ -5,8 +5,9 @@
      the app, which darkens behind a sci-fi divider. Esc, a click on the app, or the button again closes it.
    - The taskbar along the bottom is the OS too: the apps you opened recently, "minimized" in a washed-out version of
      their colour, the running one lit; the tray on the right holds link, AFK, saved, version, session and clock.
-   - The Deck (Fleet + telemetry) gets the same button and taskbar.
-   Recent apps are kept in localStorage (el.tasks); Fleet and Deck are always pinned.
+   - Interlink (telemetry + Fleet, was the Deck) gets the same button and taskbar, and is always pinned.
+   Recent apps are kept in localStorage (el.tasks, el.taskUse); when the taskbar is full, the app used longest ago
+   leaves (it folds away, the rest slide left) and the new one appears on the right.
    localStorage el.chassis = "0" falls back to the old top bar + sidebar layout. */
 (() => {
   let on = true; try { on = localStorage.getItem("el.chassis") !== "0"; } catch(e){}
@@ -27,7 +28,7 @@
   /* the OS top bar: running app + sister apps */
   const top = $(".topbar");
   const run = h("span", "ch-run"); top.querySelector(".brand").after(run);
-  const jumps = h("span", "ch-jumps", `<button class="ch-jump" data-go="fleet"><b>⬡</b> Fleet</button><button class="ch-jump" data-go="telemetry"><b>⌁</b> Deck</button>`);
+  const jumps = h("span", "ch-jumps", `<button class="ch-jump" data-go="telemetry"><b>⌁</b> Interlink</button>`);
   top.querySelector(".top-right").appendChild(jumps);
   jumps.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) App.switchTo(b.dataset.go); });
 
@@ -47,16 +48,22 @@
   for (const id of ["afkChip", "saveStatus", "verTag"]){ const el = document.getElementById(id); if (el) tray.querySelector(".tk-slot").appendChild(el); }
   task.querySelector(".tk-os").addEventListener("click", () => App.toggleDrawer());
 
-  let tasks = []; try { tasks = JSON.parse(localStorage.getItem("el.tasks") || "[]"); } catch(e){}
+  const PIN = ["telemetry"];   // always on the taskbar: Interlink (its Fleet tab included)
+  const tid = id => id === "fleet" ? "telemetry" : id;   // Fleet is Interlink's tab, not an app of its own
+  let tasks = [], use = {};
+  try { tasks = JSON.parse(localStorage.getItem("el.tasks") || "[]"); use = JSON.parse(localStorage.getItem("el.taskUse") || "{}"); } catch(e){}
+  tasks = [...new Set(tasks.map(tid))].filter(id => App.byId[id] && !App.byId[id].hidden && !PIN.includes(id));
   const MAXT = 7;
-  const saveT = () => { try { localStorage.setItem("el.tasks", JSON.stringify(tasks)); } catch(e){} };
-  const PIN = ["fleet", "telemetry"];   // always on the taskbar: the two halves of the Deck
+  const saveT = () => { try { localStorage.setItem("el.tasks", JSON.stringify(tasks)); localStorage.setItem("el.taskUse", JSON.stringify(use)); } catch(e){} };
+  let leaving = null, arriving = null, animT = 0;
   function drawTasks(){
     const cur = App.cur?.id, box = task.querySelector(".tk-apps");
     task.querySelector(".tk-pin").innerHTML = PIN.filter(id => App.byId[id]).map(id => { const f = App.byId[id];
       return `<button class="tk pin ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span></button>`; }).join("");
-    box.innerHTML = tasks.filter(id => App.byId[id] && !PIN.includes(id)).map(id => { const f = App.byId[id];
-      return `<button class="tk ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span>${id === cur ? "" : `<i class="tk-x" data-tkx="${id}" title="Close">✕</i>`}</button>`; }).join("");
+    const list = leaving ? [...tasks.slice(0, leaving.at), leaving.id, ...tasks.slice(leaving.at)].filter(id => id !== arriving) : tasks;
+    box.innerHTML = list.filter(id => App.byId[id] && !PIN.includes(id)).map(id => { const f = App.byId[id];
+      const cls = leaving && id === leaving.id ? " tk-out" : id === arriving && !leaving ? " tk-in" : "";
+      return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span>${id === cur ? "" : `<i class="tk-x" data-tkx="${id}" title="Close">✕</i>`}</button>`; }).join("");
   }
   task.querySelector(".tk-pin").addEventListener("click", e => { const t = e.target.closest("[data-tk]"); if (t) App.switchTo(t.dataset.tk); });
   task.querySelector(".tk-apps").addEventListener("click", e => {
@@ -67,7 +74,18 @@
   /* keep the title bar, running-app chip and taskbar in step with the app */
   function sync(){
     const f = App.cur; if (!f) return;
-    if (!tasks.includes(f.id) && !PIN.includes(f.id)){ tasks.push(f.id); while (tasks.filter(t => !PIN.includes(t)).length > MAXT){ const i = tasks.findIndex(t => t !== f.id); tasks.splice(i, 1); } saveT(); }
+    const id = tid(f.id);
+    use[id] = Date.now();
+    if (!tasks.includes(id) && !PIN.includes(id)){
+      if (tasks.length >= MAXT){   // full: the app used longest ago folds away, the others slide left, then the new one appears on the right
+        let old = tasks[0]; for (const t of tasks) if ((use[t] || 0) < (use[old] || 0)) old = t;
+        leaving = {id: old, at: tasks.indexOf(old)}; tasks = tasks.filter(t => t !== old); delete use[old];
+      }
+      tasks.push(id); arriving = id;
+      clearTimeout(animT);
+      animT = setTimeout(() => { if (leaving){ leaving = null; drawTasks(); } animT = setTimeout(() => { arriving = null; }, 450); }, leaving ? 260 : 0);
+    }
+    saveT();
     B.style.setProperty("--app-rgb", f.rgb);
     bar.querySelector(".ab-ic").textContent = f.icon;
     bar.querySelector(".ab-nm b").textContent = f.name;

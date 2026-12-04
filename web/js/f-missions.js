@@ -328,6 +328,7 @@ App.register({
     if (key.startsWith("fx:")){ UI.view = "fx"; FX().onNav(key.slice(3)); FX().enter?.(); }
     else if (key.startsWith("detail:")){ UI.view = "detail"; UI.id = key.slice(7); } else UI.view = key; },
   render: () => UI.view === "fx" ? FX().render() : ({search: viewSearch, browse: viewBrowse, detail: viewDetail, about: viewAbout}[UI.view] || viewSearch)(),
+  prefetch: () => loadAll(),
   enter: () => { loadAll(); if (UI.view === "fx") return FX().enter?.(); if (UI.view === "search" && UI.q.trim().length >= 2 && !MS.res && !MS.loading) runSearch(); },
   onClick: e => UI.view === "fx" ? FX().onClick(e) : onClick(e),
   onInput: e => UI.view === "fx" ? FX().onInput?.(e) : onInput(e),

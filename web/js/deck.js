@@ -1,7 +1,7 @@
 "use strict";
-/* The Deck: Telemetry and Fleet as one full-screen terminal (KinaImma, 2026-12-03).
+/* Interlink (was the Deck; renamed by KinaImma 2026-12-03, after Xenoblade 3): telemetry and Fleet as one full-screen terminal.
    - Header: tabs On foot · Flight · Ground · MFD · Fleet, Auto switch (follows the seat you're in), the data source
-     (LIVE from the game's telemetry, or DEMO), a button that opens the sister module (Fleet) in its own window, the
+     (LIVE from the game's telemetry, or DEMO), a button that opens the
      current tab in its own window, settings and close.
    - Status strip: the worst alert in words (ALL SYSTEMS NOMINAL / CAUTION · … / WARNING · …), the ten warning lights,
      seat · role · mode, update rate, session time, clock.
@@ -180,14 +180,13 @@ function ensureRoot(){
   const r = document.createElement("div"); r.className = "dk"; r.id = "deck";
   r.innerHTML = `<div class="dk-frame">
     <header class="dk-head">
-      <div class="dk-brand"><b>ETHER LINK</b><i>//</i><span>DECK</span><small>Star Citizen telemetry</small></div>
+      <div class="dk-brand"><b>ETHER LINK</b><i>//</i><span>INTERLINK</span><small>Ship, crew and fleet link</small></div>
       <nav class="dk-tabs">${TABS.map(([k, l]) => `<button class="dk-tab" data-dktab="${k}"><span>${l}</span></button>`).join("")}</nav>
       <button class="dk-auto" data-dk="auto" title="Follow the seat you're in: on foot, ship or ground vehicle"><i></i>Auto<span> switch</span></button>
       <div class="dk-sp"></div>
       <button class="dk-src" data-dk="src"><i></i><b data-h="src">DEMO</b><small data-h="srcsub">no telemetry</small></button>
-      <button class="dk-btn" data-dk="sister" data-h="sister" title="Open Fleet in its own window">${IC.fleet}<span>Fleet</span></button>
       <button class="dk-ib" data-dk="popself" title="Open this tab in its own window">${IC.pop}</button>
-      <button class="dk-ib" data-dk="setup" title="Deck setup: connect the game's telemetry">${IC.wrench}</button>
+      <button class="dk-ib" data-dk="setup" title="Interlink setup: connect the game's telemetry">${IC.wrench}</button>
       <button class="dk-ib" data-dk="close" title="Close the deck">${IC.x}</button>
     </header>
     <main class="dk-body" data-dkbody></main>
@@ -632,8 +631,6 @@ function show(ctx){
   H("src").textContent = D.demo ? "DEMO" : live ? "LIVE" : f ? "STALE" : "OFFLINE";
   H("srcsub").textContent = D.demo ? (ctx.state?.enabled ? "waiting for the game" : "no telemetry") : live ? (ctx.state.rate ? ctx.state.rate + " updates/s" : "game connected") : (ctx.state?.status || "");
   D.root.querySelector('[data-dk="src"]').dataset.st = D.demo ? "demo" : live ? "live" : "off";
-  const isFleet = D.tab === "fleet";
-  const sis = H("sister"); sis.dataset.dk = "sister"; sis.innerHTML = isFleet ? `${IC.deck}<span>Deck</span>` : `${IC.fleet}<span>Fleet</span>`; sis.title = isFleet ? "Open the Deck in its own window" : "Open Fleet in its own window";
   if (D.tab === "fleet") { D.root.querySelector('[data-dk="popself"]').title = "Open Fleet in its own window"; }
   // footer
   const R = values(f, ctx.gl);
@@ -691,7 +688,6 @@ function onClick(e){
     D.tab = tab; D.page = ""; App.byId.telemetry?.deckRefresh?.(); if (tab === "fleet") App.render(true); return; }
   if ((el = q("[data-dk]"))){ const a = el.dataset.dk;
     if (a === "auto"){ D.cfg.autoTab = !D.cfg.autoTab; App.saveSettings(); tabs(); return App.byId.telemetry?.deckRefresh?.(); }
-    if (a === "sister") return D.tab === "fleet" ? App.popOut("telemetry", "deck:" + (D.cfg.lastTele || "flight")) : App.popOut("fleet", "fleet");
     if (a === "popself") return D.tab === "fleet" ? App.popOut("fleet", "fleet") : App.popOut("telemetry", "deck:" + D.tab);
     if (a === "setup"){ return App.byId.telemetry?.openSetup?.(); }
     if (a === "src"){ return App.byId.telemetry?.openSetup?.(); }

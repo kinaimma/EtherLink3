@@ -1073,6 +1073,7 @@ App.register({
   nav: () => [["Build"], ["build","⬡","Loadout", L().ship ? (ship()?.name || "") : ""], ["hangar","▤","Hangar", cfg.saved.length || ""], ["cart","◫","Cart", cfg.cart.reduce((s, c) => s + c.qty, 0) || ""], ["App"], ["data","⚙","Data"]],
   render: () => ({build:viewBuild, hangar:viewHangar, cart:viewCart, data:viewData}[UI.view] || viewBuild)(),
   onClick, onInput, onChange, onKey,
+  prefetch: async () => { await loadShips(); for (const c of CATS) await loadCat(c); },
   enter: () => { if (App.desktop){ loadShips(); if (L().ship) loadShip(L().ship); } },
   leave: () => { if (M.open) closeSwap(); if (SM.viewer){ SM.viewer.dispose(); SM.viewer = null; SM.viewerFor = ""; } },
   focusSearch: () => document.querySelector("[data-shipq]")?.focus(),

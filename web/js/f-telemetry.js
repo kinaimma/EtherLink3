@@ -205,7 +205,7 @@ function flatten(v, prefix, out){
 function viewRaw(){
   hideDeck();
   const f = T.state?.frame;
-  let h = UIx.head("Deck · telemetry", "Raw Data");
+  let h = UIx.head("Interlink · telemetry", "Raw Data");
   if (!f) return h + UIx.empty("⌁", T.state?.enabled ? "Waiting for the game" : "Not connected", "Raw fields appear once the game streams telemetry.");
   const q = UI.rawQ.toLowerCase();
   const rows = flatten(f, "", []).filter(([k]) => !q || k.toLowerCase().includes(q)).sort((a,b) => a[0].localeCompare(b[0]));
@@ -219,14 +219,14 @@ function diag(){
   const row = (k, v) => `<tr><td class="muted">${k}</td><td class="mono">${v}</td></tr>`;
   return `<div class="panel-title mt">Ether Link load</div><table class="tbl"><tbody>
     ${row("Stream from the game", s.status === "live" ? `${s.rate || "…"} updates/s · ${big((s.bytes || 0) / 1024)} KB so far` : esc(s.status || "off"))}
-    ${row("Deck", `values updated in place ${cfg.lowFx ? "once a second" : "about 8 times a second"} (nothing is redrawn) · paused while minimised`)}
+    ${row("Interlink", `values updated in place ${cfg.lowFx ? "once a second" : "about 8 times a second"} (nothing is redrawn) · paused while minimised`)}
     ${row("Game.log reader", T.gl?.enabled ? "on · checks for new lines every 0.5 s" : "off")}
   </tbody></table>
   <p class="hint">The app never touches the game process: telemetry is the game's own local API and Game.log is read-only. A redraw time under ~5 ms is negligible. If the game still stutters with the app closed, it isn't Ether Link.</p>`;
 }
 function viewSetup(){
   hideDeck();
-  let h = UIx.head("Deck · telemetry", "Setup");
+  let h = UIx.head("Interlink · telemetry", "Setup");
   h += `<div class="grid2"><div class="panel"><div class="panel-title">Star Citizen 4.10.3 (LIVE): read-only</div>
     <ol class="hint" style="margin-top:0;padding-left:18px;line-height:1.9">
       <li>Open a Command Prompt and run:<br>${UIx.copy("setx GRPC_CLIENT_SERVER_ENABLED true")}</li>
@@ -249,7 +249,7 @@ function viewSetup(){
     <label class="opt"><span class="chk"><input type="checkbox" data-lowfx ${cfg.lowFx ? "checked" : ""}><span></span></span>Low-impact mode: update once a second, no glow, animation or blinking</label>
     ${diag()}
     <p class="hint">The game serves telemetry only to programs on the same PC (<code>127.0.0.1:2942</code>), about 14–20 updates per second. It contains no mods or memory reading, just the game's own local API. Session details (location, zones, contracts, server) come from the game's own <code>Game.log</code>, read-only.</p>
-    <p class="hint"><b>Stacking screens:</b> the pop-out button on the deck opens the tab you're on in its own window, and the Fleet / Deck button opens the other module in its own window. Open as many as you like and arrange them across monitors.</p>
+    <p class="hint"><b>Stacking screens:</b> the pop-out button on Interlink opens the tab you're on (Fleet included) in its own window. Open as many as you like and arrange them across monitors.</p>
     <p class="hint"><b>Alerts:</b> critical values flash red and warnings turn amber; the strip along the bottom of the deck names the worst ones and lights the ten warning lamps. Thresholds: health, shields, hull 25 % · oxygen 20 % · hydration, nutrition 15 % · fuel 10 % · radiation 0.5 rad/s · pulse 175 · G-force 80 % of the limit · low altitude with the gear up · any MAJOR warning light.</p>
     <p class="hint"><b>Hyper-hydrating / hyper-metabolic:</b> the API sends the hydration and nutrition gauges but not the effects, so the deck measures how fast they drop. A drain well above your normal rate this session (1.8× or more) is flagged.</p>
     <p class="hint">Field reference: <a href="https://github.com/SpartanWolf723/sc-telemetry-api">sc-telemetry-api</a> · idea credit: <a href="https://github.com/Sokren/sc-telemetry-deck">sc-telemetry-deck</a></p>
@@ -284,10 +284,10 @@ function onNav(key){
 }
 
 App.register({
-  id: "telemetry", name: "Deck", tagline: "Live telemetry", icon: "⌁", theme: "fleet", rgb: "95,227,255",
-  desc: "Live ship and character status from the game's local telemetry API on a full-screen deck: on foot, flight, ground, MFD and your fleet. Demo when the game isn't running.",
+  id: "telemetry", name: "Interlink", tagline: "Ship, crew & fleet", icon: "⌁", theme: "fleet", rgb: "95,227,255",
+  desc: "Your link to your ship, your character and your wing: live status from the game's local telemetry API on one full-screen terminal (on foot, flight, ground, MFD) plus Fleet, shared with friends. Demo when the game isn't running.",
   ui: UI, init,
-  nav: () => [["Deck"], ["deck", "◫", "Deck"], ["raw", "≡", "Raw Data"], ["setup", "⚙", "Setup Guide"]],
+  nav: () => [["Interlink"], ["deck", "◫", "Interlink"], ["raw", "≡", "Raw Data"], ["setup", "⚙", "Setup Guide"]],
   current: () => UI.view,
   onNav,
   render: () => ({deck: viewDeck, raw: viewRaw, setup: viewSetup}[UI.view] || viewDeck)(),

@@ -197,14 +197,23 @@ function viewFleet(snap){
       <div class="fl-ready"><div><span class="lbl">Fleet hull</span><b>${pct(avg(hulls))}</b></div><div><span class="lbl">Shields</span><b>${pct(avg(shields))}</b></div><div><span class="lbl">Live</span><b>${live.length}/${list.length}</b></div>${list.some(x => x.state === "crit") ? `<div class="fl-alert">${list.filter(x => x.state === "crit").length} in trouble</div>` : ""}</div>
       <button class="fl-pull right ${open.me ? "on" : ""}" data-fldrawer="me">Your status · log<i>▾</i></button>
     </div>
-    <div class="fl-drawer left ${open.roster ? "open" : ""}" data-fldr="roster"><div class="fl-roster">${list.map(({m, st, state}) => rosterRow(m, st, state, now, fl.you, s.mode === "host")).join("") || `<p class="muted">Nobody yet.</p>`}</div></div>
+    <div class="fl-drawer left ${open.roster ? "open" : ""}" data-fldr="roster"><div class="fl-roster">${list.map(({m, st, state}) => rosterRow(m, st, state, now, fl.you, s.mode === "host")).join("") || `<p class="muted">Nobody yet.</p>`}</div><span class="fl-more"><i>▾</i>More below</span></div>
     <div class="fl-drawer right ${open.me ? "open" : ""}" data-fldr="me"><div class="fl-side">${meH()}
       <div class="panel fl-events"><div class="lbl">Fleet log</div>${(fl.events || []).slice(-14).reverse().map(e => `<div class="fl-ev k-${esc(e.kind)}"><span>${new Date(e.at).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}</span>${esc(e.text)}</div>`).join("") || `<p class="muted">Nothing yet.</p>`}</div>
-      ${shareH()}</div></div>
+      ${shareH()}</div><span class="fl-more"><i>▾</i>More below</span></div>
     <div class="fl-tools"><span class="fl-hint">Drag ships to arrange them</span>${Object.keys(cfg.pins || {}).length ? `<button class="btn ghost xs" data-fl="resetpins">Reset layout</button>` : ""}<button class="btn ghost xs" data-fl="home" title="Frame the whole table">⌂</button></div>
   </div>`;
-  setTimeout(() => mount(list), 0);
+  setTimeout(() => { mount(list); scrollHints(); }, 0);
   return h;
+}
+/* drawers that go on below the fold say so: a fade at the bottom and a "More below" chip, gone at the end of the list */
+function scrollHints(){
+  for (const dr of document.querySelectorAll(".fl-drawer")){
+    const sc = dr.querySelector(".fl-roster,.fl-side"), chip = dr.querySelector(".fl-more"); if (!sc || !chip) continue;
+    const upd = () => { const more = sc.scrollHeight - sc.scrollTop - sc.clientHeight > 6; sc.classList.toggle("more", more); chip.classList.toggle("on", more); };
+    if (!sc._hint){ sc._hint = true; sc.addEventListener("scroll", upd, {passive: true}); new ResizeObserver(upd).observe(sc); }
+    upd();
+  }
 }
 function listOf(s){
   const fl = s.fleet || {}, now = fl.now || Date.now();
@@ -338,6 +347,7 @@ function onChange(e){
 App.register({
   id: "fleet", name: "Fleet", tagline: "Your wing, live", icon: "⬡", theme: "fleet", rgb: "95,227,255",
   desc: "Link Ether Link apps with friends: everyone's ship, health and location on one holo table, and on the Star Map.",
+  hidden: true,   // lives inside Interlink as its Fleet tab (KinaImma, 2026-12-03): not in the menu or taskbar
   ui: UI, init, wide: () => !!F.snap?.mode,
   nav: () => [["Fleet"], ["fleet", "⬡", F.snap?.mode ? (F.snap.fleet?.name || "Fleet") : "Host or join"]],
   /* on the desktop Fleet is the deck's Fleet tab (deck.js); renderBody is its page inside the deck */

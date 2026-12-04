@@ -251,6 +251,7 @@ App.register({
   ui: UI, init,
   nav: () => [["Crafting"], ["search","⌕","Search"], ["tracked","★","Tracked", cfg.tracked.length], ["About"], ["about","ⓘ","Data Source"]],
   render: () => ({search:viewSearch, tracked:viewTracked, about:viewAbout}[UI.view] || viewSearch)(),
+  prefetch: () => prefetchTracked(),
   enter: () => { prefetchTracked(); if (UI.q.trim().length >= 2 && !B.results.length && !B.loading && !B.error) runSearch(1); },
   onClick, onInput,
   focusSearch: () => { if (UI.view !== "search"){ UI.view = "search"; App.render(); } setTimeout(() => $("#searchBox")?.focus(), 0); },

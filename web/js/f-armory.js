@@ -628,6 +628,7 @@ function onChange(e){
 }
 
 App.register({
+  prefetch: () => Promise.all([load(), loadShip()]),
   id: "armory", name: "Armory", tagline: "Weapon rankings", icon: "⦿", theme: "armory", rgb: "181,232,83",
   desc: "Top FPS and ship weapons by DPS and alpha, by size, range and fight length; click one to see where to buy it.",
   ui: UI, init,

@@ -148,7 +148,7 @@ body.dk-on .topbar,body.dk-on .layout,body.dk-on .drawer,body.dk-on .player{visi
 .dk-loc svg{width:14px;height:14px;color:var(--c);flex:none}
 .dk-hp{display:flex;align-items:center;gap:14px;margin:14px 0 6px;flex:1;min-height:0}
 .dk-ring{position:relative;width:44%;max-width:180px;aspect-ratio:1;flex:none}
-.dk-ring svg{position:absolute;inset:0;transform:none}
+.dk-ring svg{position:absolute;inset:0;transform:none;overflow:visible}   /* the glow would be cut off square at the svg edge */
 .dk-ring .trk{stroke:rgba(var(--c-rgb),.12);stroke-width:7}
 .dk-ring .val{stroke:var(--grn);stroke-width:7;stroke-linecap:butt;filter:drop-shadow(0 0 6px rgba(var(--grn-rgb),.8));transition:stroke-dasharray .6s}
 .dk-ring[data-st="warn"] .val{stroke:var(--amb)}
@@ -200,7 +200,7 @@ body.dk-on .topbar,body.dk-on .layout,body.dk-on .drawer,body.dk-on .player{visi
 .dk-velo .dk-v b{font-size:64px}
 .dk-velo .dk-sub{position:absolute;left:0;bottom:-4px}
 .dk-velt .dk-v{display:flex;flex-wrap:wrap}
-.dk-arc{position:absolute;right:0;top:0;width:52%;max-width:190px;aspect-ratio:1;height:auto;color:var(--c)}
+.dk-arc{position:absolute;right:0;top:0;width:52%;max-width:190px;aspect-ratio:1;height:auto;color:var(--c);overflow:visible}
 .dk-arc .tk{stroke:rgba(var(--c-rgb),.35);stroke-width:.8}
 .dk-arc .trk{stroke:rgba(var(--c-rgb),.12);stroke-width:4}
 .dk-arc .val{stroke:var(--c);stroke-width:4;stroke-linecap:butt;filter:drop-shadow(0 0 5px rgba(var(--c-rgb),.9))}

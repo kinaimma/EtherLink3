@@ -378,6 +378,7 @@ App.register({
   current: () => UI.view === "faction" && UI.id ? "faction:" + UI.id : UI.view,
   onNav: key => { if (key.startsWith("faction:")){ UI.view = "faction"; UI.id = key.slice(8); } else UI.view = key; },
   render: () => { load(); return ({mine: viewMine, all: viewAll, faction: viewFaction, log: viewLog, about: viewAbout}[UI.view] || viewMine)(); },
+  prefetch: () => load(),
   enter: () => { load(); if (App.popped) startLog(); },
   onClick, onChange, onInput,
   onSync: type => { if (type === "settings"){ cfg = App.sec("factions"); } },

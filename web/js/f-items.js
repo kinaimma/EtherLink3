@@ -624,6 +624,7 @@ App.register({
   nav: () => [["Find"], ["search","⌕","Search"], ["material","⌬","By crafting material"], ["place","⌂","By location"], ["nearby","◎","Nearby loot"], ["ships","⬡","Ships & Vehicles"], ["saved","★","Saved Items", cfg.saved.length], ["About"], ["about","ⓘ","Data Source"]],
   onNav: key => { UI.view = key; if (key === "saved") setTimeout(loadSaved, 0); if (key === "nearby"){ clearTimeout(NL.glTimer); NL.glTimer = 0; } },
   render: () => ({search:viewSearch, material:viewMaterial, place:viewPlace, nearby:viewNearby, ships:viewShips, saved:viewSaved, about:viewAbout}[UI.view] || viewSearch)(),
+  prefetch: () => Promise.all([loadBlueprints(), loadPlaces(), loadShips()]),
   enter: () => { if (UI.view === "search" && UI.q.trim().length >= 2 && !I.results.length && !I.loading && !I.error) runSearch(1); if (UI.view === "saved") setTimeout(loadSaved, 0); },
   onClick, onInput, onChange,
   searchShips: q => { App.switchTo("items"); UI.view = "ships"; SH.q = q || ""; App.syncHistory(); App.render(); },

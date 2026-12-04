@@ -461,6 +461,7 @@ App.register({
   nav: () => [["Markets"], ["watch","∿","Market Watch"], ["sell","▲","Where to Sell"], ["buy","▼","Where to Buy"], ["Players"], ["market","⇄","Marketplace", D.mk.list.length || ""], ["App"], ["setup","⚙","Settings"]],
   render: () => ({watch:viewWatch, sell:() => viewTrade("sell"), buy:() => viewTrade("buy"), market:viewMarket, listing:viewListing, setup:viewSetup}[UI.view] || viewWatch)(),
   onClick, onInput, onChange, onKey,
+  prefetch: () => App.desktop ? loadBase() : null,
   enter: () => { D.anim = true; if (App.desktop && !D.base) loadBase(); },
   leave: () => clearInterval(tickT),
   focusSearch: () => document.querySelector("[data-q],[data-pick],[data-mq]")?.focus(),

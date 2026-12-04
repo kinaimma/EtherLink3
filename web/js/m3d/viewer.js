@@ -565,7 +565,8 @@ export async function createShipViewer(host, id, opts = {}){
     return AV;
   }
   function skinRuns(want){                                                   // rigged parts' own copies, with their rest positions
-    return Object.entries(SKN).filter(([, S]) => want(S)).map(([mid, S]) => { const g = parts.find(m => m.userData.mesh === mid)?.geometry; if (!g) return null;
+    return Object.entries(SKN).filter(([, S]) => want(S)).map(([mid, S]) => { const pm = parts.find(m => m.userData.mesh === mid), g = pm?.geometry; if (!g) return null;
+      pm.frustumCulled = false;   // it moves past its rest bounds while animating
       return {S, g, pos: g.attributes.position.array.slice(), nrm: g.attributes.normal ? g.attributes.normal.array.slice() : null}; }).filter(Boolean);
   }
   function hullRuns(nodeMap, skip){                                          // hull vertices of each moving node (one owner per vertex)
@@ -573,7 +574,15 @@ export async function createShipViewer(host, id, opts = {}){
     doc.ship.groups.forEach(([first, count], k) => { const n = nodes[k]; if (n == null || !nodeMap[n] || (skip && skip[n])) return;
       let L = by.get(n); if (!L){ L = []; by.set(n, L); }
       for (let i = first; i < first + count; i++){ const v = I.getX(i); if (!seen[v]){ seen[v] = 1; L.push(v); } } });
-    return [...by].map(([n, L]) => [nodeMap[n], Uint32Array.from(L)]);
+    return [...by].map(([n, L]) => { const vs = Uint32Array.from(L); let lo = Infinity, hi = -1; for (const v of vs){ if (v < lo) lo = v; if (v > hi) hi = v; } return [nodeMap[n], vs, lo, hi]; });
+  }
+  /* A moving run only re-sends its own stretch of the vertex buffer to the GPU, not the whole hull (a big hull re-uploaded every
+     frame halved the frame rate while gear moved, e.g. Apollo; KinaImma 2026-12-03) */
+  function sendRanges(attr, ranges){
+    if (!attr) return;
+    attr.clearUpdateRanges();
+    for (const [lo, hi] of ranges) attr.addUpdateRange(lo * 3, (hi - lo + 1) * 3);
+    attr.needsUpdate = true;
   }
   function applySkins(list, t){                                              // rigged parts: each main bone's run of vertices, in the part's own space
     for (const K of list){
@@ -586,7 +595,8 @@ export async function createShipViewer(host, id, opts = {}){
           qa[o] = d[0] * x + d[1] * y + d[2] * z + d[3]; qa[o + 1] = d[4] * x + d[5] * y + d[6] * z + d[7]; qa[o + 2] = d[8] * x + d[9] * y + d[10] * z + d[11];
           if (qn && K.nrm){ const a = K.nrm[o], b = K.nrm[o + 1], c = K.nrm[o + 2]; qn[o] = d[0] * a + d[1] * b + d[2] * c; qn[o + 1] = d[4] * a + d[5] * b + d[6] * c; qn[o + 2] = d[8] * a + d[9] * b + d[10] * c; } }
       }
-      P2.needsUpdate = true; if (N2) N2.needsUpdate = true; K.g.computeBoundingSphere();
+      if (!K.rng){ let lo = Infinity, hi = -1; for (const [first, count] of K.S.bones){ lo = Math.min(lo, first); hi = Math.max(hi, first + count - 1); } K.rng = [[lo, hi]]; }
+      sendRanges(P2, K.rng); sendRanges(N2, K.rng);
     }
   }
   function applyHull(runs, base, D){
@@ -597,7 +607,12 @@ export async function createShipViewer(host, id, opts = {}){
         pa[o] = d[0] * x + d[1] * y + d[2] * z + d[3]; pa[o + 1] = d[4] * x + d[5] * y + d[6] * z + d[7]; pa[o + 2] = d[8] * x + d[9] * y + d[10] * z + d[11];
         if (na && base.nrm){ const a = base.nrm[o], b = base.nrm[o + 1], c = base.nrm[o + 2]; na[o] = d[0] * a + d[1] * b + d[2] * c; na[o + 1] = d[4] * a + d[5] * b + d[6] * c; na[o + 2] = d[8] * a + d[9] * b + d[10] * c; } }
     }
-    P.needsUpdate = true; if (N) N.needsUpdate = true; hull.geometry.computeBoundingSphere();
+    const rng = runs.map(r => [r[2], r[3]]).filter(r => r[1] >= r[0]);
+    sendRanges(P, rng); sendRanges(N, rng);
+  }
+  function settled(list){                                                   // bounds once the motion stops (not every frame)
+    hull?.geometry.computeBoundingSphere();
+    for (const K of list || []) K.g.computeBoundingSphere();
   }
   const _D = new Float32Array(12), _M = new THREE.Matrix4();
   function animApply(t){
@@ -616,7 +631,7 @@ export async function createShipViewer(host, id, opts = {}){
     const dt = animPrev ? (now - animPrev) / 1000 : 0; animPrev = now;
     animT = animTo > animT ? Math.min(animTo, animT + dt / 3) : Math.max(animTo, animT - dt / 3);     // about 3 s end to end
     animApply(animT);
-    if (animT === animTo){ animPrev = 0; if (holoMode !== "solid"){ buildEdges(); occluder(holoMode === "holo"); } opts.onAnim?.(animT); }
+    if (animT === animTo){ animPrev = 0; settled(AV?.skins); if (holoMode !== "solid"){ buildEdges(); occluder(holoMode === "holo"); } opts.onAnim?.(animT); }
   }
   /* ---- landing gear (gear_parts.py): its own timeline, t = 0 retracted (as built, in flight) → 1 deployed. Gear rigs bend per
      bone (ship.skin entries with tl "gear"); the hull's gear doors move per node, D(t) = W(t)·W(0)⁻¹. Nodes the deploy animation
@@ -645,7 +660,7 @@ export async function createShipViewer(host, id, opts = {}){
     const span = Math.max(1.5, Math.min(5, GR.len || 3));                       // the game's own clip length, within reason
     gearT = gearTo > gearT ? Math.min(gearTo, gearT + dt / span) : Math.max(gearTo, gearT - dt / span);
     gearApply(gearT);
-    if (gearT === gearTo){ gearPrev = 0; if (holoMode !== "solid"){ buildEdges(); occluder(holoMode === "holo"); } opts.onGear?.(gearT); }
+    if (gearT === gearTo){ gearPrev = 0; settled(GRV?.skins); if (holoMode !== "solid"){ buildEdges(); occluder(holoMode === "holo"); } opts.onGear?.(gearT); }
   }
   const markLayer = document.createElement("div"); markLayer.className = "m3d-marks"; host.appendChild(markLayer);
   const markRoot = new THREE.Group(); root.add(markRoot); const marks = []; const MCOL = {power: 0xff5a4a, quantum: 0xffb03a, shield: 0x6fb8ff, cooler: 0x7ef0ff, radar: 0xc99bff,

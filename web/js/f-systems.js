@@ -82,7 +82,7 @@ function viewSettings(){
     <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn" data-act="openApp" ${App.desktop ? "" : "disabled"}>Open app folder</button><button class="btn ghost" data-act="clearCache" ${App.desktop ? "" : "disabled"}>Clear web cache</button></div>
     <p class="hint">Everything you track is saved next to the program, so copy the whole folder to back it up or move PCs. The web cache only holds Blueprint and Item Finder lookups (refreshed every 12 hours).</p></div>
   <div class="panel"><div class="panel-title">Start-up</div>
-    <div class="field"><label>Open on launch</label><select class="inp" data-startup><option value="">Last used feature</option>${App.features.map(f => `<option value="${f.id}" ${App.settings.app?.startup === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></div>
+    <div class="field"><label>Open on launch</label><select class="inp" data-startup><option value="">Last used feature</option>${App.features.filter(f => !f.hidden).map(f => `<option value="${f.id}" ${App.settings.app?.startup === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></div>
     <div class="field mt"><label>Start-up animation</label><div style="display:flex;gap:8px"><select class="inp" data-bootmode style="flex:1"><option value="random">A random manufacturer each launch</option>${Boot.MAKERS.map(m => `<option value="${m.id}" ${bootPref().mode === m.id ? "selected" : ""}>${esc(m.name)} only</option>`).join("")}<option value="off" ${bootPref().mode === "off" ? "selected" : ""}>Off</option></select><button class="btn ghost" data-act="bootPreview">Preview</button></div></div>
     <label class="opt-chk"><input type="checkbox" data-bootsound ${bootPref().sound ? "checked" : ""}> Power-up sound</label>
     <div class="field mt"><label>3D graphics (Outfits 3D view)</label><select class="inp" data-gpu>
@@ -91,7 +91,7 @@ function viewSettings(){
       <option value="off" ${App.settings.app?.gpu === "off" ? "selected" : ""}>Off: software rendering, slow (after a restart)</option></select></div>
     <label class="opt-chk" style="margin-top:6px"><input type="checkbox" data-termfx ${App.sec("app").termFx !== false ? "checked" : ""}> Terminal effects (access animation, hologram glow on 3D views)</label>
     <label class="opt-chk" style="margin-top:6px"><input type="checkbox" data-news ${App.sec("app").news !== false ? "checked" : ""}> HCN news ticker under the top bar</label>
-    <p class="hint">Telemetry auto-connect is under Deck → Setup. Radio volume and favorites are remembered automatically.</p>
+    <p class="hint">Telemetry auto-connect is under Interlink → Setup. Radio volume and favorites are remembered automatically.</p>
     <div class="kv mt"><b>Version</b><span class="mono">SC · Ether Link ${esc(i.version || "dev")}</span><b>Game data</b><span class="mono">Alpha 4.10.3</span></div></div></div>`;
 }
 

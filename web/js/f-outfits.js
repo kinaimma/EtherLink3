@@ -184,7 +184,10 @@ async function mountView(V, sel, ids, extra = {}, style = "normal", holoIds = nu
    as themselves (KinaImma 2026-12-02) */
 const anyDrawn = (pf = piece) => SLOTS.some(s => layId(pf(s[0])));
 const bodyIds = (pf = piece, grp = curGrp()) => { const suit = layId(pf("undersuit")); const b = baseIds(pf, grp).filter(id => id !== suit).flatMap(id => id === HEAD ? HEAD3D : [id]); return isFemale() ? b.map(femId) : b; };
-const mount3d = () => mountView(V3, "#of3dSlot", ids3d(), {}, anyDrawn() ? "body" : "holo", bodyIds());
+/* the model follows the tab: Armour shows only armour pieces, Clothing only clothing (as in the game, KinaImma
+   2026-12-03; change here if the game ever mixes them). The stats still add up everything worn. */
+const shownPiece = k => SLOT[k]?.[3] === curGrp() ? piece(k) : null;
+const mount3d = () => mountView(V3, "#of3dSlot", ids3d(shownPiece), {}, anyDrawn(shownPiece) ? "body" : "holo", bodyIds(shownPiece));
 /* Compare popup: the outfit now (A) vs with a candidate piece (B), cameras moving together */
 const VA = {host: null, viewer: null, loading: false, busy: false, err: ""}, VB = {host: null, viewer: null, loading: false, busy: false, err: ""};
 const syncTo = other => (cam, ctl) => other.viewer?.copyCamera(cam, ctl);
@@ -195,13 +198,14 @@ function view3d(){
     ${caption()}</div>`;
 }
 function caption(){
-  const shown = LAYER_SLOTS.map(k => [k, piece(k)]).filter(([, it]) => it && layId(it));
-  const missing = SLOTS.map(s => [s, piece(s[0])]).filter(([s, it]) => it && !layId(it)).map(([s, it]) => it.name);
-  const base = baseIds(), b = base[0], adp = base.some(id => Object.values(ADP).includes(id));
-  const suit = (b === BODY ? "hologram body (no undersuit chosen)" : piece("undersuit").name) + (adp ? ", hologram ADP armour in the empty armour slots" : "");
-  const names = ["helmet", "hat", "eyes", "core", "jacket", "shirt", "arms", "hands", "legs", "pants", "feet", "backpack"].map(piece).filter(it => it && layId(it)).map(it => it.name);
+  const pc = shownPiece, other = SLOTS.filter(s => s[3] !== curGrp() && piece(s[0])).length;
+  const shown = LAYER_SLOTS.map(k => [k, pc(k)]).filter(([, it]) => it && layId(it));
+  const missing = SLOTS.map(s => [s, pc(s[0])]).filter(([s, it]) => it && !layId(it)).map(([s, it]) => it.name);
+  const base = baseIds(pc), b = base[0], adp = base.some(id => Object.values(ADP).includes(id));
+  const suit = (b === BODY ? "hologram body" + (curGrp() === "armor" ? " (no undersuit chosen)" : "") : pc("undersuit").name) + (adp ? ", hologram ADP armour in the empty armour slots" : "");
+  const names = ["helmet", "hat", "eyes", "core", "jacket", "shirt", "arms", "hands", "legs", "pants", "feet", "backpack"].map(pc).filter(it => it && layId(it)).map(it => it.name);
   return `<div class="of-wcap"><small>Your outfit</small>${shown.length || names.length ? esc(names.join(" · ") || "Undersuit only") : "Nothing worn yet"}
-    <span class="muted">on the ${esc(suit)}${missing.length ? ` · not drawn yet: ${esc(missing.join(", "))}` : ""}</span></div>`;
+    <span class="muted">on the ${esc(suit)}${missing.length ? ` · not drawn yet: ${esc(missing.join(", "))}` : ""}${other ? ` · ${other} ${curGrp() === "armor" ? "clothing" : "armour"} piece${other === 1 ? "" : "s"} hidden on this tab` : ""}</span></div>`;
 }
 const modeSwitch = () => { if (!OA.z) return ""; femSet(); const f = cfg.body === "f";
   return FEM.set?.size ? `<div class="of-modes"><button class="chip ${f ? "" : "on"}" data-ofbody="m" title="Male body">♂ Male</button><button class="chip ${f ? "on" : ""}" data-ofbody="f" title="Female body">♀ Female</button></div>` : ""; };
@@ -458,6 +462,7 @@ function onChange(e){
 function onInput(e){ if (e.target.dataset.ofq !== undefined){ UI.q = e.target.value; rr(); } }
 
 App.register({
+  prefetch: async () => { await loadArt(); for (const s of SLOTS) await loadSlot(s[0]); },
   id: "outfits", name: "Outfits", tagline: "Armour & clothing", icon: "⛉", theme: "outfits", rgb: "200,184,120",
   desc: "Put an outfit together, see its combined protection and stats, and save loadouts.",
   ui: UI,

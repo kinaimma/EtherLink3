@@ -45,6 +45,11 @@ window.makeMat2 = async (it, index, ctx) => {
   const unlit = MODE === "albedo" || MODE === "blend" || MODE === "layer";
   const pal = it.palette;
 
+  if (/^VFX/.test(m.shader || "")){   // force fields (cargo bay air shields, Railen, Hull C…): a faint shimmer in their own colour, not a grey slab
+    const D = v3(m.diffuse || "0.3,0.5,1");
+    return new THREE.MeshBasicMaterial({color: new THREE.Color(...D), transparent: true, opacity: Math.min(.12, Math.max(.05, (+m.opacity || .02) * 3)),
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide});
+  }
   if (m.shader === "GlassPBR"){
     const g = pal ? new THREE.Color(...lin(pal.glass)) : new THREE.Color(1, 1, 1);
     // Clothing lenses (glasses, goggles, masks): the .mtl Diffuse is the lens tint, EMISSIVE_MAP lenses glow, THIN_FILM is a

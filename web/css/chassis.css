@@ -155,6 +155,11 @@ body.chassis .ch-task::before{content:"";position:absolute;left:0;right:0;top:-1
 .tk-os i{width:10px;height:10px;transform:rotate(45deg);border:2px solid var(--os);box-shadow:0 0 8px var(--os)}
 .tk-os:hover{background:rgba(var(--os-rgb),.16);color:#fff}
 .tk-apps{display:flex;gap:6px;min-width:0;overflow:hidden}
+/* a full taskbar: the app used longest ago folds away, the rest slide left, the new one rises in on the right */
+.tk.tk-out{animation:tkOut .26s ease-in forwards;pointer-events:none}
+@keyframes tkOut{from{opacity:1;max-width:200px}to{opacity:0;max-width:0;padding-left:0;padding-right:0;margin-right:-6px;border-width:0}}
+.tk.tk-in{animation:tkIn .42s cubic-bezier(.2,.8,.3,1)}
+@keyframes tkIn{from{opacity:0;transform:translateY(10px);max-width:0}to{opacity:1;transform:none;max-width:200px}}
 .tk{position:relative;display:flex;align-items:center;gap:8px;height:32px;min-width:0;max-width:200px;padding:0 26px 0 10px;cursor:pointer;
   border:1px solid rgba(var(--t-rgb),.16);border-bottom:2px solid rgba(var(--t-rgb),.32);background:rgba(var(--t-rgb),.04);
   color:color-mix(in srgb,rgb(var(--t-rgb)) 42%,#6d8594);font:600 11px var(--font);font-stretch:semi-condensed;letter-spacing:.14em;text-transform:uppercase;filter:saturate(.55);transition:.18s}
@@ -176,15 +181,15 @@ body.chassis .ch-task .term-stat{display:inline-flex;font:600 11px var(--font);f
 body.chassis .ch-task :is(.save-status,.ver,.afk-chip){font-family:var(--font);font-stretch:semi-condensed;font-size:11px;letter-spacing:.14em}
 body.chassis .toast{bottom:calc(var(--task) + var(--player) + 16px)}
 
-/* ---------------- the Deck runs as an app too: same button, same taskbar ---------------- */
+/* ---------------- Interlink runs as an app too: same button, same taskbar ---------------- */
 body.chassis .dk{bottom:calc(var(--task) + var(--player));transition:filter .35s,transform .35s}
 body.chassis .dk .dk-head{padding-left:88px}
 body.chassis.dk-on :is(.topbar,.drawer,.newsbar){visibility:visible}
 
-/* the Deck inside the OS: the taskbar already has session and clock, the OS button replaces close */
+/* Interlink inside the OS: the taskbar already has session and clock, the OS button replaces close */
 body.chassis .dk-foot .dk-f:has([data-h="sess"]),body.chassis .dk-foot .dk-clock,body.chassis .dk [data-dk="close"]{display:none}
 body.chassis .dk-foot [data-h="rate"]+.dk-sep{display:none}
-/* pinned apps (Fleet, Deck) sit first, then a divider, then recent apps */
+/* the pinned app (Interlink) sits first, then a divider, then recent apps */
 .tk-pin{display:flex;gap:6px}
 .tk-div{width:1px;height:22px;background:rgba(var(--os-rgb),.3);margin:0 4px}
 .tk.pin{padding-right:12px}

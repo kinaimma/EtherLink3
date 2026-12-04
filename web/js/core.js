@@ -23,7 +23,7 @@ function debounce(fn, ms){ let t; return (...a) => { clearTimeout(t); t = setTim
 const QS = new URLSearchParams(location.search);
 /* Feature groups for the menu. Features not listed land in "More". */
 const GROUPS = [
-  ["Ships & combat", ["shipyard", "intel", "fleet", "armory", "outfits"]],
+  ["Ships & combat", ["shipyard", "intel", "armory", "outfits"]],
   ["Items & crafting", ["items", "tracker", "blueprints", "wikelo"]],
   ["Missions & factions", ["missions"]],
   ["Trade & industry", ["uex", "cargo", "mining"]],
@@ -140,6 +140,7 @@ const App = {
     }
     this.closeDrawer();
     f.enter?.();
+    Warm.now(f);   // everything this app's pages need starts loading now, not page by page
     this.render();
     if (!opts.keepScroll) this.main.scrollTop = 0;
     this.pushHistory();
@@ -193,7 +194,7 @@ const App = {
   },
   /* ---------- feature menu: search, pinned, groups, pop-out ---------- */
   menuQ: "",
-  pins(){ const p = this.settings.app?.pins; return Array.isArray(p) ? p.filter(id => this.byId[id]) : []; },
+  pins(){ const p = this.settings.app?.pins; return Array.isArray(p) ? p.filter(id => this.byId[id] && !this.byId[id].hidden) : []; },
   togglePin(id){
     const p = this.pins(), i = p.indexOf(id);
     if (i >= 0) p.splice(i, 1); else p.push(id);
@@ -222,7 +223,7 @@ const App = {
     const q = this.menuQ.trim().toLowerCase(), pins = this.pins();
     let h = "";
     if (q){
-      const hits = this.features.filter(f => [f.name, f.tagline, f.desc, f.id].join(" ").toLowerCase().includes(q));
+      const hits = this.features.filter(f => !f.hidden && [f.name, f.tagline, f.desc, f.id].join(" ").toLowerCase().includes(q));
       h = hits.length ? `<div class="feat-grid">${hits.map(f => this.featTile(f, pins.includes(f.id))).join("")}</div>`
         : `<p class="menu-none">No feature matches “${esc(this.menuQ)}”.</p>`;
     } else {
@@ -472,3 +473,27 @@ const Term = {
     this.enter();
   },
 };
+
+/* Warm-up (KinaImma 2026-12-03): every app can say what all of its pages need (feature.prefetch(), returning a promise).
+   Opening an app warms that app at once; after boot, every app is warmed one after the other in the background, gently
+   (the backend caches the Wiki/UEX answers on disk, so later launches are quick). Loaders are idempotent: a page opened
+   while its data is still coming just shows its progress. */
+const Warm = {
+  done: new Set(), busy: null,
+  now(f){ if (!f?.prefetch || this.done.has(f.id)) return null; this.done.add(f.id);
+    let p; try { p = Promise.resolve(f.prefetch()); } catch(e){ p = Promise.resolve(); }
+    return p.catch(e => { console.warn("warm", f.id, e); this.done.delete(f.id); }); },
+  async all(){
+    if (this.busy || !App.desktop || App.popped) return;
+    this.busy = true;
+    const order = ["items", "blueprints", "missions", "armory", "shipyard", "outfits", "uex", "factions", "starmap", "wikelo"];
+    const list = [...order.map(id => App.byId[id]).filter(Boolean), ...App.features.filter(f => !order.includes(f.id))];
+    for (const f of list){
+      if (document.hidden) await new Promise(r => { const h = () => { if (!document.hidden){ document.removeEventListener("visibilitychange", h); r(); } }; document.addEventListener("visibilitychange", h); });
+      await this.now(f);
+      await new Promise(r => setTimeout(r, 400));
+    }
+  },
+};
+addEventListener("el-booted", () => setTimeout(() => Warm.all(), 2500));
+setTimeout(() => Warm.all(), 20000);   // no boot screen (pop-outs, boot off): start anyway

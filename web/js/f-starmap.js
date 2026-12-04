@@ -320,6 +320,7 @@ function onKey(e){
 document.addEventListener("keydown", e => { if (here()) onKey(e); });
 
 App.register({
+  prefetch: () => { if (App.desktop) load(); },
   id: "starmap", name: "Star Map", tagline: "Stanton · Pyro · Nyx", icon: "✶", theme: "starmap", rgb: "79,195,217",
   desc: "The three systems in 3D from the game files: planets, moons, stations, gateways and outposts. Plan a route, save favourites, and open the loot at any place.",
   ui: UI, init,
