@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -30,14 +31,13 @@ import (
 var webFS embed.FS
 
 const (
-	appID            = "ether-link-1"
-	appVersion       = "2.4.1"
-	preferredPort    = 47321
-	saveFileName     = "wikelo-tracker-save.md"
-	settingsFileName = "ether-link-settings.json"
-	legacySettings   = "sc-companion-settings.json" // read once if the new file doesn't exist yet
-	maxBody          = 8 << 20
+	appVersion     = "3.0.0"
+	saveFileName   = "wikelo-tracker-save.md"
+	legacySettings = "sc-companion-settings.json" // read once if the new file doesn't exist yet
+	maxBody        = 8 << 20
 )
+
+// appID, preferredPort and settingsFileName: edition.go (Interlink Portable has its own)
 
 type app struct {
 	dir, savePath, settingsPath, exportDir, cacheDir string
@@ -58,9 +58,17 @@ type app struct {
 	loot  *lootStore
 	sig   *sigScan
 	fleet *fleet
+	comp  *companion // the phone link (Ether Link only)
+	gloc  *gameLocator
+	game  *gameFiles
 }
 
 func main() {
+	if os.Getenv("GOMEMLIMIT") == "" {
+		// Ether Link 3: building a ship (and above all a big interior) from the game files briefly holds a lot; a soft
+		// limit makes the collector keep up instead of letting the heap double (Carrack interior: 3.3 GB peak → 2.1 GB)
+		debug.SetMemoryLimit(1800 << 20)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		fatal(err)
@@ -91,6 +99,15 @@ func main() {
 	a.wiki = newWikiProxy(a.cacheDir)
 	a.uex = newUEXProxy(a.cacheDir)
 	a.fleet = newFleet()
+	a.gloc = &gameLocator{settingsPath: a.settingsPath, glog: a.glog}
+	a.glog.prefer = a.gloc.preferredRoot
+	a.game = newGameFiles(a.gloc, filepath.Join(appDataDir(), "gamecache"))
+	a.game.exportDir = filepath.Join(dir, "exports")
+	if !interlinkOnly() {
+		a.comp = newCompanion(filepath.Join(appDataDir(), "companion"), a.fleet, a.tele, a.game)
+		a.comp.glog, a.comp.gcfg = a.glog, &gameCfg{glog: a.glog, loc: a.gloc, cache: a.cacheDir}
+		a.fleet.phones = a.comp.phones
+	}
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort))
 	if err != nil {
@@ -119,6 +136,9 @@ func main() {
 	a.afk.stop()
 	a.tele.setEnabled(false, "")
 	a.fleet.stop()
+	if a.comp != nil {
+		a.comp.stop()
+	}
 	_ = srv.Close()
 }
 
@@ -155,7 +175,7 @@ func (a *app) mergeSettings(part []byte) ([]byte, error) {
 	cur := map[string]json.RawMessage{}
 	if b, err := os.ReadFile(a.settingsPath); err == nil {
 		_ = json.Unmarshal(b, &cur)
-	} else if b, err := os.ReadFile(filepath.Join(a.dir, legacySettings)); err == nil {
+	} else if b, err := os.ReadFile(filepath.Join(a.dir, legacySettings)); err == nil && !interlinkOnly() {
 		_ = json.Unmarshal(b, &cur)
 	}
 	if cur == nil {
@@ -262,6 +282,9 @@ func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(webFS, "web")
 	static := http.FileServer(http.FS(sub))
+	if d := os.Getenv("SCC_WEBDIR"); d != "" { // testing: serve the web folder from disk
+		static = http.FileServer(http.Dir(d))
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
 			a.mu.Lock()
@@ -269,6 +292,10 @@ func (a *app) routes() http.Handler {
 			a.mu.Unlock()
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if interlinkOnly() && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+			r = r.Clone(r.Context()) // Interlink Portable: its own page (only Interlink's scripts)
+			r.URL.Path = "/portable.html"
+		}
 		w.Header().Set("Content-Security-Policy",
 			"default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "+
 				"img-src 'self' data: https:; media-src 'self' blob: https: http:; connect-src 'self'")
@@ -280,7 +307,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("/api/info", a.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"version": appVersion, "dir": a.dir, "savePath": a.savePath, "settingsPath": a.settingsPath,
-			"exportDir": a.exportDir, "cacheDir": a.cacheDir, "platform": platformName(),
+			"exportDir": a.exportDir, "cacheDir": a.cacheDir, "platform": platformName(), "edition": editionName(),
 		})
 	}))
 
@@ -327,6 +354,8 @@ func (a *app) routes() http.Handler {
 		switch r.URL.Query().Get("which") {
 		case "app":
 			target = a.dir
+		case "gamecache": // Systems › Game folder: the ship cache, every channel and game build (the player can delete them)
+			target = a.game.cache.root
 		case "sigcaps": // Regolith › Signature Scanner › Save what it sees
 			target = filepath.Join(appDataDir(), "signature-captures")
 		}
@@ -359,7 +388,7 @@ func (a *app) routes() http.Handler {
 			return
 		}
 		b, err := os.ReadFile(a.settingsPath)
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) && !interlinkOnly() {
 			b, err = os.ReadFile(filepath.Join(a.dir, legacySettings))
 		}
 		if err != nil {
@@ -387,41 +416,49 @@ func (a *app) routes() http.Handler {
 	}))
 
 	// Feature backends ---------------------------------------------------------
-	mux.HandleFunc("/api/afk", a.auth(a.afk.handle))
-	mux.HandleFunc("/api/wiki", a.auth(a.wiki.handle))
-	mux.HandleFunc("/api/cache/clear", a.auth(func(w http.ResponseWriter, r *http.Request) {
-		n := a.wiki.clear() + a.uex.clear()
-		writeJSON(w, map[string]int{"removed": n})
-	}))
-	mux.HandleFunc("/api/radio/discover", a.auth(handleRadioDiscover))
-	mux.HandleFunc("/api/radio/meta", a.auth(handleRadioMeta))
+	// Interlink (both editions): telemetry, Fleet, the game files and their cache, Game.log
 	mux.HandleFunc("/api/telemetry/state", a.auth(a.tele.handleState))
 	mux.HandleFunc("/api/fleet", a.auth(a.fleet.handle))
 	mux.HandleFunc("/api/telemetry/config", a.auth(a.tele.handleConfig))
 	mux.HandleFunc("/api/telemetry/actions", a.auth(a.tele.handleActions))
-	gd := &gameData{dir: a.dir}
-	mux.HandleFunc("/api/gamedata", a.auth(gd.handle))
-	mux.HandleFunc("/api/asset", a.auth(gd.handleAsset))
-	mux.HandleFunc("/api/outfitart", a.auth((&outfitArt{dir: a.dir}).handle))
-	mux.HandleFunc("/api/m3d", a.auth((&m3dData{dir: a.dir}).handle))
+	mux.HandleFunc("/api/m3d", a.auth((&m3dData{dir: a.dir, game: a.game}).handle))
+	mux.HandleFunc("/api/game", a.auth(a.game.handle))
+	mux.HandleFunc("/api/game/cache", a.auth(a.game.pb.handle))
 	mux.HandleFunc("/api/gamelog", a.auth(a.glog.handle))
 	mux.HandleFunc("/api/game/build", a.auth(a.glog.handleBuild))
-	mux.HandleFunc("/api/gamecfg", a.auth((&gameCfg{glog: a.glog, cache: a.cacheDir}).handle))
-	mux.HandleFunc("/api/radio/stream", a.auth(handleRadioStream))
-	mux.HandleFunc("/api/hcn/news", a.auth(handleHCNNews(a.cacheDir)))
-	if a.loot == nil {
-		a.loot = &lootStore{dir: a.dir}
+	if !interlinkOnly() { // the rest of Ether Link (Interlink Portable has none of it)
+		mux.HandleFunc("/api/afk", a.auth(a.afk.handle))
+		mux.HandleFunc("/api/wiki", a.auth(a.wiki.handle))
+		mux.HandleFunc("/api/cache/clear", a.auth(func(w http.ResponseWriter, r *http.Request) {
+			n := a.wiki.clear() + a.uex.clear()
+			writeJSON(w, map[string]int{"removed": n})
+		}))
+		mux.HandleFunc("/api/radio/discover", a.auth(handleRadioDiscover))
+		mux.HandleFunc("/api/radio/meta", a.auth(handleRadioMeta))
+		gd := &gameData{dir: a.dir, game: a.game}
+		mux.HandleFunc("/api/gamedata", a.auth(gd.handle))
+		mux.HandleFunc("/api/asset", a.auth(gd.handleAsset))
+		mux.HandleFunc("/api/outfitart", a.auth((&outfitArt{dir: a.dir, game: a.game}).handle))
+		mux.HandleFunc("/api/gamecfg", a.auth((&gameCfg{glog: a.glog, loc: a.gloc, cache: a.cacheDir}).handle))
+		mux.HandleFunc("/api/radio/stream", a.auth(handleRadioStream))
+		mux.HandleFunc("/api/hcn/news", a.auth(handleHCNNews(a.cacheDir)))
+		if a.loot == nil {
+			a.loot = &lootStore{dir: a.dir, game: a.game}
+		}
+		mux.HandleFunc("/api/loot", a.auth(a.loot.handle))
+		mux.HandleFunc("/api/loot/near", a.auth(a.loot.handleNear))
+		if a.sig == nil {
+			a.sig = newSigScan(appDataDir())
+		}
+		mux.HandleFunc("/api/sigscan", a.auth(a.sig.handle))
+		mux.HandleFunc("/api/sigscan/capture", a.auth(a.sig.handleCapture))
+		mux.HandleFunc("/api/uex", a.auth(a.uex.handle))
+		mux.HandleFunc("/api/uex/history", a.auth(a.uex.handleHistory))
+		mux.HandleFunc("/api/credits-art", a.auth(a.handleCreditsArt))
+		if a.comp != nil {
+			mux.HandleFunc("/api/companion", a.auth(a.comp.handle))
+		}
 	}
-	mux.HandleFunc("/api/loot", a.auth(a.loot.handle))
-	mux.HandleFunc("/api/loot/near", a.auth(a.loot.handleNear))
-	if a.sig == nil {
-		a.sig = newSigScan(appDataDir())
-	}
-	mux.HandleFunc("/api/sigscan", a.auth(a.sig.handle))
-	mux.HandleFunc("/api/sigscan/capture", a.auth(a.sig.handleCapture))
-	mux.HandleFunc("/api/uex", a.auth(a.uex.handle))
-	mux.HandleFunc("/api/uex/history", a.auth(a.uex.handleHistory))
-	mux.HandleFunc("/api/credits-art", a.auth(a.handleCreditsArt))
 	mux.HandleFunc("/api/open-external", a.auth(func(w http.ResponseWriter, r *http.Request) {
 		u := r.URL.Query().Get("u")
 		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {

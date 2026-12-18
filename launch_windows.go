@@ -13,7 +13,7 @@ import (
 func platformName() string { return "windows" }
 
 func appDataDir() string {
-	d := filepath.Join(localAppData(), "SCEtherLink")
+	d := filepath.Join(localAppData(), appDataName)
 	_ = os.MkdirAll(d, 0o755)
 	return d
 }
@@ -26,7 +26,9 @@ func browserArgs(url, size string) []string {
 		"--no-default-browser-check",
 		"--disable-background-mode",
 		"--autoplay-policy=no-user-gesture-required",
-		"--disable-features=msEdgeSidebarV2,msHubApps,msEdgeShopping,msUndersideButton",
+		// IntensiveWakeUpThrottling: a hidden page's timers would drop to once a minute after five minutes behind the
+		// game, which stalled the cache build's picture drawing (core.js nap() also gets round it with a worker)
+		"--disable-features=msEdgeSidebarV2,msHubApps,msEdgeShopping,msUndersideButton,IntensiveWakeUpThrottling",
 		"--window-size=" + size,
 	}, browserExtra...)
 }
@@ -107,4 +109,9 @@ func fatal(err error) {
 	c, _ := syscall.UTF16PtrFromString("SC Ether Link")
 	_, _, _ = box.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), 0x10)
 	os.Exit(1)
+}
+
+// hideWindow keeps a helper process (PowerShell for the folder picker) from flashing a console window.
+func hideWindow(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 }

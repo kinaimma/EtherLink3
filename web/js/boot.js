@@ -196,19 +196,39 @@ const Boot = (() => {
 
   /* ---------- the sequence ---------- */
   const hx = h => "#" + h;
-  // a ship of this maker from our own renders (desktop app only); resolves to null when there is none
+  // a ship of this maker: its 3/4 picture from the game cache (drawn by the cache build from the current game files,
+  // like Shipyard's), any of the maker's ships that has one. Before the first cache build there are none: no hologram
+  // then, rather than the pictures that shipped with the app (2.4.1's renders, some broken). Resolves to null.
+  const PFX = {AEGS: "aegis", ANVL: "anvil", ARGO: "argo", CNOU: "cnou", CRUS: "crusader", DRAK: "drake", ESPR: "esperia", KRIG: "kruger",
+    MISC: "misc", ORIG: "origin", XNAA: "aopoa", XIAN: "aopoa", GAMA: "gatac", RSI: "rsi", MRAI: "mirai", TMBL: "tumbril", GRIN: "greycat", BANU: "banu"};
   let shipList = null;
   function pickShip(m){
-    const t = new URLSearchParams(location.search).get("t");
-    if (!t || !m.ships || !location.protocol.startsWith("http")) return Promise.resolve(null);
-    const url = n => `/api/m3d?t=${encodeURIComponent(t)}&n=${encodeURIComponent(n)}`;
-    shipList = shipList || fetch(url("item/ships.json.gz")).then(r => r.ok ? r.json() : []).catch(() => []);
-    return shipList.then(list => {
-      const codes = m.ships.split(" "), mine = (list || []).filter(x => codes.some(c => x.id.startsWith(c + "_")));
-      if (!mine.length) return null;
-      const s = mine[Math.floor(Math.random() * mine.length)];
-      return new Promise(res => { const img = new Image(); img.onload = () => res({...s, src: img.src}); img.onerror = () => res(null); img.src = url(`tex/ship.${s.id}.34.webp`); setTimeout(() => res(null), 2500); });
-    });
+    const tok = new URLSearchParams(location.search).get("t");
+    if (!tok) return Promise.resolve(null);
+    const api = n => `/api/m3d?t=${encodeURIComponent(tok)}&n=${encodeURIComponent(n)}`;
+    shipList = shipList || fetch(api("item/ships.json.gz")).then(r => r.ok ? r.json() : []).catch(() => []);
+    const load = src => new Promise(res => { const img = new Image(); img.onload = () => res(true); img.onerror = () => res(false); img.src = src; });
+    // ships whose picture loaded on an earlier boot come first (no list or misses to wait for); then a few at a time
+    let good = {};
+    try { good = JSON.parse(localStorage.getItem("el.bootPics") || "{}") || {}; } catch(e){}
+    const remember = s => { try { const k = good[m.id] = (good[m.id] || []).filter(x => x.id !== s.id); k.unshift({id: s.id, name: s.name});
+      good[m.id] = k.slice(0, 12); localStorage.setItem("el.bootPics", JSON.stringify(good)); } catch(e){} };
+    const tryOne = async s => { const src = api(`tex/ship.${s.id}.34.webp`); return await load(src) ? {id: s.id, name: s.name || s.id, src} : null; };
+    const tryBatch = async cands => { for (let i = 0; i < cands.length; i += 3){
+      const got = (await Promise.all(cands.slice(i, i + 3).map(tryOne))).find(Boolean); if (got) return got; } return null; };
+    const known = (good[m.id] || []).slice().sort(() => Math.random() - 0.5);
+    const pick = (async () => {
+      let got = known.length ? await tryOne(known[0]) : null;
+      if (!got){
+        const list = await shipList;
+        const mine = (Array.isArray(list) ? list : []).filter(x => PFX[String(x.id || "").split("_")[0].toUpperCase()] === m.id)
+          .sort(() => Math.random() - 0.5).slice(0, 9);
+        got = await tryBatch(mine);
+      }
+      if (got) remember(got);
+      return got;
+    })();
+    return Promise.race([pick, new Promise(res => setTimeout(() => res(null), 3400))]);
   }
   function post(m){
     const scr = `${screen.width}×${screen.height}${devicePixelRatio !== 1 ? " @" + (+devicePixelRatio.toFixed(2)) + "x" : ""}`;
@@ -255,11 +275,17 @@ const Boot = (() => {
         </section>
         <div class="b-skip">Click or press any key to skip</div>`;
       document.body.appendChild(el);
-      let done = false;
+      let done = false, cacheChecked = false;
       const timers = [];
       const at = (ms, fn) => timers.push(setTimeout(() => { if (!done) fn(); }, reduce ? Math.min(ms, 400) : ms));
       const finish = fast => {
-        if (done) return; done = true; timers.forEach(clearTimeout);
+        if (done) return;
+        // Ether Link 3: before the app opens, the ship cache build takes over this screen when it's needed
+        if (!cacheChecked){ cacheChecked = true; done = true; timers.forEach(clearTimeout);
+          removeEventListener("keydown", skip, true); el.removeEventListener("pointerdown", skip);
+          el.querySelector(".b-skip")?.remove();
+          cacheView(el, m, snd).then(() => { done = false; finish(fast); }); return; }
+        done = true; timers.forEach(clearTimeout);
         el.classList.add("out"); if (fast) el.classList.add("fast");
         removeEventListener("keydown", skip, true); el.removeEventListener("pointerdown", skip);
         document.body.classList.add("el-intro"); setTimeout(() => document.body.classList.remove("el-intro"), 1600);
@@ -313,11 +339,109 @@ const Boot = (() => {
     });
   }
 
+  /* ---------- the ship cache build (Ether Link 3) ----------
+     On the first launch for a game build (or a new build of the app) the server builds every ship from the game
+     files (gameprebuild.go). The boot screen dims and this takes over: the build log scrolling unix style, a bar
+     per set, and "Continue in background" (the app opens; a taskbar pill shows progress and the 3D views that need
+     a set still building wait for it). With bootEl null it opens on its own (boot animation off, or the pill). */
+  let cvOpen = false;
+  async function cacheView(bootEl, m, snd){
+    const GC = window.GameCache; if (!GC || !new URLSearchParams(location.search).get("t") || cvOpen) return;
+    // the status should come at once; if the server is held up (it was, deleting an old cache), the app opens anyway
+    // and the taskbar pill picks the build up as soon as the status arrives, rather than the boot screen waiting forever
+    const d = await Promise.race([GC.fetch(), new Promise(r => setTimeout(() => r("slow"), 8000))]);
+    if (d === "slow"){ GC.bg = true; GC.watch(); return; }
+    if (!d || !GC.active()) return;
+    if (new URLSearchParams(location.search).get("pop") === "1"){ GC.bg = true; GC.watch(); return; }   // extra windows: the pill only
+    cvOpen = true; GC.bg = false; GC.pill(); document.body.classList.add("cv-open"); App.closeDrawer?.();
+    const host = bootEl || Object.assign(document.createElement("div"), {className: "boot cv-solo s-open"});
+    if (!bootEl){ host.style.cssText = "--b1:var(--acc);--b2:var(--acc2);--bok:#3ef0a0;--bbg:#02060b"; document.body.appendChild(host); }
+    host.classList.add("caching");
+    const v = document.createElement("div"); v.className = "cv";
+    const sets = d.sets || [];
+    v.innerHTML = `<button class="cv-bg" type="button">Continue in background <b>›</b></button>
+      <div class="cv-title"><span>ETHERLINK OS V3.0</span><b>BUILDING GAME CACHE</b></div>
+      <div class="cv-sub">Reading your game files (${(d.game || "").toUpperCase()}) and building every ship, weapon, outfit and picture once.</div>
+      <div class="cv-why"></div>
+      <div class="cv-grid">
+        <div class="cv-bars">
+          <div class="cv-th"><i></i><span>/gamecache · sets</span><em class="cv-count"></em></div>
+          <div class="cv-all"><div class="cv-lab"><span>OVERALL</span><b>0%</b></div><div class="cv-bar big"><i></i></div><div class="cv-eta">Estimating time…</div></div>
+          <div class="cv-list">${sets.map(s => `<div class="cv-set" data-set="${s.id}"><div class="cv-lab"><span>${s.label}</span><b></b></div><div class="cv-bar"><i></i></div><div class="cv-ws"></div></div>`).join("")}</div>
+          <div class="cv-more">▼ more below</div>
+          <div class="cv-cur"></div>
+        </div>
+        <div class="cv-term"><div class="cv-th"><i></i><span>/etherlink/gamecache · build log</span></div><pre></pre></div>
+      </div>
+      <div class="cv-done"><span>ETHERLINK OS V3.0</span><b>SYSTEM INITIALIZATION COMPLETE</b></div>`;
+    host.appendChild(v);
+    requestAnimationFrame(() => v.classList.add("in"));
+    // reopened mid-build: show the recent log at once (the page's own picture lines while it draws them, the
+    // server's otherwise; it keeps a few thousand)
+    const backlog = d.built?.ships && GC.localLines.length;
+    if (!backlog) GC.seq = Math.max(0, (d.seq || GC.seq || 0) - 260);
+    const pre = v.querySelector("pre"), rows = [];
+    let lastKey = 0, pend = false;
+    const push = lines => { if (!lines?.length) return;
+      for (const l of lines) rows.push(l); if (rows.length > 260) rows.splice(0, rows.length - 260);
+      if (!pend){ pend = true; requestAnimationFrame(() => { pend = false; pre.textContent = rows.join("\n"); pre.scrollTop = pre.scrollHeight; }); }
+    };
+    // the sets scroll in their own panel: a fade and "more below" while there's more under the fold (as the fleet
+    // drawers do), and the list follows the set being built unless you've scrolled it yourself in the last few seconds
+    const list = v.querySelector(".cv-list"); let touched = 0;
+    const more = () => { const m = list.scrollHeight - list.scrollTop - list.clientHeight > 4; list.classList.toggle("more", m); v.querySelector(".cv-more").classList.toggle("on", m); };
+    list.addEventListener("scroll", more, {passive: true});
+    ["wheel", "pointerdown", "touchstart", "keydown"].forEach(e => list.addEventListener(e, () => { touched = performance.now(); }, {passive: true}));
+    v.querySelector(".cv-more").addEventListener("click", () => { touched = performance.now(); list.scrollBy({top: list.clientHeight * .8, behavior: "smooth"}); });
+    addEventListener("resize", more);
+    const follow = () => { const run = list.querySelector(".cv-set.running"); if (!run || performance.now() - touched < 6000) return;
+      const r = run.getBoundingClientRect(), l = list.getBoundingClientRect();
+      if (r.top < l.top || r.bottom > l.bottom) list.scrollTo({top: run.offsetTop - list.offsetTop - 8, behavior: "smooth"}); };
+    const fmt = s => s < 60 ? Math.ceil(s) + " s" : s < 3600 ? Math.ceil(s / 60) + " min" : (s / 3600).toFixed(1) + " h";
+    const draw = (st, extra) => {
+      if (extra) return push(extra);
+      if (!st) return;
+      push(st.lines);
+      const pc = Math.floor((st.overall || 0) * 100);
+      v.querySelector(".cv-all b").textContent = pc + "%";
+      v.querySelector(".cv-all .cv-bar i").style.width = (st.overall || 0) * 100 + "%";
+      const pe = GC.picEta();
+      // the server's time left covers what it builds; the pictures drawn here beside it can take longer (they run on
+      // after it), so the longer of the two is shown
+      v.querySelector(".cv-eta").textContent = st.eta > 0 && st.eta >= pe ? `About ${fmt(st.eta)} left` : pe > 0 ? (st.running ? `About ${fmt(pe)} left` : `Drawing pictures · about ${fmt(pe)} left`) : st.running ? "Estimating time…" : "Drawing pictures…";
+      for (const s of st.sets || []){ const row = v.querySelector(`.cv-set[data-set="${s.id}"]`); if (!row) continue;
+        const dn = s.state === "done" || st.built?.[s.id];
+        row.className = "cv-set " + (dn ? "done" : s.state);
+        row.querySelector("b").textContent = dn ? "OK" : s.state === "waiting" ? "WAITING" : s.total ? `${s.done} / ${s.total}` : s.state === "running" ? "…" : "WAITING";
+        row.querySelector("i").style.width = (dn ? 100 : s.total ? s.done / s.total * 100 : 0) + "%"; }
+      v.querySelector(".cv-cur").textContent = st.current ? "› " + st.current.replace(/_/g, " ") : "";
+      const ns = (st.sets || []).length, nd = (st.sets || []).filter(s => s.state === "done" || st.built?.[s.id]).length;
+      v.querySelector(".cv-count").textContent = ns ? `${nd} / ${ns} built` : "";
+      const wt = GC.whyText(st); v.querySelector(".cv-why").textContent = wt ? wt + " Apps open as soon as the parts they need are built; the others work now." : "";
+      for (const s of st.sets || []){ const em = v.querySelector(`.cv-set[data-set="${s.id}"] .cv-ws`); if (em) em.textContent = st.built?.[s.id] ? "" : GC.whySetText(s.id, st); }
+      follow(); more();
+      if (!GC.active()) complete();
+    };
+    if (backlog) push(GC.localLines.slice());
+    let closing = false, resolveView;
+    const close = (ok) => { if (closing) return; closing = true; off(); removeEventListener("resize", more); cvOpen = false; document.body.classList.remove("cv-open");
+      if (ok) v.classList.add("complete");
+      // the message flashes, fades, then the boot screen gets its colour back, then the app opens
+      setTimeout(() => { v.classList.add("out");
+        setTimeout(() => { host.classList.remove("caching");
+          setTimeout(() => { v.remove(); if (!bootEl) host.remove(); resolveView(); }, ok ? 1100 : 300); }, ok ? 700 : 150); }, ok ? 2200 : 50); };
+    const complete = () => close(true);
+    const off = GC.on(draw);
+    v.querySelector(".cv-bg").addEventListener("click", () => { GC.bg = true; GC.watch(); GC.pill(); close(false); });
+    return new Promise(res => { resolveView = res; draw(d); GC.watch(() => cvOpen); if (!GC.active()) complete(); });
+  }
+
   // Play once per window when the app opens.
   let first = true;
   try { first = !sessionStorage.getItem("el.booted"); sessionStorage.setItem("el.booted", "1"); } catch(e){}
   const popOut = new URLSearchParams(location.search).get("pop") === "1"; // extra windows open straight away
-  if (first && !popOut && pref().mode !== "off") play();
+  let playing = false;
+  if (first && !popOut && pref().mode !== "off"){ playing = true; play().then(() => { playing = false; }); }
 
-  return {MAKERS, play, pref, setPref};
+  return {MAKERS, play, pref, setPref, cacheView: bootEl => cacheView(bootEl, null, null), get playing(){ return playing; }};
 })();

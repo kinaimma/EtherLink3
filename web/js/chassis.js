@@ -23,7 +23,7 @@
   B.appendChild(btn);
 
   /* the divider under the OS top bar */
-  B.appendChild(h("div", "ch-osbar", `<i class="l"></i><span>ETHER LINK OS</span><i class="r"></i>`));
+  B.appendChild(h("div", "ch-osbar", `<i class="l"></i><span>${window.EL_EDITION === "interlink" ? "INTERLINK PORTABLE" : "ETHER LINK OS"}</span><i class="r"></i>`));
 
   /* the OS top bar: running app + sister apps */
   const top = $(".topbar");
@@ -46,7 +46,7 @@
   const tray = task.querySelector(".tk-tray");
   tray.innerHTML = `<span class="tk-link"></span><span class="tk-slot"></span><i class="tk-sep"></i><span>SESSION <b class="tk-sess">00:00:00</b></span>`;
   for (const id of ["afkChip", "saveStatus", "verTag"]){ const el = document.getElementById(id); if (el) tray.querySelector(".tk-slot").appendChild(el); }
-  task.querySelector(".tk-os").addEventListener("click", () => App.toggleDrawer());
+  task.querySelector(".tk-os").addEventListener("click", () => { App.closeDrawer?.(); if (App.cur?.id !== "home") App.switchTo("home"); });
 
   const PIN = ["telemetry"];   // always on the taskbar: Interlink (its Fleet tab included)
   const tid = id => id === "fleet" ? "telemetry" : id;   // Fleet is Interlink's tab, not an app of its own
@@ -61,9 +61,9 @@
     task.querySelector(".tk-pin").innerHTML = PIN.filter(id => App.byId[id]).map(id => { const f = App.byId[id];
       return `<button class="tk pin ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span></button>`; }).join("");
     const list = leaving ? [...tasks.slice(0, leaving.at), leaving.id, ...tasks.slice(leaving.at)].filter(id => id !== arriving) : tasks;
-    box.innerHTML = list.filter(id => App.byId[id] && !PIN.includes(id)).map(id => { const f = App.byId[id];
+    box.innerHTML = list.filter(id => App.byId[id] && !PIN.includes(id) && !App.byId[id].hidden && !App.locked(id)).map(id => { const f = App.byId[id];
       const cls = leaving && id === leaving.id ? " tk-out" : id === arriving && !leaving ? " tk-in" : "";
-      return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span>${id === cur ? "" : `<i class="tk-x" data-tkx="${id}" title="Close">✕</i>`}</button>`; }).join("");
+      return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span><i class="tk-x" data-tkx="${id}" title="Close">✕</i></button>`; }).join("");
     if (!noFit){ requestAnimationFrame(fit); if (arriving) setTimeout(fit, 500); }
   }
   /* never squeeze names: while any app's name is cut off, the app used longest ago leaves (KinaImma 2026-12-03) */
@@ -81,7 +81,9 @@
   addEventListener("resize", () => { clearTimeout(fit._t); fit._t = setTimeout(fit, 150); });
   task.querySelector(".tk-pin").addEventListener("click", e => { const t = e.target.closest("[data-tk]"); if (t) App.switchTo(t.dataset.tk); });
   task.querySelector(".tk-apps").addEventListener("click", e => {
-    const x = e.target.closest("[data-tkx]"); if (x){ e.stopPropagation(); tasks = tasks.filter(t => t !== x.dataset.tkx); saveT(); return drawTasks(); }
+    const x = e.target.closest("[data-tkx]"); if (x){ e.stopPropagation(); tasks = tasks.filter(t => t !== x.dataset.tkx); saveT();
+      if (tid(App.cur?.id || "") === x.dataset.tkx) return App.switchTo("home");   // closing the app you're in: back to the home screen
+      return drawTasks(); }
     const t = e.target.closest("[data-tk]"); if (t) App.switchTo(t.dataset.tk);
   });
 
@@ -90,7 +92,7 @@
     const f = App.cur; if (!f) return;
     const id = tid(f.id);
     use[id] = Date.now();
-    if (!tasks.includes(id) && !PIN.includes(id)){
+    if (!tasks.includes(id) && !PIN.includes(id) && !f.hidden && !App.locked(id)){
       if (tasks.length >= MAXT){   // full: the app used longest ago folds away, the others slide left, then the new one appears on the right
         let old = tasks[0]; for (const t of tasks) if ((use[t] || 0) < (use[old] || 0)) old = t;
         leaving = {id: old, at: tasks.indexOf(old)}; tasks = tasks.filter(t => t !== old); delete use[old];

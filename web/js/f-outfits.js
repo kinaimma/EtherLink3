@@ -166,7 +166,7 @@ async function mountView(V, sel, ids, extra = {}, style = "normal", holoIds = nu
   const slot = $(sel); if (!slot) return;
   if (!V.host){ V.host = document.createElement("div"); V.host.className = "m3d-host"; }
   if (V.host.parentNode !== slot) slot.appendChild(V.host);
-  if (!V.viewer && !V.loading){
+  if (!V.viewer && !V.loading && !V.err){   // a viewer that failed isn't retried on every redraw (that loops)
     V.loading = true;
     try {
       const mod = await import("/js/m3d/viewer.js");
@@ -225,7 +225,10 @@ function lootFor(it){
   if (!App.desktop || !it?.is_lootable) return "";
   if (!LT[it.uuid]){
     LT[it.uuid] = {loading: true};
-    App.api("/api/loot?id=" + encodeURIComponent(it.uuid)).then(d => { LT[it.uuid] = {d}; }).catch(() => { LT[it.uuid] = {d: null}; }).finally(rr);
+    App.api("/api/loot?id=" + encodeURIComponent(it.uuid)).then(d => {
+      if (d?.building){ setTimeout(() => { delete LT[it.uuid]; rr(); }, 10000); return; }   // the loot index is being built: ask again
+      LT[it.uuid] = {d};
+    }).catch(() => { LT[it.uuid] = {d: null}; }).finally(rr);
   }
   const L = LT[it.uuid];
   if (L.loading) return `<span class="muted"><span class="spin"></span></span>`;
@@ -416,7 +419,7 @@ function viewSaved(){
 function viewAbout(){
   loadArt();
   return head("About") + `<div class="panel"><p class="hint">Armour and clothing come from the Star Citizen Wiki API, which generates its item data from the game files each patch (cached for 12 hours).</p>
-    <p class="hint">The outfit is drawn live in 3D from the game's own models, materials and palettes (${OA.idx ? Object.keys(OA.idx).length.toLocaleString() : "about 4,380"} pieces), so you can turn, zoom and move around it. Like in the game, clothing hides the body zones it covers. What you haven't put on is a blue hologram: in the Armour section an ADP set with the Balor HCH helmet, in the Clothing section the plain body. It uses <a href="https://threejs.org">three.js</a> (MIT licence, © three.js authors). Decals aren't drawn.</p>
+    <p class="hint">The outfit is drawn live in 3D from the game's own models, materials and palettes (${OA.idx ? Object.keys(OA.idx).length.toLocaleString() : "about 4,380"} pieces), so you can turn, zoom and move around it. Like in the game, clothing hides the body zones it covers. What you haven't put on is a blue hologram: in the Armour section an ADP set with the Balor HCH helmet, in the Clothing section the plain body. Logos and markings come from each piece's decal sheet, placed where the model's own data puts them. It uses <a href="https://threejs.org">three.js</a> (MIT licence, © three.js authors).</p>
     <p class="hint">⇄ on a piece compares it with what you're wearing in that slot: both outfits side by side with the cameras moving together, the two pieces' stats, and what the swap does to the outfit. Apply wears it.</p>
     <p class="hint">The small pictures of each piece are our own snapshots from the same models. Anything newer than them uses the Star Citizen Wiki's pictures (<a href="https://starcitizen.tools">starcitizen.tools</a>, CC BY-SA 4.0).</p>
     <p class="hint">Outfit totals add up mass, storage, radiation protection, EM signature and G tolerance across what you wear. Damage reduction is the core armour's, which covers the torso; each piece protects its own body part, as listed under Physical, by body part. The temperature range shown is the widest any worn piece reaches.</p>

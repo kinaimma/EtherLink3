@@ -86,6 +86,7 @@ type glCargo struct {
 }
 
 type gameLog struct {
+	prefer    func() string // Ether Link 3: the channel folder picked in Systems → Game folder ("" = automatic)
 	mu        sync.Mutex
 	enabled   bool
 	users     map[string]bool // features that want the log read (radio, factions…)
@@ -109,6 +110,8 @@ var (
 	reJoinPU       = regexp.MustCompile(`<Join PU> address\[([^\]]*)\] port\[(\d+)\] shard\[([^\]]*)\]`)
 	reHandle       = regexp.MustCompile(`User Login Success - Handle\[([^\]]+)\]`)
 	reContract     = regexp.MustCompile(`Added notification "Contract ([A-Za-z]+(?: [A-Za-z]+)?): +(.+?):? *" \[\d+\].*MissionId: \[([0-9a-fA-F-]+)\]`)
+	reEndMission   = regexp.MustCompile(`<EndMission> Ending mission for player\. MissionId\[([0-9a-fA-F-]+)\].*?CompletionType\[(\w+)\]`)
+	reMarkup       = regexp.MustCompile(`</?[A-Za-z]+[0-9]*>`) // the game's text styling, e.g. <EM4>[100 Rep]</EM4>
 	reStamp        = regexp.MustCompile(`^<(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)>`)
 	reNotification = regexp.MustCompile(`Added notification "([^"]*)"`)
 	reDeliver      = regexp.MustCompile(`Added notification "[^"]*?Deliver (\d+)/(\d+) SCU of (.+?) to (.+?):? *" \[\d+\].*?MissionId: \[([0-9a-fA-F-]+)\](?:, ObjectiveId: \[([^\]]*)\])?`)
@@ -253,6 +256,7 @@ func titleSystem(s string) string {
 // interesting is a cheap pre-filter so only a tiny share of lines reach the regexes.
 func interesting(line string) bool {
 	return strings.Contains(line, "Added notification") ||
+		strings.Contains(line, "<EndMission>") ||
 		strings.Contains(line, "requested inventory for Location[") ||
 		strings.Contains(line, "Quantum Target - Local") ||
 		strings.Contains(line, "Quantum Drive Arrived") ||
@@ -278,7 +282,33 @@ func lineTime(line string) int64 {
 
 // contract records a contract notification; one entry per mission id,
 // updated as it moves from Accepted to Complete / Failed.
+// endMission: the game's own record of a contract ending (Complete, Fail, Abandon, Deactivate).
+// Only contracts already seen are updated, and a finished state from the HUD is kept.
+func (s *glState) endMission(at int64, id, how string) {
+	state := map[string]string{"Complete": "Complete", "Fail": "Failed", "Abandon": "Abandoned", "Deactivate": "Withdrawn"}[how]
+	if state == "" {
+		state = "Ended"
+	}
+	for i := range s.Contracts {
+		c := &s.Contracts[i]
+		if c.ID != id {
+			continue
+		}
+		switch c.State {
+		case "Complete", "Completed", "Failed", "Abandoned", "Withdrawn", "Ended":
+			return
+		}
+		c.State, c.At = state, at
+		return
+	}
+}
+
+func cleanTitle(t string) string {
+	return strings.Join(strings.Fields(reMarkup.ReplaceAllString(t, "")), " ")
+}
+
 func (s *glState) contract(at int64, id, title, state string) {
+	title = cleanTitle(title)
 	for i := range s.Contracts {
 		if s.Contracts[i].ID == id {
 			c := &s.Contracts[i]
@@ -323,7 +353,7 @@ func (s *glState) cargo(at int64, id, obj, commodity, dest string, done, total i
 			return
 		}
 	}
-	c.Cargo = append(c.Cargo, glCargo{key, commodity, dest, total, done, at})
+	c.Cargo = append(c.Cargo, glCargo{key, cleanTitle(commodity), cleanTitle(dest), total, done, at})
 }
 
 func (s *glState) event(at int64, text string) {
@@ -399,6 +429,13 @@ func (s *glState) apply(line string) {
 	if strings.Contains(line, "Push Out") && strings.Contains(line, "[JumpSystem]") {
 		if s.JumpArmedAt > 0 && !s.Tunnel {
 			s.startTunnel(at) // the jump system itself, when it does log something
+		}
+		return
+	}
+	if strings.Contains(line, "<EndMission>") {
+		// abandoning (and some endings) is only logged here, never as a HUD notification
+		if m := reEndMission.FindStringSubmatch(line); m != nil {
+			s.endMission(at, strings.ToLower(m[1]), m[2])
 		}
 		return
 	}
@@ -790,6 +827,11 @@ func (g *gameLog) candidates() []string {
 	if g.override != "" {
 		out = append(out, g.override)
 	}
+	if g.prefer != nil {
+		if root := g.prefer(); root != "" {
+			out = append(out, filepath.Join(root, "Game.log"))
+		}
+	}
 	if exe := foregroundExePath(); exe != "" && strings.EqualFold(filepath.Base(exe), "StarCitizen.exe") {
 		// …\StarCitizen\LIVE\Bin64\StarCitizen.exe → …\StarCitizen\LIVE\Game.log
 		out = append(out, filepath.Join(filepath.Dir(filepath.Dir(exe)), "Game.log"))
@@ -815,6 +857,11 @@ func (g *gameLog) candidates() []string {
 func (g *gameLog) locate() string {
 	if g.override != "" {
 		return g.override
+	}
+	if g.prefer != nil {
+		if root := g.prefer(); root != "" {
+			return filepath.Join(root, "Game.log")
+		}
 	}
 	best, bestT := "", time.Time{}
 	for _, p := range g.candidates() {

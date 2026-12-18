@@ -119,8 +119,10 @@ function legendOf(P){
 /* ---------- views ---------- */
 function view(){
   if (!App.desktop) return UIx.head("Cargo", "Cargo planner") + UIx.empty("▦", "Needs the desktop app", "Cargo grids and ship models come from SCEtherLink.exe.");
-  load();
   let h = UIx.head("Cargo", "Cargo planner", `<button class="btn ghost sm" data-cg="help">How it works</button>`);
+  // Ether Link 3: the grids come from the game files; while the cache build hasn't made them yet, wait for it
+  if (!GameCache.ready("cargo")){ M.err = null; M.data = null; GameCache.follow("cargo", here); return h + GameCache.lockHTML("cargo"); }
+  load();
   if (M.err) return h + UIx.empty("⚠", "No cargo data", esc(M.err));
   if (!M.data) return h + UIx.loading("Loading cargo grids…");
   const S = curShip(); if (!S) return h + UIx.empty("▦", "No ships with cargo grids", "");

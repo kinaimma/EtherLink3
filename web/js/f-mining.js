@@ -3,32 +3,45 @@
    scanner, mining heads, modules & gadgets, loadouts and "can I crack it". */
 (() => {
 const parseOres = s => String(s || "").split(/\s+/).filter(Boolean).map(t => { const [ore, p] = t.split(":"); return {ore, p: +p}; });
-const LOC = MN_LOCATIONS_RAW.map(([sys,name,type,g,hazard,laser,roc,fps]) => ({sys, name, type, g, hazard, laser:parseOres(laser), roc:parseOres(roc), fps:parseOres(fps)}));
-const ORES = {};
-for (const [name,value,rs,head,gadget] of MN_ORES_RAW) ORES[name] = {name, value, rs, head, gadget, method:"Ship"};
-for (const l of LOC){
-  for (const o of l.roc) if (!ORES[o.ore]) ORES[o.ore] = {name:o.ore, value:0, rs:0, method:"ROC"};
-  for (const o of l.fps) if (!ORES[o.ore]) ORES[o.ore] = {name:o.ore, value:0, rs:0, method:"FPS"};
+/* The data sets, in SCMiner's shapes (data-mining.js). They start as the baked SCMiner compile and are swapped for
+   the player's own game files when /api/gamedata?name=mining answers (fromGame below). */
+let LOC, ORES, SHIP_ORES, HEADS, HEAD, GADGETS, GADGET, MODS, MOD;
+const DATA = {version: MN_VERSION, date: MN_DATE, game: false};
+function derive(src){
+  LOC = src.locs.map(([sys,name,type,g,hazard,laser,roc,fps,env]) => ({sys, name, type, g, hazard, laser:parseOres(laser), roc:parseOres(roc), fps:parseOres(fps), env: env || ""}));
+  ORES = {};
+  for (const [name,value,rs,head,gadget] of src.ores) ORES[name] = {name, value, rs, head, gadget, method:"Ship"};
+  SHIP_ORES = src.ores.map(r => r[0]);
+  for (const l of LOC){
+    for (const o of l.roc) if (!ORES[o.ore]) ORES[o.ore] = {name:o.ore, value:0, rs:0, method:"ROC"};
+    for (const o of l.fps) if (!ORES[o.ore]) ORES[o.ore] = {name:o.ore, value:0, rs:0, method:"FPS"};
+  }
+  HEADS = src.heads.map(([name,maker,size,power,res,gz,slots,solo,price]) => ({name,maker,size,power,res,gz,slots,solo,price}));
+  HEAD = Object.fromEntries(HEADS.map(h => [h.name, h]));
+  GADGETS = src.gadgets.map(([name,maker,res,inst,gz,clu,price]) => ({name,maker,res,inst,gz,clu,price}));
+  GADGET = Object.fromEntries(GADGETS.map(g => [g.name, g]));
+  MODS = src.mods.map(([name,maker,kind,power,res,inst,gz,inert,price,x]) => ({name,maker,kind,power,res,inst,gz,inert,price, extract: x?.extract || 0, rate: x?.rate || 0, uses: x?.uses || 0, more: x?.more || ""}));
+  MOD = Object.fromEntries(MODS.map(m => [m.name, m]));
+  gearNames();
 }
-const HEADS = MN_HEADS_RAW.map(([name,maker,size,power,res,gz,slots,solo,price]) => ({name,maker,size,power,res,gz,slots,solo,price}));
-const HEAD = Object.fromEntries(HEADS.map(h => [h.name, h]));
-const GADGETS = MN_GADGETS_RAW.map(([name,maker,res,inst,gz,clu,price]) => ({name,maker,res,inst,gz,clu,price}));
-const GADGET = Object.fromEntries(GADGETS.map(g => [g.name, g]));
-const MODS = MN_MODULES_RAW.map(([name,maker,kind,power,res,inst,gz,inert,price]) => ({name,maker,kind,power,res,inst,gz,inert,price}));
-const MOD = Object.fromEntries(MODS.map(m => [m.name, m]));
 const SYSTEMS = ["Stanton","Pyro","Nyx"];
 /* Item Finder search term for a piece of mining gear. The wiki writes Helix and
    Impact sizes as Roman numerals ("Helix I Mining Laser"). */
 const buyTerm = name => String(name).replace(/^(Helix|Impact) 1$/, "$1 I").replace(/^(Helix|Impact) 2$/, "$1 II");
 const buyLink = name => `<button class="linkish buy-link" data-buy="${esc(buyTerm(name))}" title="Find where to buy ${esc(name)}">${esc(name)}</button>`;
 /* "Lancet MH1 / MH2", "Sabir or BoreMax", "Helix (power)": every gear name becomes a buy link */
-const GEAR_NAMES = [...HEADS.map(h => h.name), ...GADGETS.map(g => g.name), ...MODS.map(m => m.name), "Helix", "Lancet", "Klein", "Hofstede", "Arbor", "Impact"].sort((a, b) => b.length - a.length);
-const GEAR_RE = new RegExp("(^|[^\\w-])(" + GEAR_NAMES.map(n => n.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|") + ")(?![\\w-])", "g");
+let GEAR_RE;
+function gearNames(){
+  const names = [...HEADS.map(h => h.name), ...GADGETS.map(g => g.name), ...MODS.map(m => m.name), "Helix", "Lancet", "Klein", "Hofstede", "Arbor", "Impact"].sort((a, b) => b.length - a.length);
+  GEAR_RE = new RegExp("(^|[^\\w-])(" + names.map(n => n.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|") + ")(?![\\w-])", "g");
+}
 function gearText(s){
   // "Lancet MH1 / MH2" → "Lancet MH1 / Lancet MH2" so both halves are real names
   s = String(s || "").replace(/\b(Lancet|Arbor) MH(\d) \/ MH(\d)\b/g, "$1 MH$2 / $1 MH$3");
   return esc(s).replace(GEAR_RE, (m, pre, n) => pre + buyLink(n));
 }
+const BAKED = {locs: MN_LOCATIONS_RAW, ores: MN_ORES_RAW, heads: MN_HEADS_RAW, gadgets: MN_GADGETS_RAW, mods: MN_MODULES_RAW};
+derive(BAKED);
 /* Shipyard ↔ Regolith: the Wiki writes "Helix I Mining Laser" and "Focus III Module", SCMiner "Helix 1" and "Focus III" */
 const gearKey = s => String(s || "").toLowerCase().replace(/mining laser|module/g, " ").replace(/\b(iii|ii|i)\b/g, r => ({i: "1", ii: "2", iii: "3"})[r]).replace(/[^a-z0-9]/g, "");
 const headFor = name => HEADS.find(h => gearKey(h.name) === gearKey(name));
@@ -65,6 +78,98 @@ async function toShipyard(si, save){
     if (save) App.toast(`Saved to the Shipyard hangar as “${r.name} · from Regolith”${miss}`); else if (miss) App.toast("Opened in Shipyard" + miss);
   } catch(e){ App.toast(e.message, true); }
 }
+/* ---------------- game files → SCMiner shapes ----------------
+   The game's own data (/api/gamedata?name=mining, internal/live/mining.go) in data-mining.js's shapes, so every view
+   and the crack calculator work unchanged. Kept from SCMiner, by choice (2026-12-06):
+   - names: SCMiner's ("Aluminium", "Focus I", "Helix 1"), the ones other mining tools use; a game name SCMiner
+     doesn't have keeps the game's;
+   - Lagrange fields: SCMiner's figure, a rock type's share × the field's ship-mineable share of every spawn (salvage
+     included), main ores only;
+   - gravity, the hazard label, prices, solo-crack estimates and the ore advice (not in the game files). The game's
+     own atmosphere facts sit beside the label.
+   SCMiner rows the game files don't place (the Hathor caves, the Nyx Breaker Stations) stay as SCMiner has them. */
+const ORE_ALIAS = {Aluminum: "Aluminium"};
+const oreN = n => ORE_ALIAS[n] || n;
+const nk = s => String(s).toLowerCase().replace(/\s*\([^)]*\)\s*/g, " ").replace(/[^a-z0-9]/g, "");
+const lagName = n => n.replace(/^([A-Z0-9]+) (L\d)$/, "$1-$2");   // ARC L1 → ARC-L1
+function bakedLoc(g){
+  return MN_LOCATIONS_RAW.find(r => r[0] === g.system && (nk(r[1]) === nk(lagName(g.name)) || (r[1].match(/\(([^)]+)\)/) || [])[1] === g.name));
+}
+const listStr = l => (l || []).map(([o, v]) => [oreN(o), Math.round(v)]).sort((a, b) => b[1] - a[1]).map(([o, v]) => `${o}:${v}`).join(" ");
+const GAS = {Nitrogen: "N₂", Oxygen: "O₂", CarbonDioxide: "CO₂", Hydrogen: "H₂", Methane: "CH₄", Ammonia: "NH₃", SulphurDioxide: "SO₂", SulphurMonoxide: "SO", CarbonMonoxide: "CO", HydrogenDioxide: "H₂O₂", SodiumChloride: "NaCl"};
+function envText(g){
+  if (g.pressure == null) return "";
+  const gases = (g.gases || []).slice(0, 3).map(x => { const [n, p] = x.split(" "); return (GAS[n] || n) + " " + Math.round(parseFloat(p)) + "%"; }).filter(x => !/ 0%$/.test(x));
+  const breathe = (g.hazards || []).includes("Unbreathable") ? "unbreathable" : (g.hazards || []).includes("Vacuum") ? "vacuum" : "breathable";
+  return `${g.atmoTempC}°C base · ${g.pressure} atm · ${breathe}${gases.length ? " · " + gases.join(", ") : ""}`;
+}
+const modName = n => String(n).replace(/\s+Module$/i, "");
+function bakedByKey(rows, name, tries){
+  for (const t of tries(name)){ const r = rows.find(x => gearKey(x[0]) === gearKey(t)); if (r) return r; }
+  return null;
+}
+function fromGame(doc){
+  const src = {locs: [], ores: [], heads: [], gadgets: [], mods: []};
+  const seen = new Set();
+  for (const g of doc.locations || []){
+    const b = bakedLoc(g), lag = g.kind === "Belt" && /\bL\d$/.test(g.name);
+    const ship = lag && g.shipShare ? (g.shipMain || g.ship || []).map(([o, v]) => [o, v * g.shipShare / 100]) : g.ship;
+    const name = b ? b[1] : lagName(g.name);
+    const key = g.system + "|" + name;
+    if (seen.has(key)) continue;   // one place, two presets (a moon and its ring keep their own names)
+    seen.add(key);
+    const hazard = b?.[4] || (g.kind === "Belt" ? "Vacuum Belt" : "");
+    src.locs.push([g.system, name, g.kind, b ? b[3] : 0, hazard, listStr(ship), listStr(g.roc), listStr(g.fps), envText(g)]);
+  }
+  for (const r of MN_LOCATIONS_RAW) if (!seen.has(r[0] + "|" + r[1]) && !(doc.locations || []).some(g => bakedLoc(g) === r)) src.locs.push(r);
+  src.locs.sort((a, b) => a[1].localeCompare(b[1]));
+  /* ship ores: every ore a ship can mine somewhere, its scan signature from the game */
+  const sig = Object.fromEntries((doc.ores || []).map(o => [oreN(o.name), o.signature]));
+  const shipOres = new Set(src.locs.flatMap(l => parseOres(l[5]).map(o => o.ore)));
+  for (const r of MN_ORES_RAW) src.ores.push([r[0], r[1], sig[r[0]] || r[2], r[3], r[4]]);
+  for (const o of shipOres) if (!src.ores.some(r => r[0] === o)) src.ores.push([o, 0, sig[o] || 0, "", ""]);
+  /* heads (sold sizes 1 and 2) */
+  for (const h of doc.heads || []){
+    if (!(h.size >= 1) || !(h.power > 0)) continue;   // sold ship heads only (no size-0 hand tools, no multi-tool)
+    const b = bakedByKey(MN_HEADS_RAW, h.name, n => [n]);
+    src.heads.push([b ? b[0] : String(h.name).replace(/\s+Mining Laser$/i, ""), h.maker || b?.[1] || "", h.size, Math.round(h.power || 0), h.resistance || 0, h.window || 0, h.slots || 0, b ? b[7] : null, b ? b[8] : 0]);
+  }
+  for (const g of doc.gadgets || []){
+    const b = bakedByKey(MN_GADGETS_RAW, g.name, n => [n]);
+    src.gadgets.push([b ? b[0] : g.name, g.maker || b?.[1] || "", g.resistance || 0, g.instability || 0, g.window || 0, g.cluster || 0, b ? b[6] : 0]);
+  }
+  for (const m of doc.modules || []){
+    if (/PLACEHOLDER/.test(m.name) || /VehicleMod/.test(m.record || "") || !["power", "extractPower", "resistance", "instability", "window", "windowRate", "filter", "cluster", "shatter", "catastrophic"].some(k => m[k])) continue;   // base records and stand-ins
+    const n = modName(m.name), b = bakedByKey(MN_MODULES_RAW, n, x => [x, x + " I", x + "-C1"]);
+    const active = m.activation && m.activation !== "ActivateOnAttach";
+    const more = [m.shatter ? `shatter damage ${pctFmt(m.shatter)}` : "", m.catastrophic ? `overcharge rate ${pctFmt(m.catastrophic)}` : "", m.cluster ? `clustering ${pctFmt(m.cluster)}` : "", active && m.lifetime ? `lasts ${m.lifetime}s` : ""].filter(Boolean).join(", ");
+    src.mods.push([b ? b[0] : n, (b?.[1] || String(m.maker || "").split(" ")[0]), active ? "active" : "passive", m.power || 0, m.resistance || 0, m.instability || 0, m.window || 0, m.filter ? -m.filter : 0, b ? b[8] : 0,
+      {extract: m.extractPower || 0, rate: m.windowRate || 0, uses: active && m.charges > 0 ? m.charges : 0, more}]);
+  }
+  for (const [k, raw] of [["heads", MN_HEADS_RAW], ["gadgets", MN_GADGETS_RAW], ["mods", MN_MODULES_RAW]]) if (!src[k].length) src[k] = raw;
+  return src;
+}
+/* "pending" while the game's data is being read (the page waits rather than showing SCMiner's 4.10.3 compile and then
+   swapping), "game" once it arrived, "baked" when the game files can't be read (the compile, labelled) */
+let gameState = "baked";
+async function loadGame(){
+  if (!App.desktop) return;
+  gameState = "pending";
+  try {
+    let doc = await App.api("/api/gamedata?name=mining");
+    /* still being built from the game files (the first launch after a patch): ask again every 15 s, for up to 10 min */
+    for (let i = 0; doc?.building && i < 40; i++){ await new Promise(r => setTimeout(r, 15000)); doc = await App.api("/api/gamedata?name=mining"); }
+    if (!doc?.locations?.length) return;
+    derive(fromGame(doc));
+    Object.assign(DATA, {version: (doc.build || "").trim() || "your game", date: "read from your game files", game: true});
+    gameState = "game";
+    if (C) normalizeCrack();
+    if (App.cur?.id === "mining") App.queueRender();
+  } catch(e){ console.warn("mining: game data", e); }   // no game files (or not built yet): SCMiner's compile stays
+  finally {
+    if (gameState !== "game"){ gameState = "baked"; if (App.cur?.id === "mining") App.queueRender(); }
+  }
+}
 const oreKey = n => String(n || "").toLowerCase().replace(/\s*\((ore|raw|gem)\)\s*$/, "").replace(/aluminum/, "aluminium").trim();
 const oreByName = n => Object.values(ORES).find(o => oreKey(o.name) === oreKey(n));
 const K_W_PER_KG = 0.11; // calibrated to SCMiner's 4.10.3 head table (solo crack limits, which imply about 15% rock resistance)
@@ -91,6 +196,7 @@ function init(){
   C = s.crack || {mass:12000, res:25, inst:15, gadget:"", ships:[{type:"MISC Prospector", lasers:[{head:"Helix 1", mods:["Rieger-C3","Focus III"]}]}]};
   normalizeCrack();
   if (UI.sigAuto) setTimeout(autoSync, 0);
+  loadGame();   // in the background: boot doesn't wait for a first build
 }
 function persist(){ const s = App.sec("mining"); s.ui = {...UI}; s.crack = C; App.saveSettings(); }
 function normalizeCrack(){
@@ -112,11 +218,11 @@ function normalizeCrack(){
 /* ---------------- views ---------------- */
 function viewWhere(){
   const o = ORES[UI.ore] || ORES.Quantainium;
-  const groups = [["Ship mining", MN_ORES_RAW.map(r => r[0])], ["ROC mining", Object.values(ORES).filter(x => x.method === "ROC").map(x => x.name)], ["Hand mining (FPS)", Object.values(ORES).filter(x => x.method === "FPS").map(x => x.name)]];
+  const groups = [["Ship mining", SHIP_ORES], ["ROC mining", Object.values(ORES).filter(x => x.method === "ROC").map(x => x.name)], ["Hand mining (FPS)", Object.values(ORES).filter(x => x.method === "FPS").map(x => x.name)]];
   let rows = whereFor(o.name);
   if (UI.oreSys !== "All") rows = rows.filter(r => r.l.sys === UI.oreSys);
   const best = rows.slice(0, 3);
-  let h = UIx.head("Mining intel · " + MN_VERSION, "Where to Mine");
+  let h = UIx.head("Mining intel · " + DATA.version, "Where to Mine");
   h += `<div class="panel">` + groups.map(([label, names]) => `<div class="panel-title" style="margin-top:4px">${esc(label)}</div><div class="ore-grid" style="margin-bottom:14px">${names.map(n => {
     const x = ORES[n]; return `<button class="ore ${n === o.name ? "on" : ""} ${x.value >= 100000 ? "t1" : x.value >= 15000 ? "t2" : x.value ? "t3" : ""}" data-ore="${esc(n)}"><div class="on-name">${esc(n)}</div><div class="ov">${x.value ? `<b>${fmtNum(x.value)}</b> aUEC/SCU` : x.method === "Ship" ? "value n/a" : x.method}</div>${x.rs ? `<div class="ok">Signature <b>${fmtNum(x.rs)}</b></div>` : ""}</button>`;
   }).join("")}</div>`).join("") + `</div>`;
@@ -131,9 +237,9 @@ function viewWhere(){
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sm ghost" data-uex="sell|${esc(o.name)}">Where to sell ${esc(o.name)} ▲</button><button class="btn sm ghost" data-uex="buy|${esc(o.name)}">Where to buy it ▼</button></div>
     <div class="toolbar mt"><div class="chips">${["All", ...SYSTEMS].map(s => `<button class="chip sys-chip ${s !== "All" ? "c-" + s.toLowerCase() : ""} ${UI.oreSys === s ? "on" : ""}" data-oresys="${s}">${s}<span class="n">${s === "All" ? whereFor(o.name).length : whereFor(o.name).filter(r => r.l.sys === s).length}</span></button>`).join("")}</div></div>
     ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Location</th><th>System</th><th>Type</th><th>Method</th><th>Abundance</th><th>Gravity</th><th>Hazard</th><th>Suggested gear</th></tr></thead><tbody>
-      ${rows.map((r,i) => `<tr class="${i < 3 ? "hl" : ""}"><td><button class="linkish" data-loc="${esc(r.l.name)}">${esc(r.l.name)}</button></td><td>${UIx.sys(r.l.sys)}</td><td>${esc(r.l.type)}</td><td>${r.method}</td><td><div class="pctbar">${UIx.pctBar(r.p)}<span>${r.p}%</span></div></td><td class="num">${r.l.g.toFixed(2)}G</td><td>${esc(r.l.hazard || "—")}</td><td class="muted">${esc(MN_HAZARD_GEAR[r.l.hazard] || "—")}</td></tr>`).join("")}
+      ${rows.map((r,i) => `<tr class="${i < 3 ? "hl" : ""}"><td><button class="linkish" data-loc="${esc(r.l.name)}">${esc(r.l.name)}</button></td><td>${UIx.sys(r.l.sys)}</td><td>${esc(r.l.type)}</td><td>${r.method}</td><td><div class="pctbar">${UIx.pctBar(r.p)}<span>${r.p}%</span></div></td><td class="num">${r.l.g.toFixed(2)}G</td><td title="${esc(r.l.env)}">${esc(r.l.hazard || "—")}${r.l.env ? ` <span class="muted" style="font-size:11px">ⓘ</span>` : ""}</td><td class="muted">${esc(MN_HAZARD_GEAR[r.l.hazard] || "—")}</td></tr>`).join("")}
     </tbody></table></div>` : `<div class="empty" style="padding:24px">No ${esc(o.name)} listed in ${esc(UI.oreSys)}.</div>`}
-    <p class="hint mt">Abundance is the share of deposits at that location that roll this ore, as listed by SCMiner. Rows don't always add up to 100%.</p>
+    <p class="hint mt">Abundance is the share of deposits at that location that roll this ore${DATA.game ? ", from your game files, in SCMiner's way of counting (Lagrange fields: share of all spawns there, salvage included)" : ", as listed by SCMiner"}. Rows don't always add up to 100%. Hover a hazard for the atmosphere the game files give.</p>
   </div>`;
   return h;
 }
@@ -142,7 +248,7 @@ function viewLocations(){
   let list = LOC.filter(l => (UI.locSys === "All" || l.sys === UI.locSys) && (UI.locType === "All" || l.type === UI.locType));
   if (q) list = list.filter(l => (l.name + " " + l.sys + " " + [...l.laser, ...l.roc, ...l.fps].map(o => o.ore).join(" ")).toLowerCase().includes(q));
   const oreList = (label, arr) => arr.length ? `<div class="lbl" style="margin-top:10px">${label}</div>${arr.slice().sort((a,b) => b.p - a.p).map(o => `<div style="display:grid;grid-template-columns:120px 1fr 40px;gap:8px;align-items:center;margin:4px 0"><button class="linkish" data-ore="${esc(o.ore)}" style="text-align:left">${esc(o.ore)}</button>${UIx.pctBar(o.p)}<span class="mono" style="font-size:12px;color:var(--acc2);text-align:right">${o.p}%</span></div>`).join("")}` : "";
-  let h = UIx.head("Mining intel · " + MN_VERSION, "Ore by Location", `<span class="muted mono" style="font-size:12px">${list.length} of ${LOC.length}</span>`);
+  let h = UIx.head("Mining intel · " + DATA.version, "Ore by Location", `<span class="muted mono" style="font-size:12px">${list.length} of ${LOC.length}</span>`);
   h += `<div class="toolbar"><div class="search"><input class="inp" id="searchBox" placeholder="Search locations or ores…  ( / )" value="${esc(UI.locQ)}" data-fkey="locq" data-input="locQ"></div>
     <div class="chips">${["All", ...SYSTEMS].map(s => `<button class="chip sys-chip ${s !== "All" ? "c-" + s.toLowerCase() : ""} ${UI.locSys === s ? "on" : ""}" data-locsys="${s}">${s}</button>`).join("")}</div>
     <div class="chips">${["All","Planet","Moon","Belt"].map(s => `<button class="chip ${UI.locType === s ? "on" : ""}" data-loctype="${s}">${s}</button>`).join("")}</div></div>`;
@@ -150,6 +256,7 @@ function viewLocations(){
   h += `<div class="lgrid">` + list.map(l => `<div class="panel lcard" id="loc-${slug(l.name)}"><h4>${esc(l.name)}</h4>
     <div style="display:flex;gap:6px;flex-wrap:wrap">${UIx.sys(l.sys)}<span class="tag">${esc(l.type)}</span><span class="tag">${l.g.toFixed(2)}G</span>${l.hazard ? `<span class="tag fav">${esc(l.hazard)}</span>` : ""}</div>
     ${oreList("Ship mining", l.laser)}${oreList("ROC", l.roc)}${oreList("Hand mining", l.fps)}
+    ${l.env ? `<div class="hint mt">Atmosphere (game files): ${esc(l.env)}</div>` : ""}
     ${MN_HAZARD_GEAR[l.hazard] ? `<div class="hint mt">Gear: ${esc(MN_HAZARD_GEAR[l.hazard])}</div>` : ""}</div>`).join("") + `</div>`;
   return h;
 }
@@ -247,7 +354,7 @@ function viewScanner(){
   const N = Math.min(10, Math.max(3, +UI.sigRocks || 6));
   const kinds = UI.sigKinds || "ship,ground,debris";
   const exact = matches[0]?.exact;
-  let h = UIx.head("Mining intel · " + MN_VERSION, "Signature Scanner");
+  let h = UIx.head("Mining intel · " + DATA.version, "Signature Scanner");
   h += `<div class="grid2"><div class="panel"><div class="panel-title">Decode a scan</div>
     <div class="toolbar" style="margin-bottom:10px"><div class="chips"><button class="chip ${UI.sigAuto ? "" : "on"}" data-sigauto="0">Manual</button><button class="chip ${UI.sigAuto ? "on" : ""}" data-sigauto="1" ${App.desktop ? "" : "disabled"}>Auto</button></div>
       ${UI.sigAuto ? `<span style="font-size:13px">${autoStatus()}</span>` : `<span class="hint" style="margin:0">Auto reads the number off your HUD while you play.</span>`}</div>
@@ -280,10 +387,10 @@ const th = (key, label, ui, sk, dk, cls = "") => `<th class="sortable ${ui[sk] =
 function viewHeads(){
   let rows = HEADS.filter(hd => UI.headSize === "All" || String(hd.size) === UI.headSize);
   rows = sortRows(rows, UI.headSort, UI.headDir);
-  let h = UIx.head("Equipment · " + MN_VERSION, "Mining Heads");
+  let h = UIx.head("Equipment · " + DATA.version, "Mining Heads");
   h += `<div class="toolbar"><div class="chips">${["All","1","2"].map(s => `<button class="chip ${UI.headSize === s ? "on" : ""}" data-headsize="${s}">${s === "All" ? "All sizes" : "Size " + s}</button>`).join("")}</div><span class="muted" style="font-size:12.5px">Prospector and Golem: Size 1 · MOLE: Size 2</span></div>
   <div class="tbl-wrap"><table class="tbl"><thead><tr>${th("name","Head",UI,"headSort","headDir")}${th("maker","Maker",UI,"headSort","headDir")}${th("size","Size",UI,"headSort","headDir")}${th("power","Max power",UI,"headSort","headDir")}${th("res","Resistance",UI,"headSort","headDir")}${th("gz","Green zone",UI,"headSort","headDir")}${th("slots","Slots",UI,"headSort","headDir")}${th("solo","Solo crack (est.)",UI,"headSort","headDir")}${th("price","Price",UI,"headSort","headDir")}</tr></thead><tbody>
-    ${rows.map(hd => `<tr class="buy-row" data-buy="${esc(buyTerm(hd.name))}" title="Find where to buy ${esc(hd.name)}"><td><b>${esc(hd.name)}</b> <span class="buy-ic">⌖</span> ${Inv.badge(hd.name)}</td><td class="muted">${esc(hd.maker)}</td><td class="num">S${hd.size}</td><td class="num">${fmtNum(hd.power)} W</td><td class="num ${hd.res < 0 ? "pos" : hd.res > 0 ? "neg" : ""}">${pctFmt(hd.res)}</td><td class="num ${hd.gz > 0 ? "pos" : hd.gz < 0 ? "neg" : ""}">${pctFmt(hd.gz)}</td><td class="num">${hd.slots}</td><td class="num">~${fmtNum(hd.solo)} kg</td><td class="num">${hd.price ? fmtNum(hd.price) : "Craft / stock"}</td></tr>`).join("")}
+    ${rows.map(hd => `<tr class="buy-row" data-buy="${esc(buyTerm(hd.name))}" title="Find where to buy ${esc(hd.name)}"><td><b>${esc(hd.name)}</b> <span class="buy-ic">⌖</span> ${Inv.badge(hd.name)}</td><td class="muted">${esc(hd.maker)}</td><td class="num">S${hd.size}</td><td class="num">${fmtNum(hd.power)} W</td><td class="num ${hd.res < 0 ? "pos" : hd.res > 0 ? "neg" : ""}">${pctFmt(hd.res)}</td><td class="num ${hd.gz > 0 ? "pos" : hd.gz < 0 ? "neg" : ""}">${pctFmt(hd.gz)}</td><td class="num">${hd.slots}</td><td class="num">${hd.solo ? "~" + fmtNum(hd.solo) + " kg" : "—"}</td><td class="num">${hd.price ? fmtNum(hd.price) : "Craft / stock"}</td></tr>`).join("")}
   </tbody></table></div>
   <p class="hint mt">For <b>resistance</b>, negative is better: the head lowers the rock's resistance. For <b>green zone</b>, positive is better: a wider optimal charge window. Solo crack estimates are SCMiner's, at low resistance. Click a column header to sort, or <b>click a head</b> to see where to buy it in the Item Finder.</p>`;
   return h;
@@ -292,11 +399,11 @@ function viewModules(){
   const kinds = {All:MODS, Passive:MODS.filter(m => m.kind === "passive"), Active:MODS.filter(m => m.kind === "active")};
   const list = kinds[UI.modKind] || MODS;
   const cellPct = (v, goodWhenNeg) => `<td class="num ${v === 0 ? "muted" : (goodWhenNeg ? v < 0 : v > 0) ? "pos" : "neg"}">${v ? pctFmt(v) : "—"}</td>`;
-  let h = UIx.head("Equipment · " + MN_VERSION, "Modules & Gadgets");
+  let h = UIx.head("Equipment · " + DATA.version, "Modules & Gadgets");
   h += `<div class="panel"><div class="panel-title">Laser modules (slot into a head)</div>
-    <div class="toolbar"><div class="chips">${Object.keys(kinds).map(k => `<button class="chip ${UI.modKind === k ? "on" : ""}" data-modkind="${k}">${k}<span class="n">${kinds[k].length}</span></button>`).join("")}</div><span class="muted" style="font-size:12.5px">Active modules are consumables with 5 charges. Passive modules stay on permanently. Click any row to see where to buy it.</span></div>
-    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Module</th><th>Maker</th><th>Type</th><th class="num">Power</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Green zone</th><th class="num">Inert filter</th><th class="num">Price</th></tr></thead><tbody>
-    ${list.map(m => `<tr class="buy-row" data-buy="${esc(buyTerm(m.name))}" title="Find where to buy ${esc(m.name)}"><td><b>${esc(m.name)}</b> <span class="buy-ic">⌖</span></td><td class="muted">${esc(m.maker)}</td><td><span class="tag ${m.kind === "active" ? "fav" : "acc"}">${m.kind}</span></td>${cellPct(m.power)}${cellPct(m.res, true)}${cellPct(m.inst, true)}${cellPct(m.gz)}${cellPct(m.inert, true)}<td class="num">${m.price ? fmtNum(m.price) : "Blueprint"}</td></tr>`).join("")}
+    <div class="toolbar"><div class="chips">${Object.keys(kinds).map(k => `<button class="chip ${UI.modKind === k ? "on" : ""}" data-modkind="${k}">${k}<span class="n">${kinds[k].length}</span></button>`).join("")}</div><span class="muted" style="font-size:12.5px">Active modules are consumables you trigger (Uses = charges). Passive modules stay on permanently. Green means better for that stat. Click any row to see where to buy it.</span></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Module</th><th>Maker</th><th>Type</th><th class="num" title="Laser power for breaking the rock">Power</th><th class="num" title="Laser power for pulling the ore in after the rock breaks">Extraction</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num" title="Width of the optimal charge window">Green zone</th><th class="num" title="How fast the charge moves through the window">Charge rate</th><th class="num" title="Share of inert material (worthless rock) collected">Inert material</th><th class="num">Uses</th><th class="num">Price</th></tr></thead><tbody>
+    ${list.map(m => `<tr class="buy-row" data-buy="${esc(buyTerm(m.name))}" title="Find where to buy ${esc(m.name)}${m.more ? " · also: " + esc(m.more) : ""}"><td><b>${esc(m.name)}</b> <span class="buy-ic">⌖</span></td><td class="muted">${esc(m.maker)}</td><td><span class="tag ${m.kind === "active" ? "fav" : "acc"}">${m.kind}</span></td>${cellPct(m.power)}${cellPct(m.extract)}${cellPct(m.res, true)}${cellPct(m.inst, true)}${cellPct(m.gz)}${cellPct(m.rate)}${cellPct(m.inert, true)}<td class="num">${m.kind === "active" ? (m.uses || "—") : "∞"}</td><td class="num">${m.price ? fmtNum(m.price) : "Blueprint"}</td></tr>`).join("")}
     </tbody></table></div></div>
   <div class="panel mt"><div class="panel-title">EVA gadgets (attach one to the rock)</div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Gadget</th><th>Maker</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Green zone</th><th class="num">Clustering</th><th class="num">Price</th><th>Use it for</th></tr></thead><tbody>
@@ -313,7 +420,7 @@ function gadgetUse(g){
   return "Wider charge window";
 }
 function viewLoadouts(){
-  let h = UIx.head("Equipment · " + MN_VERSION, "Recommended Loadouts");
+  let h = UIx.head("Equipment · " + DATA.version, "Recommended Loadouts");
   h += `<div class="note-box info" style="margin-top:0;margin-bottom:16px">About the <b>MOTH</b>: in 4.10.3 the Argo MOTH is a <b>salvage</b> ship (three Size 2 salvage turrets), so it doesn't take mining heads. For multi-crew mining use the <b>ARGO MOLE</b>, covered below.</div>`;
   h += MN_LOADOUTS.map(L => `<div class="panel mt"><div class="panel-title">${esc(L.ship)}</div><p class="hint" style="margin-top:0">${esc(L.note)}</p>
     <div class="grid2">${L.builds.map(b => {
@@ -359,7 +466,7 @@ function viewCrack(){
   const R = crackCalc(C), v = verdictFor(R.ratio);
   const headOpts = (size, cur, fixed) => HEADS.filter(h => fixed ? h.name === fixed : h.size === size && h.name !== "Pitman").map(h => `<option ${h.name === cur ? "selected" : ""}>${esc(h.name)}</option>`).join("");
   const modOpts = cur => `<option value="">— empty slot —</option><optgroup label="Passive">${MODS.filter(m => m.kind === "passive").map(m => `<option ${m.name === cur ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</optgroup><optgroup label="Active (consumable)">${MODS.filter(m => m.kind === "active").map(m => `<option ${m.name === cur ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</optgroup>`;
-  let h = UIx.head("Calculator · " + MN_VERSION, "Can I Crack It?");
+  let h = UIx.head("Calculator · " + DATA.version, "Can I Crack It?");
   h += `<div class="grid2"><div>
     <div class="panel"><div class="panel-title">Rock (from your scan)</div>
       <div class="form-grid">
@@ -416,8 +523,8 @@ function suggestions(R){
 
 function viewAbout(){
   return UIx.head("Mining intel", "About the Data") + `<div class="two-col"><div class="panel"><div class="panel-title">Dataset</div>
-    <div class="kv"><b>Patch</b><span>Star Citizen Alpha ${MN_VERSION}</span><b>Compiled</b><span>${MN_DATE}</span><b>Locations</b><span>${LOC.length} (Stanton, Pyro, Nyx)</span><b>Ores</b><span>${Object.keys(ORES).length}</span><b>Heads / modules / gadgets</b><span>${HEADS.length} / ${MODS.length} / ${GADGETS.length}</span></div>
-    <p class="hint mt">Built on SCMiner's 4.10.3 data, as your friend suggested. Mining values change between patches. If the game disagrees with a number here, trust the game.</p></div>
+    <div class="kv"><b>Game data</b><span>${DATA.game ? "Your game files · " + esc(DATA.version) : "Star Citizen Alpha " + DATA.version + " (SCMiner compile)"}</span><b>Compiled</b><span>${DATA.date}</span><b>Locations</b><span>${LOC.length} (Stanton, Pyro, Nyx)</span><b>Ores</b><span>${Object.keys(ORES).length}</span><b>Heads / modules / gadgets</b><span>${HEADS.length} / ${MODS.length} / ${GADGETS.length}</span></div>
+    <p class="hint mt">${DATA.game ? `Read from your own game files, so it follows each patch: where every ore spawns (each place's deposit presets and their rock compositions), ore scan signatures, and the heads, modules and gadgets with their mining stats. Names and the Lagrange percentages follow SCMiner's conventions, the ones most mining tools use. Prices, gravity, the hazard labels, the solo-crack estimates and the loadout advice are SCMiner's 4.10.3 compile (prices also live in the UEX app).` : `Built on SCMiner's 4.10.3 data. Mining values change between patches. If the game disagrees with a number here, trust the game. With the desktop app and your game files found, this reads the game's own data instead.`}</p></div>
     <div class="panel"><div class="panel-title">Sources</div><ul style="margin:0;padding-left:18px;line-height:1.9">
       <li><a href="https://scminer.rocks/data/ore-by-location">SCMiner: Ore by location</a></li>
       <li><a href="https://scminer.rocks/data/where-to-mine/stileron">SCMiner: Where to mine</a></li>
@@ -488,11 +595,14 @@ App.register({
     ["Equipment"], ["heads","⛏","Mining Heads", HEADS.length], ["modules","⚙","Modules & Gadgets", MODS.length + GADGETS.length], ["loadouts","★","Loadouts"],
     ["Tools"], ["crack","✸","Can I Crack It?"], ["About"], ["about","ⓘ","About the Data"]],
   onNav: key => { UI.view = key; persist(); },
-  render: () => ({where:viewWhere, locations:viewLocations, scanner:viewScanner, heads:viewHeads, modules:viewModules, loadouts:viewLoadouts, crack:viewCrack, about:viewAbout}[UI.view] || viewWhere)(),
+  render: () => {
+    if (gameState === "pending") return UIx.loading("Reading mining data from your game files…");
+    const note = App.desktop && !DATA.game ? `<div class="note-box warn" style="margin-bottom:12px">Showing SCMiner's built-in 4.10.3 data: your game files couldn't be read. Check Systems → Game folder.</div>` : "";
+    return note + ({where:viewWhere, locations:viewLocations, scanner:viewScanner, heads:viewHeads, modules:viewModules, loadouts:viewLoadouts, crack:viewCrack, about:viewAbout}[UI.view] || viewWhere)(); },
   onClick, onChange, onInput,
   onKey: e => { if (e.key === "Enter" && e.target.dataset.siglog !== undefined){ logScan(Math.round(parseFloat(String(UI.sig).replace(/[^\d.]/g, "")))); App.render(); } },
   focusSearch: () => { if (!["locations","scanner"].includes(UI.view)) { UI.view = "locations"; App.render(); } setTimeout(() => $("#searchBox")?.focus(), 0); },
-  sideFoot: () => `SCMINER DATA ${MN_VERSION}<br>${MN_DATE}`,
+  sideFoot: () => gameState === "pending" ? "READING<br>GAME FILES…" : DATA.game ? `GAME DATA<br>${esc(DATA.version)}` : `BUILT-IN SCMINER ${MN_VERSION}<br>${MN_DATE}`,
   hasOre: name => !!oreByName(name),
   addFit,
   showOre: name => { const o = oreByName(name); if (!o) return; App.switchTo("mining"); UI.ore = o.name; UI.oreSys = "All"; UI.view = "where"; persist(); App.render(); App.syncHistory(); App.main.scrollTop = 0; },

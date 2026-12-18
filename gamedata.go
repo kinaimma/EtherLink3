@@ -67,19 +67,35 @@ var gameDataSets = map[string][]byte{
 	"keybinds": embeddedKeybinds,
 }
 
-type gameData struct{ dir string }
+type gameData struct {
+	dir  string
+	game *gameFiles // Ether Link 3: data sets built from the player's game files (keybinds)
+}
 
 // handle serves /api/gamedata?name=factions as gzip-encoded JSON.
 func (g *gameData) handle(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
 	raw, ok := gameDataSets[name]
-	if !ok {
+	if !ok && !gameBuiltSets[name] {
 		http.Error(w, "unknown data set", 404)
 		return
 	}
 	src := "built-in"
 	if b, err := os.ReadFile(filepath.Join(g.dir, name+"-data.json.gz")); err == nil && len(b) > 2 && b[0] == 0x1f && b[1] == 0x8b {
 		raw, src = b, name+"-data.json.gz"
+	} else if g.game != nil {
+		b, ok, building := g.game.dataSet(name)
+		if ok {
+			raw, src = b, "game files"
+		} else if building { // being built from the game files in the background: ask again in a little while
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, map[string]any{"building": true})
+			return
+		}
+	}
+	if raw == nil { // a set with no built-in copy, and no game to build it from: the page keeps its baked data
+		http.Error(w, "not built (no game files)", 404)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Encoding", "gzip")
@@ -125,6 +141,10 @@ func (g *gameData) handleAsset(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if g.game != nil && g.game.cacheKey() != "" {
+			writeJSON(w, map[string]any{"found": true, "dir": "game files"})
+			return
+		}
 		writeJSON(w, map[string]any{"found": len(uiAssets) > 0, "dir": "built in", "builtin": len(uiAssets)})
 		return
 	}
@@ -138,6 +158,11 @@ func (g *gameData) handleAsset(w http.ResponseWriter, r *http.Request) {
 		if b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(rel))); err == nil {
 			body = b
 			break
+		}
+	}
+	if body == nil && g.game != nil { // Ether Link 3: straight from the player's game files (cached per build)
+		if b, ok := g.game.uiAsset(rel); ok {
+			body = b
 		}
 	}
 	if body == nil {

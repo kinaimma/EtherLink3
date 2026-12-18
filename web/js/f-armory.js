@@ -39,22 +39,46 @@ async function load(force){
 }
 
 /* ---------- one weapon from the Wiki item ---------- */
+/* developer copies in the game data (a reference BR-2 with 9,500-damage pellets and 99,999 rounds, infinite-ammo test
+   rifles) share their names with the real guns: never ranked */
+const DEV_RE = /_reference\b|_test\b|_test_|test_inf_ammo|maelstromtest|_debug|_template/i;
 function norm(it){
-  const pw = it.personal_weapon; if (!pw) return null;
+  const pw = it.personal_weapon; if (!pw || DEV_RE.test(it.class_name || "")) return null;
   const d = pw.damage || {}, am = pw.ammunition || {};
   const modes = (pw.modes || []).filter(m => +m.damage_per_second > 0 || +m.rpm > 0);
   const best = modes.slice().sort((a, b) => (+b.damage_per_second || 0) - (+a.damage_per_second || 0))[0];
   const byType = {};
   if (d.alpha && typeof d.alpha === "object") for (const [t, v] of Object.entries(d.alpha)) if (+v > 0) byType[t.toLowerCase()] = +v;
   if (!Object.keys(byType).length) for (const x of pw.damages || []) if (+x.damage > 0) byType[String(x.name || x.type || "physical").toLowerCase()] = (byType[String(x.name || "physical").toLowerCase()] || 0) + +x.damage;
-  let alpha = num(d.alpha_total) ?? Object.values(byType).reduce((a, v) => a + v, 0);
-  const pellets = num(best?.pellets_per_shot ?? pw.pellets_per_shot) || 1;
-  // shotguns: count every pellet in one trigger pull when the API gives a per-pellet figure
-  let pelletScale = 1;
-  if (pellets > 1 && num(pw.damage_per_shot) != null && Math.abs(alpha - num(pw.damage_per_shot)) < 0.01) pelletScale = pellets;
-  alpha *= pelletScale;
-  const rpm = num(best?.rpm ?? best?.rounds_per_minute ?? pw.rpm ?? pw.rof);
-  if (!alpha || !rpm) return null;
+  const alpha0 = num(d.alpha_total) ?? Object.values(byType).reduce((a, v) => a + v, 0);
+  /* each fire mode on its own: one trigger pull's damage is the mode's DPS ÷ its shots per second, so a shotgun's pull
+     already counts every pellet (the API's alpha is per pull too: BR-2 88 = 8 pellets × 11). A gun with two ammo
+     modes (Arlington: slug, or eight-pellet buckshot) is ranked by whichever does more at the chosen range. */
+  /* how fast the trigger really cycles: a burst mode fires shot_count rounds at its rpm, then waits cooldown_time
+     (Gallant: 3 at 900 rpm, then 0.25 s, so 400 a minute, not 900). A "sequence" mode's rpm is one step of the
+     sequence, not the gun's pace (Ravager-212: 800 rpm for a pump-and-twin-barrel shotgun), so the in-game
+     description's Rate Of Fire is used when it's slower; those rows are marked approximate. */
+  const dl = (pw.damages || []).filter(x => +x.damage > 0), ammoDmg = dl.length ? [dl.reduce((t, x) => t + +x.damage, 0), dl.filter(x => x.type === "impact").reduce((t, x) => t + +x.damage, 0)].filter(x => x > 0) : [];
+  const descRof = num(String((it.description_data || []).find(x => /rate of fire/i.test(x?.name || ""))?.value || "").match(/[\d.]+/)?.[0]);
+  const fire = (modes.length ? modes : [null]).map(m => {
+    const rpm = num(m?.rpm ?? m?.rounds_per_minute ?? pw.rpm ?? pw.rof), dps = num(m?.damage_per_second);
+    const a = rpm && dps ? dps * 60 / rpm : alpha0;
+    let eff = rpm, approx = false;
+    const n = num(m?.shot_count), cd = num(m?.cooldown_time);
+    if (rpm && n > 1 && cd > 0) eff = n * 60 / (n * 60 / rpm + cd);
+    else if (rpm && m?.type === "sequence" && descRof && descRof < rpm){ eff = descRof; approx = true; }
+    const pellets = num(m?.pellets_per_shot ?? pw.pellets_per_shot) || 1;
+    // the ammunition (damage, falloff, reach) is listed for one projectile; a mode whose pellets don't match it fires
+    // other ammo (Arlington's buckshot beside its 80-damage slug), whose falloff isn't in the data
+    const per = a / pellets, match = !ammoDmg.length || ammoDmg.some(x => Math.abs(x - per) <= Math.max(0.05, x * 0.02));
+    return {mode: String(m?.mode || pw.fire_mode || "").replace(/^\w/, c => c.toUpperCase()), rpm: eff, approx, alpha: a, pellets, per, match};
+  }).filter(f => f.rpm && f.alpha > 0);
+  /* a mode on the listed ammo with more damage per projectile is a charged or boosted shot: its falloff scales with its
+     damage (k). A mode with a different pellet count fires other ammo whose falloff isn't in the data (known: false). */
+  const ref = fire.find(f => f.match) || fire[0], refPer = ammoDmg[0] || ref?.per || 1;
+  for (const f of fire){ f.known = f.match || f.pellets === ref?.pellets; f.k = f.match ? 1 : f.per / (ref?.match ? refPer : f.per); }
+  if (!fire.length) return null;
+  const top = fire.slice().sort((a, b) => b.alpha * b.rpm - a.alpha * a.rpm)[0], alpha = top.alpha, rpm = top.rpm, pelletScale = top.pellets;
   const falloff = {};
   const fo = am.damage_falloffs || {};
   for (const t of Object.keys(byType)){
@@ -65,7 +89,7 @@ function norm(it){
   const types = Object.entries(byType).sort((a, b) => b[1] - a[1]);
   return {
     uuid: it.uuid, name: it.name || "", mfr: it.manufacturer?.name || "", size: num(it.size), wType: pw.type || it.sub_type || "",
-    mode: String(best?.mode || pw.fire_mode || "").replace(/^\w/, c => c.toUpperCase()), alpha, byType, pelletScale, rpm,
+    mode: top.mode, alpha, byType, pelletScale, rpm, fire, alpha0,
     mag: num(pw.magazine_size ?? pw.capacity ?? am.capacity) || null, reach: num(am.range ?? pw.range) ?? ((num(am.speed) || 0) * (num(am.lifetime) || 0) || null),
     falloff, dmgType: types[0]?.[0] || "physical",
     shops: (it.uex_prices?.purchase || []).filter(p => +p.price_buy > 0).map(p => +p.price_buy), loot: !!it.is_lootable, craft: !!it.is_craftable,
@@ -76,7 +100,7 @@ const FIN_RE = /\s*(?:"[^"]{2,}"|“[^”]{2,}”|(?:^|\s)['‘][^'‘’]{2,}['
 const baseName = n => n.replace(new RegExp(FIN_RE.source, "g"), " ").replace(/\s+/g, " ").trim();
 const finishOf = n => { const m = n.match(FIN_RE); return m ? m[0].trim().replace(/^["“'‘]|["”'’]$/g, "") : null; };
 /* launchers and tools (fire extinguisher, multitool, tractor beam, medgun…) aren't primary weapons and dwarf or clutter the chart */
-const SPECIAL_RE = /launcher|extinguisher|multi-?tool|tractor|medic|medgun|cutter|salvag|mining|tool|grenade|throw/i;
+const SPECIAL_RE = /launcher|railgun|extinguisher|multi-?tool|tractor|medic|medgun|cutter|salvag|mining|tool|grenade|throw/i;
 const isSpecial = w => SPECIAL_RE.test(w.wType || "") || /\b(launcher|extinguisher|multi-?tool)\b/i.test(w.name);
 function group(items){
   const m = new Map();
@@ -116,20 +140,30 @@ function mergeVariants(list){
 }
 
 /* ---------- damage at range and over a fight ---------- */
-function alphaAt(w, R){
+/* one trigger pull of fire mode f at range R: the pull's damage split by type as the API splits it, each pellet losing
+   damage past the falloff start (the falloff figures are per pellet) down to its floor */
+function alphaAt(w, R, f = w.fire[0]){
   if (w.reach && R > w.reach) return 0;
+  // a mode on ammo the data doesn't describe only counts where nothing has fallen off yet
+  if (!f.known && Object.values(w.falloff).some(fo => R > fo.d0)) return 0;
+  const tot0 = Object.values(w.byType).reduce((a, v) => a + v, 0) || 1;
   let tot = 0;
   for (const [t, v0] of Object.entries(w.byType)){
-    let v = v0 * w.pelletScale; const f = w.falloff[t];
-    if (f && R > f.d0) v = Math.max(f.min * w.pelletScale, v - f.per * (R - f.d0) * w.pelletScale);
-    tot += v;
+    const n = f.pellets, per = f.alpha * (v0 / tot0) / n, fo = w.falloff[t], k = f.k || 1;
+    tot += n * (fo && R > fo.d0 ? Math.max(Math.min(fo.min * k, per), per - fo.per * k * (R - fo.d0)) : per);
   }
   return tot;
 }
 function score(w){
-  const a = alphaAt(w, UI.range);
+  let best = 0, bm = w.fire[0];
+  for (const f of w.fire){ const v = scoreMode(w, f); if (v > best){ best = v; bm = f; } }
+  w._mode = bm.mode; w._alpha = alphaAt(w, UI.range, bm); w._rpm = bm.rpm; w._approx = bm.approx;
+  return best;
+}
+function scoreMode(w, f){
+  const a = alphaAt(w, UI.range, f);
   if (UI.metric === "alpha") return a;
-  const sps = w.rpm / 60, burst = a * sps;
+  const sps = f.rpm / 60, burst = a * sps;
   if (UI.fight === "burst" || !w.mag) return burst;
   const T = +cfg.reload || 0, empty = w.mag / sps;
   if (UI.fight === "sustained") return a * w.mag / (empty + T);
@@ -192,10 +226,10 @@ function viewRank(){
     <div class="tbl-wrap"><table class="tbl ar-tbl"><thead><tr><th class="num">#</th>${th("name","Weapon")}${th("mfr","Manufacturer")}${th("wType","Type")}${th("size","Size","num")}${th("mode","Mode")}${th("alpha","Alpha","num")}${th("_s", UI.metric === "alpha" ? "Alpha at range" : "DPS at range", "num")}${th("rpm","RPM","num")}${th("mag","Ammo","num")}${th("reach","Reach","num")}${th("price","Buy","num")}</tr></thead><tbody>
     ${rows.map((w, i) => `<tr class="ar-tr" data-find="${esc(w.name)}" title="Find where to buy ${esc(w.name)}"><td class="num muted">${i + 1}</td>
       <td><b>${esc(w.name)}</b> ${Inv.badge(w.name)}${(fpsIdx() || {})[String(w.uuid || "").toLowerCase()] ? ` <button class="btn ghost xs av-3d" data-v3d="${esc(w.uuid)}" title="Open in the weapon viewer">3D</button>` : ""} <span class="ar-dt" style="color:${(DT_COLORS[w.dmgType] || DT_COLORS.physical)[1]}">${esc(w.dmgType)}</span>${w.variants?.length ? `<div class="muted ar-fin">Same gun as: ${esc(w.variants.join(", "))}</div>` : ""}${w.finishes.length ? `<div class="muted ar-fin">${w.finishes.length} finish${w.finishes.length > 1 ? "es" : ""}: ${esc(w.finishes.join(", "))}</div>` : ""}</td>
-      <td>${esc(w.mfr)}</td><td class="muted">${esc(w.wType)}</td><td class="num">${w.size != null ? "S" + w.size : "—"}</td><td>${esc(w.mode || "—")}</td>
-      <td class="num">${k(w.alpha)}</td><td class="num ar-s">${w._s > 0 ? k(w._s) : `<span class="muted" title="Out of reach">—</span>`}</td><td class="num">${fmtNum(w.rpm)}</td><td class="num">${w.mag ? fmtNum(w.mag) : "—"}</td><td class="num">${w.reach ? fmtNum(w.reach) : "—"}</td>
+      <td>${esc(w.mfr)}</td><td class="muted">${esc(w.wType)}</td><td class="num">${w.size != null ? "S" + w.size : "—"}</td><td>${esc(w._mode || w.mode || "—")}</td>
+      <td class="num">${k(w._alpha ?? w.alpha)}</td><td class="num ar-s">${w._s > 0 ? k(w._s) : `<span class="muted" title="Out of reach">—</span>`}</td><td class="num"${w._approx ? ' title="From the in-game description: the game data only gives one step of this gun\'s firing sequence"' : ""}>${w._approx ? "≈" : ""}${fmtNum(Math.round(w._rpm || w.rpm))}</td><td class="num">${w.mag ? fmtNum(w.mag) : "—"}</td><td class="num">${w.reach ? fmtNum(w.reach) : "—"}</td>
       <td class="num">${w.prices.length ? fmtNum(Math.min(...w.prices)) : w.loots ? `<span class="tag fav">Loot</span>` : w.crafts ? `<span class="tag">Craft</span>` : `<span class="tag bad">—</span>`}</td></tr>`).join("")}</tbody></table></div>`;
-  h += `<p class="hint">Click any weapon to see where to buy it in Item Finder. Alpha is one trigger pull with every pellet counted; DPS is alpha × rate of fire, using the weapon's strongest fire mode. Damage drops with range using the game's falloff values and is zero beyond the weapon's reach. The 10 s fight and Sustained include a ${fmtNum(cfg.reload, 2)} s reload (change it under Settings). Method after <a href="${CSG}">Citizen Starter Guide's FPS DPS calculator</a>; numbers come from the Star Citizen Wiki's game data, so they may differ slightly from theirs.${UI.special ? "" : " Launchers and tools are hidden; tick “Launchers & tools” to include them."}</p>`;
+  h += `<p class="hint">Click any weapon to see where to buy it in Item Finder. Alpha is one trigger pull with every pellet counted; DPS is alpha × rate of fire. A gun with more than one fire or ammo mode is ranked by whichever does more at this range (the Mode column says which). Damage drops with range using the game's falloff values (per pellet for shotguns) and is zero beyond the weapon's reach. Developer copies in the game data (test and reference guns) aren't ranked. The 10 s fight and Sustained include a ${fmtNum(cfg.reload, 2)} s reload (change it under Settings). Method after <a href="${CSG}">Citizen Starter Guide's FPS DPS calculator</a>; numbers come from the Star Citizen Wiki's game data, so they may differ slightly from theirs.${UI.special ? "" : " Launchers and tools are hidden; tick “Launchers & tools” to include them."}</p>`;
   return h;
 }
 function viewSettings(){
@@ -370,7 +404,7 @@ function viewViewer(){
   let h = UIx.head("Armory", "Weapon viewer");
   const ix = fpsIdx(); if (!ix) return h + UIx.loading("Loading the weapon models…");
   const groups = gunGroups();
-  if (!groups.length) return h + UIx.empty("⦿", "No weapon models in this build", "Rebuild SCEtherLink.exe with the 3D pack in Source/m3d.");
+  if (!groups.length) return h + UIx.empty("⦿", "No weapon models yet", "These are built from your game files: set the game folder in Systems → Game folder.");
   if (!UI.vGun || !fpsByCls()[UI.vGun]) UI.vGun = (groups.find(g => /^Gallant/.test(g.base)) || groups[0]).items[0].cls;
   const q = UI.vQ.trim().toLowerCase();
   const list = groups.filter(g => !q || g.base.toLowerCase().includes(q) || g.items.some(i => i.name.toLowerCase().includes(q)));
@@ -396,7 +430,7 @@ function viewViewer(){
     <div class="panel av-list"><input class="inp" placeholder="Search weapons…  ( / )" value="${esc(UI.vQ)}" data-vq data-fkey="avq"><div class="av-scroll" data-keepscroll="avlist">${listH}</div></div>
     <div class="av-main">
       <div class="av-title"><h2>${esc(nm)}</h2>${doc ? `<span class="tag">S${doc.size}</span>` : ""}<button class="btn ghost sm" data-find="${esc(nm)}">Where to buy ↗</button></div>
-      <div class="av-stage" id="avStage">${AV.err ? `<div class="note-box bad">${esc(AV.err)}</div>` : ""}<span class="of-3dbusy ${AV.viewer && AV.viewerFor === UI.vGun ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
+      <div class="av-stage" id="avStage">${AV.err && AV.errFor === UI.vGun ? `<div class="note-box bad">${esc(AV.err)}</div>` : ""}<span class="of-3dbusy ${(AV.viewer && AV.viewerFor === UI.vGun) || (AV.err && AV.errFor === UI.vGun) ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
       <div class="panel av-ctl">${ctl || `<span class="muted">Loading…</span>`}</div>
       <p class="hint">Models, finishes and attach points come straight from the game files, so an attachment sits where it snaps on in game. Each list shows the attachments whose type and size that slot accepts.</p>
     </div></div>`;
@@ -410,12 +444,12 @@ async function mountFps(){
   const cls = UI.vGun;
   if (AV.viewer && AV.viewerFor !== cls){ AV.viewer.dispose(); AV.viewer = null; AV.viewerFor = ""; AV.fitKey = ""; }
   if (!AV.viewer){
-    if (AV.loading) return;
-    AV.loading = true; AV.err = "";
+    if (AV.loading || (AV.err && AV.errFor === cls)) return;   // a failed one isn't retried on every redraw (that looped)
+    AV.loading = true; AV.err = ""; AV.errFor = "";
     try { const m = await import("/js/m3d/viewer.js"); const v = await m.createFpsViewer(AV.host, cls, {az: 90, el: 6});
       if (UI.vGun !== cls || UI.view !== "viewer"){ v.dispose(); AV.loading = false; return UI.view === "viewer" && mountFps(); }
       AV.viewer = v; AV.viewerFor = cls; }
-    catch(e){ AV.err = e.message || String(e); }
+    catch(e){ AV.err = e.message || String(e); AV.errFor = cls; }
     AV.loading = false;
     if (AV.err) return here() && App.render();
   }
@@ -446,7 +480,7 @@ function viewShipViewer(){
   if (SH.err) return h + UIx.empty("⚠", "Couldn't load ship weapons", esc(SH.err), `<button class="btn" data-act="retryShip">Try again</button>`);
   const guns = shipGuns();
   if (!guns) return h + UIx.loading("Loading the ship weapon models…");
-  if (!guns.length) return h + UIx.empty("⦿", "No ship weapon models in this build", "Rebuild SCEtherLink.exe with the 3D pack in Source/m3d.");
+  if (!guns.length) return h + UIx.empty("⦿", "No ship weapon models yet", "These are built from your game files: set the game folder in Systems → Game folder.");
   if (!UI.wGun || !guns.some(g => g.cls === UI.wGun)) UI.wGun = (guns.find(g => g.size === 3) || guns[0]).cls;
   const q = (UI.wQ || "").trim().toLowerCase();
   const list = guns.filter(g => !q || [g.name, g.mfr, g.wType].some(x => String(x).toLowerCase().includes(q)));
@@ -460,7 +494,7 @@ function viewShipViewer(){
     <div class="panel av-list"><input class="inp" placeholder="Search ship weapons…  ( / )" value="${esc(UI.wQ || "")}" data-wq data-fkey="awq"><div class="av-scroll" data-keepscroll="awlist">${listH}</div></div>
     <div class="av-main">
       <div class="av-title"><h2>${esc(cur.name)}</h2><span class="tag">S${cur.size}</span>${cur.mfr ? `<span class="muted">${esc(cur.mfr)}</span>` : ""}<button class="btn ghost sm" data-find="${esc(cur.name)}">Where to buy ↗</button></div>
-      <div class="av-stage" id="svStage">${SV.err ? `<div class="note-box bad">${esc(SV.err)}</div>` : ""}<span class="of-3dbusy ${SV.viewer && SV.viewerFor === UI.wGun ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
+      <div class="av-stage" id="svStage">${SV.err && SV.errFor === UI.wGun ? `<div class="note-box bad">${esc(SV.err)}</div>` : ""}<span class="of-3dbusy ${(SV.viewer && SV.viewerFor === UI.wGun) || (SV.err && SV.errFor === UI.wGun) ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
       <div class="panel av-ctl">${st("Type", esc(cur.wType || "—"))}${st("Damage", esc((cur.dmgType || "").replace(/^./, c => c.toUpperCase())))}${st("DPS", fmtNum(Math.round(cur.burst || 0)))}${st("Alpha", fmtNum(Math.round(cur.alpha || 0)))}${st("Fire rate", cur.rpm ? fmtNum(cur.rpm) + " rpm" : "")}${st("Range", cur.range ? fmtNum(cur.range) + " m" : "")}<button class="btn ghost sm av-c" data-act="whome">Reset view</button></div>
       <p class="hint">The same models Shipyard puts on your ship: the gun with its barrel, mechanism and the other parts from its default loadout, straight from the game files.</p>
     </div></div>`;
@@ -474,12 +508,12 @@ async function mountShipGun(){
   const cls = UI.wGun;
   if (SV.viewer && SV.viewerFor !== cls){ SV.viewer.dispose(); SV.viewer = null; SV.viewerFor = ""; }
   if (!SV.viewer){
-    if (SV.loading) return;
-    SV.loading = true; SV.err = "";
+    if (SV.loading || (SV.err && SV.errFor === cls)) return;   // a failed one isn't retried on every redraw (that looped)
+    SV.loading = true; SV.err = ""; SV.errFor = "";
     try { const m = await import("/js/m3d/viewer.js"); const v = await m.createWeaponViewer(SV.host, cls, {az: 125, el: 14});
       if (UI.wGun !== cls || UI.view !== "sviewer"){ v.dispose(); SV.loading = false; return UI.view === "sviewer" && mountShipGun(); }
       SV.viewer = v; SV.viewerFor = cls; }
-    catch(e){ SV.err = e.message || String(e); }
+    catch(e){ SV.err = e.message || String(e); SV.errFor = cls; }
     SV.loading = false;
     if (SV.err) return here() && App.render();
   }
@@ -528,7 +562,7 @@ function viewCompViewer(){
   let h = UIx.head("Armory", "Component viewer");
   const all = compList();
   if (!all) return h + UIx.loading("Loading the component models…");
-  if (!all.length) return h + UIx.empty("⦿", "No component models in this build", "Rebuild SCEtherLink.exe with the 3D pack in Source/m3d.");
+  if (!all.length) return h + UIx.empty("⦿", "No component models yet", "These are built from your game files: set the game folder in Systems → Game folder.");
   UI.cKind = UI.cKind || "powr";
   if (!UI.cGun || !all.some(c => c.cls === UI.cGun)) UI.cGun = (all.find(c => c.kind === UI.cKind) || all[0]).cls;
   const q = (UI.cQ || "").trim().toLowerCase();
@@ -544,7 +578,7 @@ function viewCompViewer(){
     <div class="panel av-list"><input class="inp" placeholder="Search components…  ( / )" value="${esc(UI.cQ || "")}" data-cq data-fkey="acq"><div class="av-scroll" data-keepscroll="aclist">${listH}</div></div>
     <div class="av-main">
       <div class="av-title"><h2>${esc(cur.name)}</h2><span class="tag">S${cur.size}</span><span class="muted">${esc(CKIND[cur.kind][1].replace(/s$/, ""))}</span><button class="btn ghost sm" data-find="${esc(cur.name)}">Where to buy ↗</button></div>
-      <div class="av-stage" id="cvStage">${CV.err ? `<div class="note-box bad">${esc(CV.err)}</div>` : ""}<span class="of-3dbusy ${CV.viewer && CV.viewerFor === UI.cGun ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
+      <div class="av-stage" id="cvStage">${CV.err && CV.errFor === UI.cGun ? `<div class="note-box bad">${esc(CV.err)}</div>` : ""}<span class="of-3dbusy ${(CV.viewer && CV.viewerFor === UI.cGun) || (CV.err && CV.errFor === UI.cGun) ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
       <div class="panel av-ctl">${compStats(cur).map(([l, v]) => `<div class="av-st"><span class="lbl">${esc(l)}</span><b>${esc(v)}</b></div>`).join("") || `<span class="muted">${CV.wloading ? "Loading stats…" : "No stats in the wiki for this one."}</span>`}<button class="btn ghost sm av-c" data-act="chome">Reset view</button></div>
       <p class="hint">Ship components from the game files: what sits behind the hull panels. Stats from the Star Citizen Wiki.</p>
     </div></div>`;
@@ -558,12 +592,12 @@ async function mountComp(){
   const cls = UI.cGun;
   if (CV.viewer && CV.viewerFor !== cls){ CV.viewer.dispose(); CV.viewer = null; CV.viewerFor = ""; }
   if (!CV.viewer){
-    if (CV.loading) return;
-    CV.loading = true; CV.err = "";
+    if (CV.loading || (CV.err && CV.errFor === cls)) return;   // a failed one isn't retried on every redraw (that looped)
+    CV.loading = true; CV.err = ""; CV.errFor = "";
     try { const m = await import("/js/m3d/viewer.js"); const v = await m.createWeaponViewer(CV.host, cls, {component: true, az: 135, el: 22});
       if (UI.cGun !== cls || UI.view !== "cviewer"){ v.dispose(); CV.loading = false; return UI.view === "cviewer" && mountComp(); }
       CV.viewer = v; CV.viewerFor = cls; }
-    catch(e){ CV.err = e.message || String(e); }
+    catch(e){ CV.err = e.message || String(e); CV.errFor = cls; }
     CV.loading = false;
     if (CV.err) return here() && App.render();
   }

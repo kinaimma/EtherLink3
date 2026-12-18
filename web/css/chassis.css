@@ -193,3 +193,6 @@ body.chassis .dk-foot [data-h="rate"]+.dk-sep{display:none}
 .tk-pin{display:flex;gap:6px}
 .tk-div{width:1px;height:22px;background:rgba(var(--os-rgb),.3);margin:0 4px}
 .tk.pin{padding-right:12px}
+/* the cache build screen: no taskbar under it ("Continue in background" is the way out; switching apps behind it
+   left the screen up in the other app's colours) */
+body.chassis.cv-open .ch-task{display:none}

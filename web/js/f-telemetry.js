@@ -70,7 +70,7 @@ function hideDeck(owner){
 function closeDeck(){
   if (App.popped) return window.close();
   if (history.state?.prev) return history.back();
-  App.switchTo("shipyard");
+  App.switchTo(App.byId.shipyard ? "shipyard" : "home");   // Interlink Portable: its home screen
 }
 async function setEnabled(on){
   cfg.autoConnect = on; App.saveSettings();

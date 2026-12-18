@@ -159,7 +159,10 @@ const LT = {};
 function loadLoot(id){
   if (LT[id] || !App.desktop) return;
   LT[id] = {loading: true};
-  App.api("/api/loot?id=" + encodeURIComponent(id)).then(d => { LT[id] = {data: d}; }).catch(e => { LT[id] = {err: e.message}; })
+  App.api("/api/loot?id=" + encodeURIComponent(id)).then(d => {
+    if (d?.building){ LT[id] = {loading: true, building: true}; setTimeout(() => { delete LT[id]; if (App.cur?.id === "items") App.render(); }, 10000); return; }
+    LT[id] = {data: d};
+  }).catch(e => { LT[id] = {err: e.message}; })
     .finally(() => { if (App.cur?.id === "items") App.render(); });
 }
 const pctTxt = p => p >= 0.1 ? Math.round(p * 100) + "%" : p >= 0.01 ? (p * 100).toFixed(1) + "%" : p >= 0.0001 ? (p * 100).toFixed(2) + "%" : "<0.01%";
@@ -168,14 +171,14 @@ function lootHtml(it){
   if (!App.desktop) return "";
   loadLoot(it.uuid);
   const L = LT[it.uuid];
-  if (!L || L.loading) return it.is_lootable ? `<div class="loot-box"><div class="lbl">Where it drops</div><div class="muted"><span class="spin"></span> Reading the loot data…</div></div>` : "";
+  if (!L || L.loading) return it.is_lootable ? `<div class="loot-box"><div class="lbl">Where it drops</div><div class="muted"><span class="spin"></span> ${L?.building ? "Reading the loot data from your game files (once per game build, about a minute)…" : "Reading the loot data…"}</div></div>` : "";
   if (L.err) return `<div class="loot-box"><div class="lbl">Where it drops</div><div class="note-box bad">${esc(L.err)}</div>${crossCheck(it)}</div>`;
   const d = L.data, all = d.sites || [], npc = d.npc || [];
   if (!all.length && !npc.length) return it.is_lootable ? `<div class="loot-box"><div class="lbl">Where it drops</div><p class="hint" style="margin:4px 0 8px">No loot spots for this item in the game files. It may only come from missions, events, rewards or crafting.</p>${crossCheck(it)}</div>` : "";
   let sites = UI.sys === "All" ? all : all.filter(s => s.system === UI.sys);
   const shown = L.all ? sites : sites.slice(0, 10);
   const label = s => s.name?.trim() ? esc(s.name.trim()) : `<span class="muted">Unmarked ${esc(s.kind.toLowerCase())}</span>`;
-  let h = `<div class="loot-box"><div class="lbl">Where it drops <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">· from your game files${d.version ? ` (${esc(d.version)})` : ""}</span></div>`;
+  let h = `<div class="loot-box"><div class="lbl">Where it drops <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">· ${d.source === "game files" ? `from your game files${d.version ? ` (${esc(d.version)})` : ""}` : `built-in 4.10.3 copy: your game files couldn't be read`}</span></div>`;
   if (all.length){
     h += sites.length ? `<div class="tbl-wrap"><table class="tbl loot-tbl"><thead><tr><th>Location</th><th>Type</th><th>Planet / moon</th><th>System</th><th class="num" title="Places at this location where a crate or rack of the right kind can spawn">Spawn spots</th><th class="num" title="Chance that one item rolled at such a spot is this one">Chance per pick</th></tr></thead><tbody>
       ${shown.map(s => `<tr><td>${label(s)}${s.area ? ` <span class="tag warn" title="Only in this part of the site: at Onyx facilities, Site B is the science wing reached by the long elevator below the facility">${esc(s.area)}</span>` : ""}${s.est ? ` <span class="tag" title="This location's loot preset isn't in the files scanned, so the station / generic preset was assumed">estimate</span>` : ""}</td><td class="muted">${esc(s.kind)}</td><td>${esc((s.body || "").trim() || "—")}</td><td>${s.system ? UIx.sys(s.system) : "—"}</td><td class="num">${fmtNum(s.spots, s.spots < 10 && s.spots % 1 ? 1 : 0)}</td><td class="num">${pctTxt(s.p)}</td></tr>`).join("")}
@@ -304,6 +307,7 @@ async function nearList(){
   if (NL.list || !App.desktop) return;
   NL.list = {loading: true};
   try { NL.list = await App.api("/api/loot/near?list=1"); } catch(e){ NL.list = {err: e.message}; }
+  if (NL.list?.building){ NL.list = {loading: true, building: true}; setTimeout(() => { NL.list = null; nearList(); }, 10000); }
   rrI();
 }
 function nearWhere(){
@@ -321,6 +325,8 @@ async function nearLoad(){
   try {
     const d = await App.api("/api/loot/near?" + new URLSearchParams({body: w.body, place: w.place, system: w.system}));
     if (NL.key !== key) return;
+    if (d.building){ NL.key = ""; NL.building = true; setTimeout(nearLoad, 10000); return; }   // the index is being built: try again
+    NL.building = false;
     if (d.error) throw new Error(d.error);
     NL.data = d;
   } catch(e){ if (NL.key === key){ NL.err = e.message; NL.data = null; } }
@@ -394,7 +400,7 @@ function viewNearby(){
     ${nearFollow() ? "" : `<div class="mt">${nearPicker()}</div>`}
     <p class="hint" style="margin:8px 0 0">What can spawn as loot at the sites on this planet or moon (or at the site you're at), from your game files. The chance is per item picked at a spawn spot; more spots at a site means more rolls.</p></div>`;
   if (NL.err) return h + `<div class="note-box bad mt">${esc(NL.err)}</div>`;
-  if (NL.loading && !d) return h + `<div class="panel mt"><span class="spin"></span> Reading the loot data…</div>`;
+  if (NL.loading && !d) return h + `<div class="panel mt"><span class="spin"></span> ${NL.building ? "Reading the loot data from your game files (once per game build, about a minute)…" : "Reading the loot data…"}</div>`;
   if (!d) return h;
   if (!d.sites.length) return h + UIx.empty("◎", "No loot sites here", `The loot data has no sites for ${esc(d.place || d.body || "this place")}. Stations, cities and space often have none; try the planet or moon below you.`);
   const {items, sites, catCount} = nearRows();
@@ -425,7 +431,7 @@ async function loadPlaces(){
   try {
     const [terms, items, coms, cats, cnames] = await Promise.all([uex("/terminals"), uex("/items_prices_all"), uex("/commodities_prices_all"), uex("/categories").catch(() => []), uex("/commodities").catch(() => [])]);
     PL.cname = new Map((cnames || []).map(c => [c.id, c.name]));
-    PL.terms = new Map(terms.map(t => [t.id, t])); PL.items = items; PL.coms = coms;
+    PL.terms = new Map(terms.map(t => [t.id, t])); PL.items = items; PL.coms = coms; _byTerm = null; _pc.clear();
     PL.cats = new Map((cats || []).map(c => [c.id, c.name]));
     const set = new Set(); for (const t of terms) for (const k of PLACE_KEYS) if (t[k]) set.add(String(t[k]).trim());
     PL.places = [...set].filter(n => !GONE.has(n)).sort((a, b) => a.localeCompare(b));
@@ -459,11 +465,24 @@ function placeIndex(terms){
   return [...m.values()].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 const _pc = new Map();
+/* every shop's items and commodities, indexed once by terminal: a place then adds up its own few terminals instead of
+   scanning every price row again (the place list did that for each of its cards: a second or two to open) */
+let _byTerm = null;
+function termIndex(){
+  if (_byTerm) return _byTerm;
+  _byTerm = new Map();
+  const get = id => { let t = _byTerm.get(id); if (!t) _byTerm.set(id, t = {items: new Map(), coms: new Set()}); return t; };
+  for (const r of PL.items) if (+r.price_buy > 0){ const t = get(r.id_terminal); if (!t.items.has(r.id_item)) t.items.set(r.id_item, r.id_category); }
+  for (const r of PL.coms) if (+r.price_buy > 0) get(r.id_terminal).coms.add(r.id_commodity);
+  return _byTerm;
+}
 function placeCounts(p){
   if (_pc.has(p.name)) return _pc.get(p.name);
-  const items = new Set(), coms = new Set(), cats = new Map();
-  for (const r of PL.items) if (p.terms.has(r.id_terminal) && +r.price_buy > 0 && !items.has(r.id_item)){ items.add(r.id_item); const c = PL.cats.get(r.id_category) || "Other"; cats.set(c, (cats.get(c) || 0) + 1); }
-  for (const r of PL.coms) if (p.terms.has(r.id_terminal) && +r.price_buy > 0) coms.add(r.id_commodity);
+  const idx = termIndex(), items = new Map(), coms = new Set(), cats = new Map();
+  for (const id of p.terms){ const t = idx.get(id); if (!t) continue;
+    for (const [it, cat] of t.items) if (!items.has(it)) items.set(it, cat);
+    for (const c of t.coms) coms.add(c); }
+  for (const cat of items.values()){ const c = PL.cats.get(cat) || "Other"; cats.set(c, (cats.get(c) || 0) + 1); }
   const out = {items: items.size, coms: coms.size, top: [...cats.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)};
   _pc.set(p.name, out); return out;
 }
@@ -488,6 +507,7 @@ function wikiPlace(name){
 let warmedPlaces = false;
 async function warmPlaces(){
   if (warmedPlaces || !PL.index || !App.desktop) return; warmedPlaces = true;
+  for (const p of PL.index) placeCounts(p);   // the place cards' counts, ready before the page opens
   const names = PL.index.map(p => p.name), keep = [];
   let i = 0;
   const one = async () => { while (i < names.length){ const n = names[i++]; wikiPlace(n); await WKP.get(wikiSlug(n));

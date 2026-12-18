@@ -18,8 +18,14 @@ async function load(){
   if (D.data || D.loading || D.err) return;      // an error stays until the page is reopened (no render loop)
   D.loading = true;
   try {
-    D.data = App.desktop ? await App.api("/api/gamedata?name=factions") : null;
-    if (!D.data) throw new Error("Faction data needs the desktop app (SCEtherLink.exe).");
+    const d = App.desktop ? await App.api("/api/gamedata?name=factions") : null;
+    if (!d) throw new Error("Faction data needs the desktop app (SCEtherLink.exe).");
+    if (d.building){                               // being read from the game files: ask again shortly
+      D.loading = false; D.building = true;
+      clearTimeout(D.retry); D.retry = setTimeout(() => { D.retry = 0; load(); }, 8000);
+      rr(); return;
+    }
+    D.building = false; D.data = d;
     index();
   } catch(e){ D.err = e.message; }
   D.loading = false;
@@ -104,10 +110,12 @@ const popular = () => F().map((f, i) => [f, [...(D.idx?.byFS.keys() || [])].filt
   .filter(([f, n]) => n > 0 && !tracked().includes(f.id)).sort((a, b) => b[1] - a[1]).map(([f]) => f);
 
 /* ---------------- views ---------------- */
-function head(kicker, title){ return UIx.head(kicker, title, D.data?.build ? `<span class="tag">Game data ${esc(D.data.build)}</span>` : ""); }
+// game-built data carries "<channel> <version>"; the built-in copy (used only when the game files can't be read) a bare change number
+const builtIn = () => D.data && !/\s/.test(String(D.data.build || ""));
+function head(kicker, title){ return UIx.head(kicker, title, D.data ? `<span class="tag">${builtIn() ? "Built-in data 4.10.3: game files not readable" : "Game data " + esc(D.data.build || "")}</span>` : ""); }
 function guard(){
   if (D.err) return UIx.empty("⚠", "Couldn't load faction data", esc(D.err));
-  if (!D.data) return UIx.loading("Reading faction data…");
+  if (!D.data) return UIx.loading(D.building ? "Reading factions from your game files…" : "Reading faction data…");
   return "";
 }
 function scopeRow(f, sid, compact){
@@ -308,9 +316,9 @@ function viewLog(){
 }
 function viewAbout(){
   const d = D.data;
-  return head("Factions", "About the data") + `<div class="panel"><p class="hint">Factions, careers, rank names and thresholds, perks, contracts and their reputation come from the game files (DataCore records and the English text), extracted by <code>SCUnpacked/tools/factions_build.py</code>${d ? `: ${F().length} factions, ${Object.keys(d.scopes || {}).length} careers, ${fmtNum((d.contracts || []).length)} career contracts and ${fmtNum((d.missions || []).length)} missions with reputation` : ""}.</p>
-    <p class="hint">After a patch, run the extractor again and copy <code>factions/factions.min.json.gz</code> next to the exe as <code>factions-data.json.gz</code>.</p>
-    <p class="hint">Faction logos and rank icons are the game's own artwork, built into the app (extracted by <code>ui_assets.py</code>). After a patch, run it again: a newer <code>SCUnpacked/app-assets</code> or a <code>game-assets</code> folder next to the exe is used ahead of the built-in copy.</p>
+  return head("Factions", "About the data") + `<div class="panel"><p class="hint">Factions, careers, rank names and thresholds, perks, contracts and their reputation come from your game files (DataCore records and the English text), read by the app and cached per game build${d ? `: ${F().length} factions, ${Object.keys(d.scopes || {}).length} careers, ${fmtNum((d.contracts || []).length)} career contracts and ${fmtNum((d.missions || []).length)} missions with reputation` : ""}.</p>
+    <p class="hint">A new patch is picked up on its own: the app reads the new build's files the first time this page opens. When the game files can't be read, a built-in copy from 4.10.3 is shown instead, and labelled.</p>
+    <p class="hint">Faction logos and rank icons are the game's own artwork, read from your game files the same way.</p>
     <p class="hint">Game.log only reports which contracts you accepted, finished or failed, so the app can't read your current standing. Set it once per career; finished contracts are matched by title to the game files and added. Contracts whose reputation the game works out on the fly (some bounties and combat contracts) need the amount typed in.</p></div>`;
 }
 
@@ -384,6 +392,6 @@ App.register({
   onSync: type => { if (type === "settings"){ cfg = App.sec("factions"); } },
   focusSearch: () => { if (UI.view !== "all"){ UI.view = "all"; App.render(); } setTimeout(() => $("#searchBox")?.focus(), 0); },
   standing,
-  sideFoot: () => "GAME FILES · " + (D.data?.build || "…") + "<br>GAME.LOG FOR CONTRACTS",
+  sideFoot: () => (builtIn() ? "BUILT-IN 4.10.3" : "GAME FILES · " + (D.data?.build || "…")) + "<br>GAME.LOG FOR CONTRACTS",
 });
 })();

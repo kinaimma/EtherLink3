@@ -222,3 +222,16 @@ func TestHangarKeepsStation(t *testing.T) {
 		t.Fatalf("after the hangar: want HUR-L4, got %q %q", st.Body, st.BodyType)
 	}
 }
+
+// Abandoning a contract is only in the <EndMission> line; titles lose the game's <EM4> styling.
+func TestAbandonContract(t *testing.T) {
+	var st glState
+	st.apply(`<2026-12-04T03:27:20.341Z> [Notice] <SHUDEvent_OnNotification> Added notification "Contract Accepted:  Red Wind Easy Cargo Recovery <EM4>[100 Rep]</EM4>: " [20] to queue. New queue size: 1, MissionId: [3c10eaad-ee23-46c2-8a04-7fd74cfa7ccb], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]`)
+	if len(st.Contracts) != 1 || st.Contracts[0].Title != "Red Wind Easy Cargo Recovery [100 Rep]" {
+		t.Fatalf("accepted: %+v", st.Contracts)
+	}
+	st.apply(`<2026-12-04T03:27:40.775Z> [Notice] <EndMission> Ending mission for player. MissionId[3c10eaad-ee23-46c2-8a04-7fd74cfa7ccb] Player[x] PlayerId[1] CompletionType[Abandon] Reason[Player left] [Team_CoreGameplayFeatures][Missions]`)
+	if st.Contracts[0].State != "Abandoned" {
+		t.Fatalf("abandoned: got %q", st.Contracts[0].State)
+	}
+}

@@ -74,6 +74,12 @@ type telemetry struct {
 	rateN     int64
 	cancel    context.CancelFunc
 	client    *http.Client
+
+	// the game's triggerable actions (5.0+), asked once per telemetry connection (telemetry_actions.go)
+	acts     []gameAction
+	actsConn time.Time // t.connected when acts was read
+	actsErr  string
+	actsAt   time.Time
 }
 
 func newTelemetry() *telemetry {
@@ -305,8 +311,9 @@ func validAddr(a string) bool {
 	return err == nil && p > 0 && p < 65536 && !strings.ContainsAny(host, "/ ")
 }
 
-// handleActions calls ListTriggerableActions (5.0+). Read-only; actions are
-// never triggered by this app.
+// handleActions calls ListTriggerableActions (5.0+): the raw list, for the
+// telemetry page. Actions are only triggered for a paired phone the player has
+// allowed to (telemetry_actions.go, companion.go).
 func (t *telemetry) handleActions(w http.ResponseWriter, r *http.Request) {
 	t.mu.Lock()
 	addr := t.addr

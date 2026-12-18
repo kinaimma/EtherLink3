@@ -27,9 +27,16 @@ import (
 //go:embed m3d
 var m3dEmbed embed.FS
 
-type m3dData struct{ dir string }
+type m3dData struct {
+	dir  string
+	game *gameFiles // Ether Link 3: built from the player's Data.p4k (nil in tests)
+}
 
 var reM3D = regexp.MustCompile(`^(means\.json\.gz|item/[A-Za-z0-9_\-.]+\.json\.gz|mesh/[A-Za-z0-9_\-.]+\.m3d\.gz|tex/[A-Za-z0-9_\-.]+\.webp)$`)
+
+// pictures the page draws from the cached models (core.js ShipPics): ships (3/4, top, under), FPS items, ship weapons,
+// components, Outfits' menu icons (oart.<id>)
+var rePicName = regexp.MustCompile(`^tex/(ship\.[A-Za-z0-9_\-]+\.(34|top|under)|(fps|wpn|cmp|oart)\.[A-Za-z0-9_\-]+)\.webp$`)
 
 func m3dName(n string) bool { return reM3D.MatchString(n) && !strings.Contains(n, "..") }
 
@@ -100,10 +107,31 @@ func (m *m3dData) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad name", 400)
 		return
 	}
-	b, err := m3dRead(m.dir, n)
-	if err != nil {
-		http.NotFound(w, r)
+	if r.Method == http.MethodPost { // a picture the page drew from the model (core.js ShipPics)
+		if m.game == nil || !rePicName.MatchString(n) {
+			http.Error(w, "not allowed", 403)
+			return
+		}
+		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil || len(b) < 12 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WEBP" {
+			http.Error(w, "not a webp", 400)
+			return
+		}
+		m.game.putPic(n, b)
+		writeJSON(w, map[string]any{"ok": true})
 		return
+	}
+	var b []byte
+	var err error
+	live := false
+	if _, e := os.Stat(filepath.Join(m.dir, "m3d-data", filepath.FromSlash(n))); e != nil && m.game != nil {
+		b, live = m.game.read(n)
+	}
+	if !live {
+		if b, err = m3dRead(m.dir, n); err != nil {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	switch {
 	case strings.HasSuffix(n, ".json.gz"):
@@ -115,13 +143,21 @@ func (m *m3dData) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Content-Type", imageType(b))
 	}
-	w.Header().Set("Cache-Control", "max-age=86400")
+	if live {
+		w.Header().Set("Cache-Control", "no-cache") // can change with the next game patch
+		w.Header().Set("X-Game-Data", "live")
+	} else {
+		w.Header().Set("Cache-Control", "max-age=86400")
+	}
 	_, _ = w.Write(b)
 }
 
 // imageType: the pictures keep their .webp names but most are AVIF now (m3d-proto/avif_tex.py, 2026-12-02),
 // so the type comes from the bytes: an ISO-BMFF "ftyp" box with an AVIF brand, else WebP.
 func imageType(b []byte) string {
+	if len(b) >= 8 && string(b[1:4]) == "PNG" {
+		return "image/png" // built live from the game files
+	}
 	if len(b) >= 12 && string(b[4:8]) == "ftyp" && (string(b[8:12]) == "avif" || string(b[8:12]) == "avis") {
 		return "image/avif"
 	}

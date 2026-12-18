@@ -1,0 +1,357 @@
+{
+ "note": "Doors and lifts (Ether Link 3): the openings that get a button of their own, reviewed by hand in the \"ship doors & lifts review\" Sheet (tools/openings). Open all is worked out from the game data.",
+ "specials": [
+  {
+   "ships": [
+    "AEGS_Gladius",
+    "AEGS_Gladius_Valiant"
+   ],
+   "label": "Deploy",
+   "model": "hull",
+   "open": "deploy"
+  },
+  {
+   "ships": [
+    "AEGS_Gladius",
+    "AEGS_Gladius_Valiant"
+   ],
+   "label": "Shield",
+   "model": "hull",
+   "open": "shield_open"
+  },
+  {
+   "ships": [
+    "ANVL_Carrack",
+    "ANVL_Carrack_Expedition"
+   ],
+   "label": "Blast shield",
+   "model": "Door_Ship_Exterior_ANVL_Carrack_Blastshield",
+   "open": "anvl_carrrack_blast_shield_door_open"
+  },
+  {
+   "ships": [
+    "ANVL_Centurion"
+   ],
+   "label": "Outrigger",
+   "model": "hull",
+   "open": "anvl_centurion_outrigger_deploy"
+  },
+  {
+   "ships": [
+    "ANVL_Gladiator"
+   ],
+   "label": "Cockpit",
+   "model": "hull",
+   "open": "anvl_gladiator_cockpit_open"
+  },
+  {
+   "ships": [
+    "ANVL_Paladin"
+   ],
+   "label": "Blast shield (lower)",
+   "model": "Door_Ship_Exterior_ANVL_Paladin_Blastshield_Lower",
+   "open": "anvl_paladin_blastshield_lower_deploy"
+  },
+  {
+   "ships": [
+    "ANVL_Paladin"
+   ],
+   "label": "Blast shield (upper)",
+   "model": "Door_Ship_Exterior_ANVL_Paladin_Blastshield_Upper",
+   "open": "anvl_paladin_blastshield_upper_deploy"
+  },
+  {
+   "ships": [
+    "ARGO_MPUV",
+    "ARGO_MPUV_1T"
+   ],
+   "label": "Legs",
+   "model": "hull",
+   "open": "argo_mpuv_1t_leg_deploy"
+  },
+  {
+   "ships": [
+    "DRAK_Cutter",
+    "DRAK_Cutter_Rambler",
+    "DRAK_Cutter_Scout"
+   ],
+   "label": "Armour window",
+   "model": "hull",
+   "open": "drak_cutter_armourwindow_deploy"
+  },
+  {
+   "ships": [
+    "DRAK_Herald"
+   ],
+   "label": "Satellite array",
+   "model": "hull",
+   "open": "sat_array_open"
+  },
+  {
+   "ships": [
+    "DRAK_Mule"
+   ],
+   "label": "Front cargo arms",
+   "model": "hull",
+   "open": "drak_mule_front_cargo_arms_deploy"
+  },
+  {
+   "ships": [
+    "DRAK_Mule"
+   ],
+   "label": "Rear mechanism",
+   "model": "hull",
+   "open": "drak_mule_rear_mechanism_deploy"
+  },
+  {
+   "ships": [
+    "DRAK_Vulture"
+   ],
+   "label": "Grinder",
+   "model": "hull",
+   "open": "drak_vulture_grinder_open"
+  },
+  {
+   "ships": [
+    "GAMA_Hyun"
+   ],
+   "label": "Cargo deploy",
+   "model": "hull",
+   "open": "gama_hyun_cargo_deploy"
+  },
+  {
+   "ships": [
+    "GAMA_Hyun"
+   ],
+   "label": "Grinder",
+   "model": "hull",
+   "open": "gama_hyun_grinder_open"
+  },
+  {
+   "ships": [
+    "GAMA_Railen"
+   ],
+   "label": "Cargo armour",
+   "model": "Door_NoRoomConnector_Breachable_GAMA_Railen_CargoRack",
+   "open": "gama_railen_cargo_door_open"
+  },
+  {
+   "ships": [
+    "KRIG_L21_Wolf"
+   ],
+   "label": "Fin",
+   "model": "hull",
+   "open": "fin_deploy"
+  },
+  {
+   "ships": [
+    "KRIG_L21_Wolf",
+    "KRIG_L22_AlphaWolf"
+   ],
+   "label": "Cannons",
+   "model": "hull",
+   "open": "cannons_deploy"
+  },
+  {
+   "ships": [
+    "MISC_Hull_A"
+   ],
+   "label": "Cargo deploy",
+   "model": "hull",
+   "open": "misc_hull_a_cargo_deploy"
+  },
+  {
+   "ships": [
+    "MISC_Hull_C"
+   ],
+   "label": "Cargo deploy",
+   "model": "hull",
+   "open": "misc_hull_c_cargo_deploy"
+  },
+  {
+   "ships": [
+    "MRAI_Guardian"
+   ],
+   "label": "Cockpit glass",
+   "model": "hull",
+   "open": "mrai_guardian_cockpit_glass_open"
+  },
+  {
+   "ships": [
+    "MRAI_Guardian_MX"
+   ],
+   "label": "Cockpit glass",
+   "model": "hull",
+   "open": "mrai_guardian_mx_cockpit_glass_open"
+  },
+  {
+   "ships": [
+    "MRAI_Guardian_MX"
+   ],
+   "label": "Cockpit armour",
+   "model": "Door_Ship_Exterior_MRAI_Guardian_MX_Blastshield",
+   "open": "mrai_guardian_mx_cockpit_armor_door_open"
+  },
+  {
+   "ships": [
+    "MRAI_Pulse",
+    "MRAI_Pulse_LX"
+   ],
+   "label": "Kickstand",
+   "model": "hull",
+   "open": "mrai_pulse_kickstand_deploy"
+  },
+  {
+   "ships": [
+    "RSI_Apollo_Medivac",
+    "RSI_Apollo_Triage"
+   ],
+   "label": "Docking arm",
+   "model": "RSI_Apollo_Docking_Arm",
+   "open": "rsi_apollo_docking_arm_open"
+  },
+  {
+   "ships": [
+    "RSI_Constellation_Andromeda_GS",
+    "RSI_Constellation_Aquila_GS",
+    "RSI_Constellation_Phoenix_GS"
+   ],
+   "label": "Merlin bay doors",
+   "model": "Door_RN_NoRoomConnector_RSI_Constellation_GS_Merlin_Bay",
+   "open": "rsi_constellation_merlinpod_door_open"
+  },
+  {
+   "ships": [
+    "RSI_Constellation_Mk5_Centaurus"
+   ],
+   "label": "Snub bay door",
+   "model": "Door_NoRoomConnector_RSI_Constellation_Mk5_Interior_Snub",
+   "open": "rsi_constellation_mk5_snub_docking_port_docking_port_door_open"
+  },
+  {
+   "ships": [
+    "RSI_Constellation_Mk5_Centaurus"
+   ],
+   "label": "Skylark docking door",
+   "model": "Door_RN_RoomConnector_Breachable_OpenClose_IP_Constellation_Mk5_Skylark_Docking",
+   "open": "rsi_constellation_mk5_docking_port_door_open"
+  },
+  {
+   "ships": [
+    "RSI_Constellation_Phoenix"
+   ],
+   "label": "Merlin docking port",
+   "model": "Door_RN_RoomConnector_Breachable_OpenClose_IP_Constellation_Merlin_Docking",
+   "open": "rsi_constellation_docking_port_open"
+  },
+  {
+   "ships": [
+    "RSI_Constellation_Phoenix"
+   ],
+   "label": "Turbines",
+   "model": "hull",
+   "open": "rsi_constellation_phoenix_turbines_deploy"
+  },
+  {
+   "ships": [
+    "RSI_Constellation_Taurus"
+   ],
+   "label": "Turbines",
+   "model": "hull",
+   "open": "rsi_constellation_taurus_turbines_deploy"
+  },
+  {
+   "ships": [
+    "RSI_Polaris"
+   ],
+   "label": "Blast shields",
+   "model": "Door_RSI_Polaris_BlastShield",
+   "open": "rsi_hangar_platform_ramp_blastshield_a_open"
+  },
+  {
+   "ships": [
+    "RSI_Polaris"
+   ],
+   "label": "Front entrance hatch",
+   "model": "Door_RSI_Polaris_Front_EntranceHatch",
+   "open": "rsi_polaris_elevator_door_entrancehatch_door_open"
+  },
+  {
+   "ships": [
+    "RSI_Salvation"
+   ],
+   "label": "Grinder",
+   "model": "hull",
+   "open": "rsi_salvation_grinder_open"
+  },
+  {
+   "ships": [
+    "RSI_Salvation"
+   ],
+   "label": "Step left",
+   "model": "hull",
+   "open": "rsi_salvation_step_left_deploy"
+  },
+  {
+   "ships": [
+    "RSI_Salvation"
+   ],
+   "label": "Step right",
+   "model": "hull",
+   "open": "rsi_salvation_step_right_deploy"
+  },
+  {
+   "ships": [
+    "VNCL_Blade",
+    "VNCL_Glaive",
+    "VNCL_Scythe"
+   ],
+   "label": "Cockpit",
+   "model": "hull",
+   "open": "cockpit_open"
+  },
+  {
+   "ships": [
+    "VNCL_Glaive",
+    "VNCL_Scythe"
+   ],
+   "label": "Blades",
+   "model": "hull",
+   "open": "blade_deploy"
+  },
+  {
+   "ships": [
+    "XIAN_Nox",
+    "XIAN_Nox_Kue"
+   ],
+   "label": "Cowling",
+   "model": "hull",
+   "open": "cowling_deploy"
+  },
+  {
+   "ships": [
+    "XIAN_Nox",
+    "XIAN_Nox_Kue"
+   ],
+   "label": "Windshield",
+   "model": "hull",
+   "open": "windshield_deploy"
+  },
+  {
+   "ships": [
+    "XIAN_Scout"
+   ],
+   "label": "Stairs",
+   "model": "hull",
+   "open": "stairs_deploy"
+  },
+  {
+   "ships": [
+    "DRAK_Corsair"
+   ],
+   "label": "Wings",
+   "model": "hull",
+   "open": "drak_corsair_wings_retract"
+  }
+ ]
+}

@@ -62,6 +62,7 @@ function viewKeys(){
   h += banner();
   if (S.err && !S.dom) return h + `<div class="note-box bad">${esc(S.err)}</div>`;
   if (!S.defs?.maps) return h + (S.defErr ? `<div class="note-box bad">${esc(S.defErr)}</div>` : UIx.loading("Reading the game's actions…"));
+  if (!/\s/.test(String(S.defs.build || ""))) h += `<div class="note-box warn">Showing the built-in 4.10.3 default bindings: your game files couldn't be read. Check Systems → Game folder.</div>`;
   MINE = mine();
   const cats = [...new Set(S.defs.maps.map(m => m.c || "Other"))].sort();
   h += `<div class="toolbar"><input class="inp grow" id="searchBox" placeholder="Search actions, e.g. quantum, landing gear, mobiGlas…" value="${esc(S.q)}" data-gcq data-fkey="gcq">
@@ -91,7 +92,8 @@ function viewKeys(){
       </tbody></table></div></div>`;
   }
   if (!shown) h += UIx.empty("⌨", "No actions match", S.onlyMine ? "You haven't changed any bindings for this device yet." : "Try another search or category.");
-  h += `<p class="hint mt">The game's defaults and labels come from its own <code>defaultProfile.xml</code>${S.defs.build ? ` (build ${esc(S.defs.build)})` : ""}. Your changes go into <code>actionmaps.xml</code>, the same file the game's Keybindings menu writes. Close the game before saving: it rewrites that file when it exits.</p>`;
+  const builtIn = !/\s/.test(String(S.defs.build || ""));   // game-built lists carry "<channel> <version>"
+  h += `<p class="hint mt">The game's defaults and labels come from its own <code>defaultProfile.xml</code>${S.defs.build ? ` (${builtIn ? "built-in copy, 4.10.3" : "build " + esc(S.defs.build)})` : ""}. Your changes go into <code>actionmaps.xml</code>, the same file the game's Keybindings menu writes. Close the game before saving: it rewrites that file when it exits.</p>`;
   return h;
 }
 

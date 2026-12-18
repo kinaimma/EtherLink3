@@ -484,7 +484,7 @@ function updateLog(){
   const fresh = el._k !== undefined; el._k = key;
   if (D.remote){ el.innerHTML = `<div class="dk-none">${esc2(D.remote.name)}'s event log stays on their PC: event logs are never shared.</div>`; el._k = "remote" + D.remote.id;
     const n = D.root.querySelector('[data-b="logn"]'); if (n) setText(n, "NOT SHARED"); return; }
-  el.innerHTML = rows.map((r, i) => `<div class="dk-lr ${r.lvl || ""} ${fresh && i === 0 ? "new" : ""}"><i></i><span>${new Date(r.at).toLocaleTimeString([], {hour12: false})}</span><b>${esc2(r.text)}</b></div>`).join("") || `<div class="dk-none">Nothing yet this session.</div>`;
+  el.innerHTML = rows.map((r, i) => `<div class="dk-lr ${r.lvl || ""} ${fresh && i === 0 ? "new" : ""}"><i></i><span>${App.clock(new Date(r.at), true)}</span><b>${esc2(r.text)}</b></div>`).join("") || `<div class="dk-none">Nothing yet this session.</div>`;
   const n = D.root.querySelector('[data-b="logn"]'); if (n) setText(n, rows.length + " entries");
 }
 function updateContracts(){
@@ -566,14 +566,18 @@ function packId(cls){
 async function holo(vs){
   const slot = D.root.querySelector("[data-holo]"); if (!slot) return;
   const id = vs ? packId(vs.class_name) : "";
+  if (!id && !D.vloading){ parkViewer(); return; }   // out of the seat: the last ship waits for you to sit back down
   if (!D.vhost){ D.vhost = document.createElement("div"); D.vhost.className = "m3d-host dk-vhost"; }
   if (D.vhost.parentNode !== slot) slot.prepend(D.vhost);
+  D.viewer?.setPaused?.(false);   // kept from before (same ship): straight back, nothing reloads
   if (id !== D.vship && !D.vloading){
     D.vloading = true; D.vship = id; slot.classList.add("busy");
     if (D.viewer){ D.viewer.dispose(); D.viewer = null; }
-    if (id) try { const mod = await import("/js/m3d/viewer.js"); D.viewer = await mod.createShipViewer(D.vhost, id, {pins: false, view: "34", zoom: .72}); D.viewer.setHolo("holo", 0x5fe3ff); D.lastHull = null; }
+    // holoOnly: only ever the hologram, so no textured materials are built (the slow part); holo: from the first frame
+    if (id) try { const mod = await import("/js/m3d/viewer.js"); D.viewer = await mod.createShipViewer(D.vhost, id, {pins: false, view: "34", zoom: .72, holoOnly: true, holo: "holo", holoColor: 0x5fe3ff}); D.lastHull = null; }
       catch(e){ D.viewer = null; }
     D.vloading = false; slot.classList.remove("busy");
+    if (D.viewer && !D.vhost.isConnected) D.viewer.setPaused?.(true);   // you left while it loaded
   }
   if (D.viewer && vs){
     D.viewer.shields?.(D.faces || [], 0x5fe3ff);                  // (needs the matching viewer.js)
@@ -596,7 +600,7 @@ function build(){
   body.className = "dk-body";
   body.innerHTML = {foot: pageFoot, flight: pageFlight, ground: pageGround, mfd: pageMfd}[D.tab]()
     + (D.tab === "foot" ? "" : `<div class="dk-novh"><b>Not in a vehicle</b><small>Take a seat and this page fills in.${D.cfg.autoTab ? "" : " Auto switch follows the seat you're in."}</small></div>`);
-  D.page = D.tab; D.vship = "__"; if (D.viewer){ D.viewer.dispose(); D.viewer = null; } D.vship = "";
+  D.page = D.tab; parkViewer();   // the ship stays loaded (switching tabs used to throw it away and load it again)
   collect();
   for (const el of body.querySelectorAll(".dk-t")) el.classList.add("dk-in");     // power-up animation
 }
@@ -687,12 +691,15 @@ function shape(){
 window.addEventListener("resize", shape);
 function tick(){
   if (!D.root) return;
-  setText(H("clock"), new Date().toLocaleTimeString([], {hour12: false}));
+  setText(H("clock"), App.clock(new Date(), true));
   setText(H("sess"), hhmmss(Date.now() - D.t0));
 }
+/* the hologram ship is kept in memory while Interlink is hidden or on another tab: paused (draws nothing) and its
+   element set aside, then put back as it was. Only a different ship replaces it. */
+function parkViewer(){ D.viewer?.setPaused?.(true); D.vhost?.remove(); }
 function hide(){
   document.body.classList.remove("dk-on");
-  if (D.viewer){ D.viewer.dispose(); D.viewer = null; D.vship = ""; }
+  parkViewer();
   D.page = "";
 }
 /* Fleet's own re-render (it calls App.render): refresh the Fleet tab's body */
@@ -703,7 +710,8 @@ function refreshFleet(){
   body.innerHTML = fleetHtml();
 }
 let ecgTimer = null;
-function loopFx(){ clearInterval(ecgTimer); ecgTimer = setInterval(() => { if (document.body.classList.contains("dk-on") && !D.lowfx) ecgStep(); tick(); }, 60); }
+// the ECG trace and the clocks, while Interlink is on screen (nothing at all while it's hidden or the window is)
+function loopFx(){ clearInterval(ecgTimer); ecgTimer = setInterval(() => { if (!document.body.classList.contains("dk-on") || document.hidden) return; if (!D.lowfx) ecgStep(); tick(); }, 60); }
 
 function onClick(e){
   const t = e.target, q = s => t.closest(s);

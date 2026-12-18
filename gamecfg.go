@@ -30,6 +30,7 @@ import (
 
 type gameCfg struct {
 	glog  *gameLog
+	loc   *gameLocator // Ether Link 3: the one game install everything reads
 	cache string
 }
 
@@ -42,6 +43,11 @@ var gameCfgFiles = map[string]string{
 // channelDir is the game channel folder (…\StarCitizen\LIVE), found the same
 // way as Game.log.
 func (c *gameCfg) channelDir() string {
+	if c.loc != nil {
+		if g := c.loc.install(false); g != nil {
+			return g.Root
+		}
+	}
 	c.glog.mu.Lock()
 	p := c.glog.locate()
 	c.glog.mu.Unlock()

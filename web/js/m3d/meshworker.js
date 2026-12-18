@@ -48,7 +48,37 @@ async function parse(buf){
   return {pos, uv, nrm, col, idx};
 }
 
+/* edges(pos, idx, deg): the hologram's outline, as three.js EdgesGeometry draws it (an edge where its two faces meet at more
+   than deg degrees, or that has only one face; positions matched at 4 decimals), returned as line-segment positions.
+   Done here so a big hull doesn't stall the app for a few hundred ms (KinaImma 2026-12-04: Interlink froze loading a Hornet). */
+function edges(pos, idx, deg){
+  const thr = Math.cos(deg * Math.PI / 180), P = 1e4, data = new Map(), out = [];
+  const hv = i => `${Math.round(pos[i * 3] * P)},${Math.round(pos[i * 3 + 1] * P)},${Math.round(pos[i * 3 + 2] * P)}`;
+  const tri = [0, 0, 0], hs = ["", "", ""];
+  const push = (a, b) => out.push(pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]);
+  for (let t = 0; t + 2 < idx.length; t += 3){
+    tri[0] = idx[t]; tri[1] = idx[t + 1]; tri[2] = idx[t + 2];
+    const a = tri[0] * 3, b = tri[1] * 3, c = tri[2] * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    hs[0] = hv(tri[0]); hs[1] = hv(tri[1]); hs[2] = hv(tri[2]);
+    if (hs[0] === hs[1] || hs[1] === hs[2] || hs[2] === hs[0]) continue;   // degenerate
+    for (let j = 0; j < 3; j++){
+      const k = (j + 1) % 3, h = hs[j] + "_" + hs[k], r = hs[k] + "_" + hs[j], o = data.get(r);
+      if (o){ if (nx * o.nx + ny * o.ny + nz * o.nz <= thr) push(tri[j], tri[k]); data.delete(r); }
+      else if (!data.has(h)) data.set(h, {a: tri[j], b: tri[k], nx, ny, nz});
+    }
+  }
+  for (const e of data.values()) push(e.a, e.b);
+  return new Float32Array(out);
+}
+
 self.onmessage = async e => {
+  if (e.data.edges){ const {id, pos, idx, deg} = e.data;
+    try { const lines = edges(pos, idx, deg); self.postMessage({id, lines}, [lines.buffer]); }
+    catch(err){ self.postMessage({id, err: String(err?.message || err)}); }
+    return; }
   const {id, url} = e.data;
   try {
     const r = await fetch(url); if (!r.ok) throw new Error("HTTP " + r.status);

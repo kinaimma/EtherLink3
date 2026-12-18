@@ -112,6 +112,7 @@ type fleet struct {
 	lives   map[string]*liveConn // member id → its open live connection
 	evSeq   int64
 	pm      *portMapper
+	pub     string // this PC's internet (IPv4) address, looked up when hosting starts
 
 	// both
 	me     json.RawMessage
@@ -131,6 +132,7 @@ type fleet struct {
 	link    string // live | poll: how this member talks to the host
 	skew    int64  // member: local clock minus the host's, ms
 	meWake  chan struct{}
+	phones  func() int // phones on the phone link (companion.go): the page keeps sending its status while there are any
 }
 
 func newFleet() *fleet { return &fleet{meWake: make(chan struct{}, 1)} }
@@ -280,6 +282,7 @@ func (f *fleet) host(port int, fleetName, myName string, autoPort bool) error {
 	f.members = map[string]*fleetMember{}
 	f.fails = map[string]*fleetFail{}
 	f.lives = map[string]*liveConn{}
+	f.pub = ""
 	f.selfID = randHex(6)
 	f.meName = cleanName(myName)
 	f.members[f.selfID] = &fleetMember{ID: f.selfID, Name: f.meName, Host: true, Status: f.me, Seen: nowMs(), Joined: nowMs()}
@@ -290,6 +293,18 @@ func (f *fleet) host(port int, fleetName, myName string, autoPort bool) error {
 	f.mu.Unlock()
 	go func() { _ = srv.Serve(ln) }()
 	go f.janitor(quit)
+	// invites must carry the internet address, never the home-network one: look it up straight away
+	go func() {
+		ip, err := publicIP()
+		if err != nil {
+			return
+		}
+		f.mu.Lock()
+		if f.quit == quit {
+			f.pub = ip
+		}
+		f.mu.Unlock()
+	}()
 	if autoPort {
 		f.startPortMap()
 	}
@@ -608,6 +623,11 @@ func friendlyNetErr(err error) string {
 		return "Nobody is hosting at that address (connection refused). Check the address, the port, and that the host's port is forwarded."
 	case strings.Contains(s, "i/o timeout"), strings.Contains(s, "deadline exceeded"), strings.Contains(s, "Timeout"):
 		return "No answer from that address. The host's port may not be forwarded, or a firewall is blocking it."
+	case strings.Contains(s, "unreachable network"), strings.Contains(s, "network is unreachable"), strings.Contains(s, "no route to host"):
+		if strings.Contains(s, "[") { // an IPv6 address
+			return "Your PC has no IPv6 internet connection, so it can't reach an IPv6 address. Ask the host for their IPv4 address (four numbers, like 203.0.113.7)."
+		}
+		return "Your PC has no route to that address. Check your internet connection and the address."
 	case strings.Contains(s, "no such host"):
 		return "That address doesn't exist (DNS lookup failed)."
 	case strings.Contains(s, "certificate changed"):
@@ -800,6 +820,9 @@ func (f *fleet) snapshot() map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string]any{"mode": f.mode, "name": f.name, "now": nowMs()}
+	if f.phones != nil {
+		out["phones"] = f.phones()
+	}
 	switch f.mode {
 	case "host":
 		out["code"] = f.code
@@ -807,6 +830,7 @@ func (f *fleet) snapshot() map[string]any {
 		out["addrs"] = addrs
 		out["fingerprint"] = f.fp
 		out["ipv6"] = v6
+		out["public"] = f.pub
 		if f.pm != nil {
 			out["portmap"] = f.pm.info()
 		}
@@ -859,19 +883,26 @@ func (f *fleet) newCode() {
 	}
 }
 
+// publicIP: this PC's internet IPv4 address (what friends type to join), asked of two services in turn.
 func publicIP() (string, error) {
 	c := &http.Client{Timeout: 5 * time.Second}
-	resp, err := c.Get("https://api.ipify.org")
-	if err != nil {
-		return "", err
+	var lastErr error = errors.New("no answer")
+	for _, u := range []string{"https://api.ipify.org", "https://ipv4.icanhazip.com"} {
+		resp, err := c.Get(u)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+		resp.Body.Close()
+		ip := net.ParseIP(strings.TrimSpace(string(b)))
+		if ip == nil || ip.To4() == nil {
+			lastErr = errors.New("unexpected answer")
+			continue
+		}
+		return ip.To4().String(), nil
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
-	ip := strings.TrimSpace(string(b))
-	if net.ParseIP(ip) == nil {
-		return "", errors.New("unexpected answer")
-	}
-	return ip, nil
+	return "", lastErr
 }
 
 func (f *fleet) handle(w http.ResponseWriter, r *http.Request) {

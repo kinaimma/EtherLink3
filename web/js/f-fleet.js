@@ -102,7 +102,7 @@ async function loop(){
   clearTimeout(timer);
   try {
     F.snap = await api();
-    if (F.snap.mode){
+    if (F.snap.mode || F.snap.phones > 0){   // in a fleet, or a phone on the phone link (it shows your status too)
       if (!F.glOn){ F.glOn = true; App.api("/api/gamelog", {json: {enabled: true, user: "fleet"}}).catch(() => {}); }
       try { F.gl = await App.api("/api/gamelog"); } catch(e){}
       try { F.te = await App.api("/api/telemetry/state"); } catch(e){}
@@ -117,7 +117,7 @@ async function loop(){
   if (here() && key !== F.rk && !document.activeElement?.matches?.("input,select,textarea")){ F.rk = key; App.render(true); }
   else if (here() && key !== F.mk){ F.mk = key; mount(); }
   else if (demoLive) mount(listOf(demoSnap()));                 // the demo wing's hull and shields keep moving
-  timer = setTimeout(loop, F.snap?.mode || demoLive ? 1000 : 4000);
+  timer = setTimeout(loop, F.snap?.mode || demoLive ? 1000 : F.snap?.phones > 0 ? 2000 : 4000);
 }
 
 function renderKey(){
@@ -248,28 +248,36 @@ function listOf(s){
     .sort((a, b) => RANK[a.state] - RANK[b.state] || a.m.name.localeCompare(b.m.name));
 }
 /* where friends can reach the host: home network, internet (with the router port status), IPv6 */
+const pubOf = s => s.portmap?.public || s.public || F.pubip;
+/* the address friends join with: always the internet one, never the home-network address (friends are on other networks) */
 function inviteAddr(s){
-  const pm = s.portmap, pub = pm?.public || F.pubip;
+  const pm = s.portmap, pub = pubOf(s);
   if (pm?.state === "open" && !pm.cgnat && (pub || pm.extIP)) return `${pub || pm.extIP}:${pm.extPort || s.port}`;
-  if (pub) return `${pub}:${s.port}`;
-  return (s.addrs || [])[0] ? `${s.addrs[0]}:${s.port}` : `<your address>:${s.port}`;
+  return pub ? `${pub}:${s.port}` : "";
+}
+function copyInvite(s){
+  const addr = inviteAddr(s);
+  if (!addr) return App.toast("Couldn't find your internet address, so nothing was copied. Check your connection and try again.", true);
+  const txt = `Join my Ether Link fleet "${s.fleet?.name || s.name}": Fleet › Join › address ${addr} · code ${String(s.code).replace(/(\d{3})(\d{3})/, "$1 $2")}`;
+  navigator.clipboard?.writeText(txt).then(() => App.toast(s.portmap?.cgnat ? "Invite copied, but your provider's shared address (CGNAT) may stop friends getting in" : "Invite copied"), () => App.toast(txt));
 }
 function addrH(s){
-  const pm = s.portmap, pub = pm?.public || F.pubip;
+  const pm = s.portmap, pub = pubOf(s);
   const reach = r => r === "yes" ? `<span class="fl-ok">✓ answers from the internet</span>` : r === "checking" ? `<span class="muted">checking…</span>`
-    : r === "unknown" ? `<span class="muted" title="Your router doesn't let a PC reach itself through its internet address, so this can only be tested by a friend">can't test from inside your network: ask a friend to try</span>` : "";
+    : r === "unknown" ? `<span class="muted" title="Your router doesn't let a PC reach itself through its internet address, so only someone outside your network can test it">Ask a friend to join to confirm it works from outside.</span>` : "";
   let net;
   if (!pm) net = `${pub ? `<code>${esc(pub)}:${s.port}</code> <span class="muted">(needs the port forwarded)</span> ` : `<button class="linkish" data-fl="pubip">Show my internet address</button> · `}<button class="linkish" data-fl="portmap">Open the port on my router</button>`;
   else if (pm.state === "working") net = `<span class="muted"><span class="spin sm"></span> Opening the port on your router…</span>`;
   else if (pm.state === "open" && pm.cgnat) net = `<span class="fl-warn">Your router opened the port, but your internet provider shares one address between many customers (CGNAT), so friends can't get in this way. Use a VPN (Tailscale, ZeroTier, Radmin) or let a friend host.</span>`;
-  else if (pm.state === "open") net = `<code>${esc(pub || pm.extIP)}:${pm.extPort || s.port}</code> <span class="muted">(opened on your router via ${esc(pm.method)})</span> ${reach(pm.reach)}`;
-  else net = `<span class="fl-warn" title="${esc(pm.tried || "")}">${esc(pm.error || "Couldn't open the port.")}</span> <button class="linkish" data-fl="portmap">Try again</button>
+  else if (pm.state === "open") net = `<code>${esc(pub || pm.extIP)}:${pm.extPort || s.port}</code> <span class="fl-ok">✓ Open on your router (${esc(pm.method)})</span>${pm.reach === "yes" ? "" : "."} ${reach(pm.reach)}`;
+  else net = `<span class="fl-warn">${esc(pm.error || "Couldn't open the port.")}</span> <button class="linkish" data-fl="portmap">Try again</button>
+    ${pm.tried ? `<br><span class="muted fl-tried">What the router said: ${esc(pm.tried)}</span>` : ""}
     ${pub ? `<br><code>${esc(pub)}:${s.port}</code> <span class="muted">(if you forwarded the port yourself)</span> ${reach(pm.reach)}` : ""}`;
   const v6 = (s.ipv6 || []).slice(0, 1).map(a => `<code>[${esc(a)}]:${s.port}</code>`).join(" ");
   return `<div class="fl-addr"><span class="lbl">Your address</span>
     <span>${(s.addrs || []).map(a => `<code>${esc(a)}:${s.port}</code>`).join(" ")} <span class="muted">(home network)</span></span>
     <span>${net}</span>
-    ${v6 ? `<span>${v6} <span class="muted" title="Works when your friend has IPv6 too and your router lets the port in">(IPv6, may work without forwarding)</span></span>` : ""}</div>`;
+    ${v6 ? `<span>${v6} <span class="muted" title="Works when your friend has IPv6 too and your router lets the port in">(IPv6: only if your friend has IPv6 too and your router lets it in)</span></span>` : ""}</div>`;
 }
 function rosterRow(m, st, state, now, you, host){
   const t = TAG[st.tag] || TAG.ready, sh = st.ship, vit = st.vitals;
@@ -281,7 +289,7 @@ function rosterRow(m, st, state, now, you, host){
     ${st.note ? `<div class="fl-note">“${esc(st.note)}”</div>` : ""}
     <div class="fl-bars">${sh?.hull != null ? `<span>Hull</span>${bar(sh.hull, "hull")}<em>${pct(sh.hull)}</em>` : ""}${sh?.shield != null ? `<span>Shield</span>${bar(sh.shield, "shd")}<em>${pct(sh.shield)}</em>` : ""}${vit?.health != null ? `<span>Health</span>${bar(vit.health, "hp")}<em>${pct(vit.health)}</em>` : ""}</div>
     <div class="fl-mf"><span class="muted">${state === "lost" ? "No contact · " : ""}${ago(now - m.seen)}</span><div class="sp"></div>
-      ${st.loc?.system ? `<button class="btn ghost xs" data-flmap="${esc(m.id)}">Star Map</button>` : ""}${host && !m.host ? `<button class="btn ghost xs" data-flkick="${esc(m.id)}">Remove</button>` : ""}</div></div>`;
+      ${st.loc?.system && App.byId.starmap ? `<button class="btn ghost xs" data-flmap="${esc(m.id)}">Star Map</button>` : ""}${host && !m.host ? `<button class="btn ghost xs" data-flkick="${esc(m.id)}">Remove</button>` : ""}</div></div>`;
 }
 
 /* ---------- 3D ---------- */
@@ -320,7 +328,7 @@ function drop(){ if (F.viewer){ F.viewer.dispose(); F.viewer = null; } }
 function positions(){
   const s = F.snap; if (!s?.mode) return [];
   const fl = s.fleet || {}, now = fl.now || Date.now();
-  return (fl.members || []).filter(m => m.id !== fl.you && m.status?.loc?.system).map(m => ({id: m.id, name: m.name, state: stateOf(m, now), loc: m.status.loc}));
+  return (fl.members || []).filter(m => m.id !== fl.you && m.status?.loc?.system).map(m => ({id: m.id, name: m.name, state: stateOf(m, now), loc: m.status.loc, ship: m.status.ship?.id || ""}));
 }
 
 /* ---------- actions ---------- */
@@ -339,9 +347,9 @@ function onClick(e){
     if (a === "leave"){ if (!UI.confirmLeave){ UI.confirmLeave = true; setTimeout(() => { UI.confirmLeave = false; if (here()) App.render(); }, 3000); return App.render(); } drop(); return act({action: "leave"}); }
     if (a === "newcode") return act({action: "newcode"});
     if (a === "pubip"){ api({action: "publicip"}).then(r => { if (r.ip) F.pubip = r.ip; else App.toast(r.error || "Couldn't look it up", true); App.render(); }); return; }
-    if (a === "copy"){ const s = F.snap; const addr = inviteAddr(s);
-      const txt = `Join my Ether Link fleet "${s.fleet?.name || s.name}": Fleet › Join › address ${addr} · code ${String(s.code).replace(/(\d{3})(\d{3})/, "$1 $2")}`;
-      navigator.clipboard?.writeText(txt).then(() => App.toast("Invite copied"), () => App.toast(txt)); return; }
+    if (a === "copy"){ const s = F.snap;
+      if (inviteAddr(s)) return copyInvite(s);
+      api({action: "publicip"}).then(r => { if (r.ip) F.pubip = r.ip; copyInvite(F.snap); App.render(); }); return; }
     if (a === "home") return F.viewer?.home();
     if (a === "setup"){ UI.setup = true; return App.render(); }
     if (a === "demo"){ UI.setup = false; return App.render(); }

@@ -478,6 +478,14 @@ function needDesktop(title){ return App.desktop ? "" : head(title) + UIx.empty("
    Built from the game files (m3d-proto ship_tree.py / build_ship_pack.py): 3/4, top and underside renders, and the
    hull with its fitted mounts, guns and missiles placed on the game's hardpoints. Numbered pins mark the weapon
    hardpoints and link to the loadout cards below; a swapped gun or missile without a model yet is left off the model. */
+/* Interior button: Interior (load, after a warning) → Loading interior… → on / off; hidden when the ship has none */
+function intButton(){
+  const v = SM.viewer; if (!v || !v.loadInterior) return "";
+  const st = v.interiorState;
+  if (st === "empty") return "";
+  if (st === "loading") return `<button class="btn sm ghost" disabled title="Reading the rooms and fittings from your game files">Loading interior…</button>`;
+  return `<button class="btn sm ${v.interior?.on ? "" : "ghost"}" data-syint title="The ship's rooms and fittings, from your game files">Interior</button>`;
+}
 const SM = {doc: {}, asked: {}, view: "34", host: null, viewer: null, viewerFor: "", loading: false, err: "", sys: false, pin: "", paints: {}, paintAsked: {}};
 /* paints (build_paint_pack.py): item/paints.<id>.json.gz, a 3/4 picture each (tex/paint.<id>.<tag>.webp); the pick is kept per ship */
 function paintsOf(id){
@@ -572,7 +580,7 @@ function shipHero(S){
   return `<div class="sy-hero">
     <div class="sy-stage ${is3 ? "is3d" : ""}" id="syStage">${is3 ? `${SM.err ? `<div class="note-box bad">${esc(SM.err)}</div>` : ""}<span class="of-3dbusy ${SM.viewer ? "" : "on"}"><span class="spin"></span></span>
         <div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move · numbers are hardpoints</div>
-        <div class="sy-3dbar"><button class="btn sm ghost" data-sycam="34">3/4</button><button class="btn sm ghost" data-sycam="top">Top</button><button class="btn sm ghost" data-sycam="under">Under</button><button class="btn sm ghost" data-sycam="side">Side</button><button class="btn sm ghost" data-sycam="front">Front</button>${SM.viewer?.anim ? `<button class="btn sm ${SM.viewer.anim.deployed ? "ghost" : ""}" data-syfold title="Play the game's own animation">${SM.viewer.anim.labels[SM.viewer.anim.deployed ? 0 : 1]}</button>` : ""}${SM.viewer?.gear ? `<button class="btn sm ${SM.viewer.gear.down ? "" : "ghost"}" data-sygear title="Play the game's landing gear animation">${SM.viewer.gear.labels[SM.viewer.gear.down ? 1 : 0]}</button>` : ""}</div>`
+        <div class="sy-3dbar"><button class="btn sm ghost" data-sycam="34">3/4</button><button class="btn sm ghost" data-sycam="top">Top</button><button class="btn sm ghost" data-sycam="under">Under</button><button class="btn sm ghost" data-sycam="side">Side</button><button class="btn sm ghost" data-sycam="front">Front</button>${SM.viewer?.anim ? `<button class="btn sm ${SM.viewer.anim.deployed ? "ghost" : ""}" data-syfold title="Play the game's own animation">${SM.viewer.anim.labels[SM.viewer.anim.deployed ? 0 : 1]}</button>` : ""}${SM.viewer?.gear ? `<button class="btn sm ${SM.viewer.gear.down ? "" : "ghost"}" data-sygear title="Play the game's landing gear animation">${SM.viewer.gear.labels[SM.viewer.gear.down ? 1 : 0]}</button>` : ""}${(SM.viewer?.openings || []).map(o => `<button class="btn sm ${o.open ? "" : "ghost"}" data-syopen="${o.id}" title="${o.id === "all" ? "Every door, ramp, lift and hatch, as the game's Open Exterior" : "Play the game's animation"}">${o.id === "all" && o.open ? "Close all" : esc(o.label)}</button>`).join("")}${intButton()}</div>${SM.intAsk && SM.viewer ? `<div class="sy-intask note-box"><b>Load the interior?</b><p>Every room and fitting is read in piece by piece. On large ships (Carrack, Polaris, Idris…) this can take several seconds, and turning the model may stutter while it streams in.</p><label class="muted"><input type="checkbox" data-syintnoask> Don't ask again</label><div class="sy-intask-b"><button class="btn sm" data-syintgo>Load interior</button><button class="btn sm ghost" data-syintno>Cancel</button></div></div>` : ""}`
       : `<img src="${pics(v)}" alt="" onerror="this.src='${m3url(`tex/ship.${id}.${v}.webp`)}'">`}</div>
     <div class="sy-heroside">${paintsOf(id).length ? `<label class="sy-paint"><span class="lbl">Paint</span><select class="inp" data-sypaint="${esc(id)}"><option value="">Stock</option>${paintsOf(id).map(p => `<option value="${esc(p.tag)}" ${p.tag === paintPick(id) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>` : ""}<div class="sy-thumbs">${thumbs}</div>
       <div class="sy-legend"><div class="lbl">Hardpoints <label class="sy-syschk"><input type="checkbox" data-sysys ${SM.sys ? "checked" : ""}> systems</label></div>${legend}</div>
@@ -619,11 +627,11 @@ async function mountShip(id){
     SM.loading = true; SM.err = "";
     try {
       const mod = await import("/js/m3d/viewer.js");
-      SM.viewer = await mod.createShipViewer(SM.host, id, {systems: SM.sys, onPin: name => focusPin(name)}); SM.viewerFor = id; SM.viewerPaint = "";
+      SM.viewer = await mod.createShipViewer(SM.host, id, {systems: SM.sys, onPin: name => focusPin(name), onInterior: () => rr()}); SM.viewerFor = id; SM.viewerPaint = ""; SM.intAsk = false;
     } catch(e){ SM.err = e.message || String(e); }
     SM.loading = false; slot.querySelector(".of-3dbusy")?.classList.remove("on");
     if (SM.err) return rr();
-    if (SM.viewer?.anim || SM.viewer?.gear) setTimeout(rr, 0);   // show the Fold up / Unfold and landing gear buttons
+    if (SM.viewer?.anim || SM.viewer?.gear || SM.viewer?.openings) setTimeout(rr, 0);   // show the Fold up / Unfold, landing gear and door buttons
   }
   SM.viewer?.setHidden(hiddenPaths()); SM.viewer?.setSwaps?.(swapList());
   if (SM.viewer && SM.viewerPaint !== paintPick(id)){ SM.viewerPaint = paintPick(id); SM.viewer.setPaint?.(paintObj(id)); } SM.viewer?.setPins(true, SM.sys); SM.viewer?.highlight(SM.pin);
@@ -1032,6 +1040,16 @@ function onClick(e){
   const sv = t.closest("[data-syview]"); if (sv){ SM.view = sv.dataset.syview; return App.render(); }
   const sc = t.closest("[data-sycam]"); if (sc){ SM.viewer?.setView(sc.dataset.sycam); return; }
   if (t.closest("[data-syfold]")){ const v = SM.viewer; if (v?.anim){ v.deployed(!v.anim.deployed); App.render(); } return; }
+  /* the interior is loaded only when asked for, after a warning (it can stutter on big ships; KinaImma 2026-12-05) */
+  if (t.closest("[data-syint]")){ const v = SM.viewer; if (!v) return;
+    if (v.interior){ v.setInterior(!v.interior.on); return App.render(); }
+    if (v.interiorState === "none"){ if (cfg.intNoAsk){ v.loadInterior(); } else SM.intAsk = !SM.intAsk; return App.render(); }
+    return; }
+  if (t.closest("[data-syintgo]")){ const v = SM.viewer; SM.intAsk = false;
+    if (document.querySelector("[data-syintnoask]")?.checked){ cfg.intNoAsk = true; persist(); }
+    v?.loadInterior(); return App.render(); }
+  if (t.closest("[data-syintno]")){ SM.intAsk = false; return App.render(); }
+  const so = t.closest("[data-syopen]"); if (so){ const v = SM.viewer, o = v?.openings?.find(x => x.id === so.dataset.syopen); if (o){ v.setOpen(o.id, !o.open); App.render(); } return; }
   if (t.closest("[data-sygear]")){ const v = SM.viewer; if (v?.gear){ v.gearDown(!v.gear.down); App.render(); } return; }
   const spn = t.closest("[data-sypin]"); if (spn){ if (SM.view !== "3d"){ SM.view = "3d"; App.render(); } return focusPin(spn.dataset.sypin); }
   if (t.dataset.sysys !== undefined){ SM.sys = t.checked; SM.viewer?.setPins(true, SM.sys); return App.render(); }

@@ -21,12 +21,13 @@ function init(){
 function load(){
   if (M.data || M.loading || M.err) return;
   M.loading = true;
-  fetch(m3url("item/starmap.json.gz")).then(r => { if (!r.ok) throw new Error("This build has no star map data (Source/m3d/item/starmap.json.gz)."); return r.json(); })
+  fetch(m3url("item/starmap.json.gz")).then(r => { if (!r.ok) throw new Error("The star map is read from your game files: set the game folder in Systems → Game folder."); return r.json(); })
     .then(d => { M.data = d; }).catch(e => { M.err = e.message; }).finally(() => { M.loading = false; if (here()) App.render(); });
-  if (App.desktop) App.api("/api/loot/near?list=1").then(d => {
+  if (App.desktop) (function lootList(){ App.api("/api/loot/near?list=1").then(d => {
+    if (d?.building){ setTimeout(lootList, 15000); return; }   // the loot index is being built from the game files
     const bodies = new Set((d.bodies || []).map(b => String(b.body || "").toLowerCase())), names = new Set((d.names || []).map(n => String(n.name || "").toLowerCase()));
     M.loot = {bodies, names, raw: d}; M.eng?.setLoot(M.loot); if (here()) App.render();
-  }).catch(() => {});
+  }).catch(() => {}); })();
 }
 const sysKey = () => isSys(UI.view) ? UI.view : (cfg.sys && isSys(cfg.sys) ? cfg.sys : "stanton");
 const S = () => M.data?.[sysKey()];
@@ -147,7 +148,7 @@ function viewSystem(){
       </div>
       ${card_ ? `<aside class="sm-side">${UI.sel ? card() : ""}${routeBox()}</aside>` : ""}
       <div class="sm-help">Drag to turn · scroll to zoom · right-drag to move · click to select</div>
-      <div class="sm-legend"><span><i class="lg-orb"></i>Station</span><span><i class="lg-surf"></i>Surface</span><span><i class="lg-gate"></i>Jump gate</span>${M.loot ? `<span><i class="lg-loot"></i>Has loot</span>` : ""}${App.desktop ? `<span><i class="lg-you"></i>You</span>` : ""}${(M.fleet || []).length ? `<span><i class="lg-mate"></i>Fleet</span>` : ""}</div>
+      <div class="sm-legend"><span><i class="lg-orb"></i>Station</span><span><i class="lg-surf"></i>Surface</span><span><i class="lg-gate"></i>Jump gate</span>${M.loot ? `<span><i class="lg-loot"></i>Has loot</span>` : ""}${App.desktop ? `<span><i class="lg-you"></i>You</span>` : ""}${(M.fleet || []).length ? `<span><i class="lg-mate"></i>Fleet</span><button class="btn sm ${cfg.shipModels ? "" : "ghost"}" data-smships title="Show each fleet member's ship as a small hologram beside their marker">${cfg.shipModels ? "Ships shown" : "Show ships"}</button>` : ""}</div>
       <div class="sm-foot">Positions, sizes and names from the game files. Distances on the map are compressed to fit; route distances are real.</div>
     </div></div>`;
   return h;
@@ -218,7 +219,7 @@ function fleetMarks(){
   const L = App.byId.fleet?.positions?.() || [];
   return L.map(m => { const l = m.loc || {}, sys = norm(l.system).split(" ")[0]; if (!isSys(sys)) return null;
     let sel = null; for (const n of [...(l.hier || [])].reverse()){ sel = findSel(sys, n); if (sel) break; }
-    sel = sel || findSel(sys, l.body) || findSel(sys, l.place); return sel ? {sys, sel, name: m.name, state: m.state} : null; }).filter(Boolean);
+    sel = sel || findSel(sys, l.body) || findSel(sys, l.place); return sel ? {sys, sel, name: m.name, state: m.state, ship: /^[A-Za-z0-9_\-]+$/.test(m.ship || "") ? m.ship : ""} : null; }).filter(Boolean);
 }
 function youChip(){
   if (!App.desktop) return "";
@@ -266,7 +267,7 @@ async function mount(){
     try { M.mod ||= await import("/js/m3d/starmap3d.js"); }
     catch(e){ M.err = "3D view failed to load: " + e.message; return App.render(); }
     if (M.eng) return;
-    M.eng = M.mod.createStarmap(M.host, {onPick: s => pick(s), texUrl: code => m3url(`tex/planet.${code}.webp`)});
+    M.eng = M.mod.createStarmap(M.host, {onPick: s => pick(s), texUrl: code => m3url(`tex/planet.${code}.webp`), m3url, shipModels: !!cfg.shipModels});
     if (M.loot) M.eng.setLoot(M.loot);
   }
   const sys = sysKey();
@@ -293,6 +294,7 @@ function onClick(e){
   const op = t.closest("[data-smopen]"); if (op){ const [sys, g] = op.dataset.smopen.split("|"); UI.view = sys; cfg.sys = sys; UI.sel = parseGo(g); UI.from = UI.to = null; persist(); App.render(); return; }
   if (t.closest("[data-smyou]")){ const P = M.player; if (!P) return; if (P.sys !== sysKey()){ goSys(P.sys); setTimeout(() => M.eng?.flyToPlayer(), 300); return; }
     if (P.sel){ UI.sel = P.sel; M.eng?.flyToPlayer(); return App.render(); } return; }
+  if (t.closest("[data-smships]")){ cfg.shipModels = !cfg.shipModels; persist(); M.eng?.setShipModels(cfg.shipModels); return App.render(); }
   if (t.closest("[data-smfollow]")){ cfg.follow = !cfg.follow; persist(); if (cfg.follow && M.player){ if (M.player.sys !== sysKey()) goSys(M.player.sys); else M.eng?.flyToPlayer(); } return App.render(); }
   if (t.closest("[data-smclose]")){ UI.sel = null; M.eng?.select(null, false); return App.render(); }
   const sl = t.closest("[data-smlist]"); if (sl){ UI.list = sl.dataset.smlist; return App.render(); }

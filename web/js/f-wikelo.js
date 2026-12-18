@@ -21,7 +21,64 @@ function parseMats(str){
 const qtyLabel = (q, unit) => unit ? `${fmt(q)} SCU` : `${fmt(q)}×`;
 const favorCost = p => p.mats.filter(m => m.item === "Wikelo Favor").reduce((a,m) => a + m.q, 0);
 
-const BUILTIN = RAW.map(([name,cat,mats,reward,extra]) => ({id:slug(name), name, cat, reward, mats:parseMats(mats), builtin:true, ...(extra||{})}));
+let BUILTIN = RAW.map(([name,cat,mats,reward,extra]) => ({id:slug(name), name, cat, reward, mats:parseMats(mats), builtin:true, ...(extra||{})}));
+/* where the catalogue came from: the baked list (data-wikelo.js) until the player's game files answer */
+const DATA = {version: WK_DATA_VERSION, date: WK_DATA_DATE, game: false};
+/* The contracts as the game files have them (/api/gamedata?name=wikelo: The Collector's contract generator, its
+   templates' hand-in lists and rewards). A baked row with the same title keeps its id and name, so saves and the
+   active list carry over, and lends its hand-written note and turn-in hint; the cost, reward, section and
+   reputation come from the game. Notes asking to confirm a contract exists are dropped: the game says it does. */
+const normTitle = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, "");
+function fromGame(doc){
+  const baked = new Map(BUILTIN.map(p => [normTitle(p.name), p]));
+  const out = [];
+  for (const c of doc.contracts || []){
+    const b = baked.get(normTitle(c.title));
+    const mats = (c.cost || []).map(([q, item, unit]) => ({q: +q, unit: unit || "", item}));
+    /* a weighted award bundle (the IAE food order) reads better as the hand summary */
+    let reward = c.bundle && b ? b.reward : c.rewardText || "";
+    if (c.unlocks && !/^unlocks/i.test(reward)) reward = "Unlocks Wikelo's Emporium collection contracts" + (reward ? " + " + reward : "");
+    if (c.blueprints) reward += ` + ${c.blueprints} blueprint${c.blueprints > 1 ? "s" : ""}`;
+    const p = {id: b ? b.id : slug(c.title), name: b ? b.name : c.title, cat: c.cat === "Other" ? "Custom" : c.cat, reward, mats, builtin: true, game: true};
+    if (c.rep) p.rep = c.rep;
+    if (c.cat === "Currency" && c.rewards?.length === 1) p.gives = [c.rewards[0][0], c.rewards[0][1]];
+    const note = b?.note && !/confirm in game|missing from the wiki/i.test(b.note) ? b.note : "";
+    if (note) p.note = note;
+    else if (c.rep) p.note = `Needs ${c.rep} reputation.`;
+    out.push(p);
+  }
+  return out;
+}
+/* asked for in the background (the first ask after a patch builds it, which can take a while): boot doesn't wait.
+   Until it answers, saved projects the baked list doesn't know are kept, not dropped. */
+let gamePending = false;
+/* "pending" while the game's list is being read (the page waits rather than showing the 4.10.3 list and then swapping),
+   "game" once it arrived, "baked" when the game files can't be read (the built-in list, labelled) */
+let gameState = "baked";
+async function loadGame(){
+  if (!App.desktop) return false;
+  gamePending = true; gameState = "pending";
+  try {
+    let doc = await App.api("/api/gamedata?name=wikelo");
+    /* still being built from the game files (the first launch after a patch): ask again every 15 s, for up to 10 min */
+    for (let i = 0; doc?.building && i < 40; i++){ await new Promise(r => setTimeout(r, 15000)); doc = await App.api("/api/gamedata?name=wikelo"); }
+    if (!doc?.contracts?.length) return false;
+    BUILTIN = fromGame(doc);
+    Object.assign(DATA, {version: (doc.build || "").trim() || "your game", date: "read from your game files", game: true});
+    gameState = "game";
+    return true;
+  } catch(e){ return false; }   // no game files (or not built yet): the baked list stays
+  finally { gamePending = false; if (gameState !== "game") gameState = "baked"; }
+}
+/* the game's list arrived: read the save again against it (a project only the game knows can be in it) */
+async function afterGame(){
+  if (!saveTimer){
+    const parsed = parseSave(await loadInitial() || "");
+    S = bindInv({active:parsed.active, completed:parsed.completed, custom:parsed.custom});
+  }
+  reindex();
+  if (App.cur?.id === "wikelo") App.queueRender();
+}
 for (const k in RECIPES) RECIPES[k].list = parseMats(RECIPES[k].mats);
 
 /* =====================================================================
@@ -33,7 +90,7 @@ let byId = {}, byName = {};
 function reindex(){
   byId = {}; byName = {};
   for (const p of allProjects()){ byId[p.id] = p; byName[p.name.toLowerCase()] = p; }
-  S.active = S.active.filter(id => byId[id]);
+  if (!gamePending) S.active = S.active.filter(id => byId[id]);
 }
 function allProjects(){ return BUILTIN.concat(S.custom); }
 /* Inventory lives in the shared store (inventory.js, tag "wikelo"), so Item Tracker, Shipyard and the rest
@@ -130,10 +187,10 @@ function nowStamp(){ const d = new Date(), p = n => String(n).padStart(2,"0"); r
 const cell = s => String(s ?? "").replace(/\|/g,"/").replace(/[\r\n]+/g," ").trim();
 function serialize(){
   const L = [];
-  L.push("# Wikelo Tracker", `> Saved ${nowStamp()} · data ${WK_DATA_VERSION}`, "> Edit by hand if you like: keep the headings and table layout.", "");
+  L.push("# Wikelo Tracker", `> Saved ${nowStamp()} · data ${DATA.version}`, "> Edit by hand if you like: keep the headings and table layout.", "");
   L.push("## Active Projects");
   if (!S.active.length) L.push("_none_");
-  for (const id of S.active) L.push(`- ${byId[id].name}`);
+  for (const id of S.active) if (byId[id]) L.push(`- ${byId[id].name}`);
   L.push("", "## Completed");
   const done = Object.entries(S.completed).filter(([id,n]) => n > 0 && byId[id]);
   if (!done.length) L.push("_none_");
@@ -390,7 +447,7 @@ function viewBrowse(){
   list.sort(sorters[UI.sort] || sorters.favors);
   const counts = {All: allProjects().length}; for (const c of CATS) counts[c] = allProjects().filter(p => p.cat === c).length;
   const title = UI.cat === "All" ? "All Projects" : UI.cat;
-  let html = head("Wikelo Emporium catalogue · " + WK_DATA_VERSION, title, `<span class="muted mono" style="font-size:12px">${S.active.length} active</span>${S.active.length ? `<button class="btn primary" data-nav-go="active">View manifest →</button>` : ""}`);
+  let html = head("Wikelo Emporium catalogue · " + DATA.version, title, `<span class="muted mono" style="font-size:12px">${S.active.length} active</span>${S.active.length ? `<button class="btn primary" data-nav-go="active">View manifest →</button>` : ""}`);
   html += `<div class="toolbar">
     <div class="search"><input class="inp" placeholder="Search projects, rewards or materials…  ( / )" value="${esc(UI.q)}" data-fkey="search" data-input="q" id="searchBox"></div>
     <select class="inp" data-change="sort" title="Sort">
@@ -528,7 +585,7 @@ function viewAbout(){
   const unverified = BUILTIN.filter(p => p.note && /Confirm in game/.test(p.note)).map(p => p.name);
   let html = head("System", "About the Data");
   html += `<div class="two-col"><div class="panel"><div class="panel-title">Dataset</div>
-    <div class="kv"><b>Game patch</b><span>Star Citizen Alpha ${WK_DATA_VERSION}</span><b>Compiled</b><span>${WK_DATA_DATE}</span><b>Projects</b><span>${BUILTIN.length} built-in · ${S.custom.length} custom</span></div>
+    <div class="kv"><b>Game data</b><span>${DATA.game ? "Your game files · " + esc(DATA.version) : "Star Citizen Alpha " + DATA.version}</span><b>Compiled</b><span>${DATA.date}</span><b>Projects</b><span>${BUILTIN.length} built-in · ${S.custom.length} custom</span></div>
     <p class="hint mt">The list follows the Star Citizen Wiki's Wikelo contract tables. The 4.10.3 patch notes list no changes to Wikelo contracts, only a fix for an accept-contract bug. The fabricator recipes for both Metamaterial Tests come from 4.10.3-LIVE data.</p>
     <p class="hint"><b>Double-check in game:</b> ${unverified.map(esc).join(", ")} appear in 4.10.2 guides but not in the wiki's current table. Wikelo's catalogue changes between patches, so if a contract card disagrees with this list, the card wins. Add or override projects under <b>Custom Projects</b>.</p>
     <p class="hint">Emporium stations: Dasi (near Hurston), Selo (near Yela), Kinga (near microTech). Deliveries go in the freight elevator of the station where you accepted the contract.</p>
@@ -661,6 +718,7 @@ async function doImport(mode){
 async function init(){
   main = App.main;
   const text = await loadInitial();
+  loadGame().then(ok => ok ? afterGame() : (reindex(), App.cur?.id === "wikelo" && App.queueRender()));
   if (text){ const parsed = parseSave(text); S = bindInv({active:parsed.active, completed:parsed.completed, custom:parsed.custom});
     /* first run with the shared inventory: bring the save file's materials over once */
     if (!Inv.flags.wikeloImported){ Inv.replaceTagged(TAG, rowsOf(parsed.inv)); Inv.flags.wikeloImported = true; App.saveSettings(); } }
@@ -684,11 +742,15 @@ App.register({
   id: "wikelo", name: "Wikelo Tracker", tagline: "Emporium projects", icon: "◆", theme: "wikelo", rgb: "41,211,255",
   desc: "Track Wikelo projects, the materials they need and where you stored them.",
   ui: UI, init, flush, onSync, nav: NAV, onNav, current: () => UI.view === "browse" && UI.cat !== "All" ? "cat:" + UI.cat : UI.view,
-  render: () => { const V = {active:viewActive, browse:viewBrowse, inventory:viewInventory, storage:viewStorage, completed:viewCompleted, custom:viewCustom, transfer:viewTransfer, about:viewAbout}[UI.view] || viewActive; return V(); },
+  render: () => {
+    if (gameState === "pending" && UI.view !== "transfer") return UIx.loading("Reading Wikelo's contracts from your game files…");
+    const V = {active:viewActive, browse:viewBrowse, inventory:viewInventory, storage:viewStorage, completed:viewCompleted, custom:viewCustom, transfer:viewTransfer, about:viewAbout}[UI.view] || viewActive;
+    const note = App.desktop && !DATA.game ? `<div class="note-box warn" style="margin-bottom:12px">Showing the built-in 4.10.3 list: your game files couldn't be read. Check Systems → Game folder.</div>` : "";
+    return note + V(); },
   after: () => { Inv.loadLocations(); },
   onClick, onChange, onInput, onKey, focusSearch,
   badge: () => S.active.length ? S.active.length + " active" : "",
-  sideFoot: () => `DATA ${WK_DATA_VERSION} · ${WK_DATA_DATE}<br>Press <kbd>/</kbd> to search`,
+  sideFoot: () => (gameState === "pending" ? "READING GAME FILES…" : DATA.game ? `DATA ${esc(DATA.version)} · GAME FILES` : `BUILT-IN ${esc(DATA.version)}`) + `<br>Press <kbd>/</kbd> to search`,
 });
 
 })();

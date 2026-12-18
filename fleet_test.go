@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -103,5 +104,16 @@ func TestNormAddr(t *testing.T) {
 		if got, _ := normAddr(in); got != want {
 			t.Errorf("%q → %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestFriendlyNetErrUnreachable(t *testing.T) {
+	v6 := errors.New(`Post "https://[2600:1700:944c:e010::14]:47650/fleet/join": dial tcp [2600:1700:944c:e010::14]:47650: connectex: A socket operation was attempted to an unreachable network.`)
+	if got := friendlyNetErr(v6); !strings.Contains(got, "no IPv6 internet connection") {
+		t.Fatalf("IPv6 unreachable: %q", got)
+	}
+	v4 := errors.New(`dial tcp 203.0.113.7:47650: connect: network is unreachable`)
+	if got := friendlyNetErr(v4); !strings.Contains(got, "no route to that address") {
+		t.Fatalf("IPv4 unreachable: %q", got)
 	}
 }

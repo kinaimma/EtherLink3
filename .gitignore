@@ -1,3 +1,11 @@
 dist/
 *.tmp
 *.exe
+# transfer tars, build leftovers, local settings and exports never go in git
+_incoming/
+*.exe~
+ether-link-settings.json
+interlink-portable-settings.json
+exports/
+credits-art*
+/m3d/

@@ -56,6 +56,56 @@ type lootStore struct {
 	data   *lootData
 	source string
 	err    error
+	game   *gameFiles // Ether Link 3: the index is built from the player's game files and cached per build
+	gmu    sync.Mutex
+	gkey   string
+	gdata  *lootData
+}
+
+func parseLoot(raw []byte) (*lootData, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(zr)
+	if err != nil {
+		return nil, err
+	}
+	var d lootData
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// current: the loot index to answer from. The game's own (built in the background the first time, then cached per
+// game build) when the game files can be read; building=true while that runs; the built-in 4.10.3 copy otherwise.
+func (l *lootStore) current() (d *lootData, src string, building bool, err error) {
+	if l.game != nil {
+		if key := l.game.cacheKey(); key != "" {
+			l.gmu.Lock()
+			if l.gkey == key && l.gdata != nil {
+				d := l.gdata
+				l.gmu.Unlock()
+				return d, "game files", false, nil
+			}
+			l.gmu.Unlock()
+			b, ok, bld := l.game.dataSet("loot")
+			if ok {
+				if gd, err := parseLoot(b); err == nil {
+					l.gmu.Lock()
+					l.gkey, l.gdata = key, gd
+					l.gmu.Unlock()
+					return gd, "game files", false, nil
+				}
+			}
+			if bld {
+				return nil, "", true, nil
+			}
+		}
+	}
+	l.load()
+	return l.data, l.source, false, l.err
 }
 
 func (l *lootStore) load() {
@@ -92,14 +142,18 @@ type lootSite struct {
 
 // GET /api/loot?id=<item uuid>
 func (l *lootStore) handle(w http.ResponseWriter, r *http.Request) {
-	l.load()
-	if l.err != nil {
-		http.Error(w, "loot data unavailable: "+l.err.Error(), 500)
+	d, src, building, err := l.current()
+	if building {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, map[string]any{"building": true})
 		return
 	}
-	d := l.data
+	if err != nil {
+		http.Error(w, "loot data unavailable: "+err.Error(), 500)
+		return
+	}
 	id := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("id")))
-	out := map[string]any{"build": d.Build, "version": d.Version, "source": l.source, "sites": []lootSite{}, "total": 0, "npc": [][]any{}}
+	out := map[string]any{"build": d.Build, "version": d.Version, "source": src, "sites": []lootSite{}, "total": 0, "npc": [][]any{}}
 	if it, ok := d.Items[id]; ok {
 		sites := make([]lootSite, 0, len(it.S))
 		for _, row := range it.S {
@@ -163,13 +217,17 @@ type nearSite struct {
 // GET /api/loot/near?body=<Game.log body or a picked planet/moon>&place=<site name>&system=<system>
 // GET /api/loot/near?list=1 — the planets, moons and named sites that have loot, for the picker
 func (l *lootStore) handleNear(w http.ResponseWriter, r *http.Request) {
-	l.load()
+	d, _, building, err := l.current()
 	w.Header().Set("Content-Type", "application/json")
-	if l.err != nil {
-		http.Error(w, "loot data unavailable: "+l.err.Error(), 500)
+	if building {
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{"building": true})
 		return
 	}
-	d := l.data
+	if err != nil {
+		http.Error(w, "loot data unavailable: "+err.Error(), 500)
+		return
+	}
 	if d.Near == nil || len(d.Near.Loc) != len(d.Locations) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": "This loot data has no nearby index; rebuild it with loot_near.py."})
 		return

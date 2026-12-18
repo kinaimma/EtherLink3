@@ -17,7 +17,7 @@ func appDataDir() string {
 	if err != nil {
 		d = os.TempDir()
 	}
-	d = filepath.Join(d, "SCEtherLink")
+	d = filepath.Join(d, appDataName)
 	_ = os.MkdirAll(d, 0o755)
 	return d
 }
@@ -44,3 +44,5 @@ func fatal(err error) {
 	fmt.Fprintln(os.Stderr, "SC Ether Link couldn't start:", err)
 	os.Exit(1)
 }
+
+func hideWindow(cmd *exec.Cmd) {}
