@@ -20,7 +20,7 @@ const TAG = Object.fromEntries(TAGS.map(t => [t[0], t]));
 
 function init(){
   cfg = App.sec("fleet");
-  cfg.share = Object.assign({loc: true, vitals: true, ship: true}, cfg.share || {});
+  cfg.share = Object.assign({loc: true, vitals: true, ship: true, read: true}, cfg.share || {});
   cfg.port = +cfg.port || 47650; cfg.tag ||= "ready";
   if (App.desktop) setTimeout(loop, 1500);
 }
@@ -50,7 +50,7 @@ function myStatus(){
     const tid = vs ? packId(vs.class_name) : "";
     const id = tid || cfg.ship || "";
     if (vs || id){
-      out.ship = {id, name: vs?.name || (id ? shipName(id) : ""), cls: vs?.class_name || "", role: ast.crew_role || "", seat: ast.seat_name || ""};
+      out.ship = {id, name: vs ? Names.ship(vs.name || vs.class_name) : (id ? shipName(id) : ""), cls: vs?.class_name || "", role: ast.crew_role || "", seat: ast.seat_name || ""};
       if (vs){ if (vs.health != null) out.ship.hull = Math.max(0, Math.min(1, +vs.health > 1 ? +vs.health / 100 : +vs.health));
         if (vs.shields){ out.ship.shield = vs.shields.level != null ? Math.max(0, Math.min(1, +vs.shields.level > 1 ? +vs.shields.level / 100 : +vs.shields.level)) : null;
           if (Array.isArray(vs.shields.faces)) out.ship.faces = vs.shields.faces.slice(0, 8).map(x => Math.max(0, Math.min(1, +x > 1 ? +x / 100 : +x))); }
@@ -66,7 +66,33 @@ function myStatus(){
       qt: s.qtTarget && (s.qtSelectedAt || 0) > (s.qtArrivedAt || 0) && Date.now() - s.qtSelectedAt < 600000 ? s.qtTarget : "",
       hier: hier.map(h => h.display_name || h.id).filter(Boolean).slice(-4)};
   }
+  const tele = teleSnap(fr); if (tele) out.tele = tele;
   return out;
+}
+/* Your Interlink readouts for your crew (KinaImma 2026-12-03: fleets are invite-only, so friends see each other's pages,
+   read-only). Only what the share boxes allow: vitals and environment with Vitals, the vehicle and weapons with Ship,
+   the game's location with Location. Never your aUEC (removed here and again by the host) and never your event log
+   (it isn't in the telemetry). Numbers are rounded to 4 digits so it stays small (the fleet caps a status at 16 KB). */
+function teleSnap(fr){
+  if (!fr || !cfg.share.read) return null;
+  const a = fr.actor || {}, o = {}, act = {};
+  if (cfg.share.vitals){ if (a.vitals) act.vitals = a.vitals; if (a.environment) act.environment = a.environment; }
+  if (a.state){ const s = Object.assign({}, a.state); delete s.uec_balance; if (!cfg.share.loc) delete s.location; act.state = s; }
+  if (Object.keys(act).length) o.actor = act;
+  if (cfg.share.ship){ if (fr.vehicle) o.vehicle = fr.vehicle; if (fr.weapons) o.weapons = fr.weapons; }
+  if (fr.game?.debug) o.game = {debug: {fps: fr.game.debug.fps, network: fr.game.debug.network}};
+  const json = x => JSON.stringify(x, (k, v) => /uec|balance/i.test(k) ? undefined : typeof v === "number" && !Number.isInteger(v) ? +v.toPrecision(4) : v);
+  let j = json(o);
+  if (j.length > 12000 && o.weapons?.weapons){ o.weapons = Object.assign({}, o.weapons, {weapons: o.weapons.weapons.slice(0, 8)}); j = json(o); }
+  if (j.length > 12000 && o.actor?.environment){ delete o.actor.environment; j = json(o); }
+  return j.length > 12000 ? null : JSON.parse(j);
+}
+/* the party, for Interlink: every member with their status (the demo wing when you're not in a fleet) */
+function party(){
+  const s = F.snap?.mode ? F.snap : demoOn() ? demoSnap() : null; if (!s) return null;
+  const fl = s.fleet || {};
+  return {demo: s.mode === "demo", you: fl.you || "", now: fl.now || Date.now(),
+    list: listOf(s).map(({m, st, state}) => ({id: m.id, name: m.name, host: !!m.host, you: m.id === fl.you, seen: m.seen, state, st, tag: st.tag || "ready"}))};
 }
 const myName = () => (cfg.name || F.gl?.state?.handle || "").trim() || "Pilot";
 
@@ -145,9 +171,10 @@ function demoSnap(){
 }
 function shareH(){
   return `<div class="panel fl-share"><div class="lbl">What you share</div>
-    ${[["loc", "Location", "System, planet or station, quantum target"], ["vitals", "Vitals", "Health, oxygen (telemetry)"], ["ship", "Ship", "Ship, hull, shields, crew role"]].map(([k, l, d]) =>
+    ${[["loc", "Location", "System, planet or station, quantum target"], ["vitals", "Vitals", "Health, oxygen (telemetry)"], ["ship", "Ship", "Ship, hull, shields, crew role"],
+      ["read", "Readouts", "Your Interlink pages for your crew, read-only (within what's ticked above)"]].map(([k, l, d]) =>
       `<label class="fl-chk"><input type="checkbox" data-flshare="${k}" ${cfg.share[k] ? "checked" : ""}><span><b>${l}</b><i>${d}</i></span></label>`).join("")}
-    <p class="hint">Your aUEC balance is never sent. Others see only what's ticked.</p></div>`;
+    <p class="hint">Your aUEC balance and event log are never sent. Others see only what's ticked.</p></div>`;
 }
 function meH(){
   const L = ships();
@@ -249,7 +276,7 @@ function rosterRow(m, st, state, now, you, host){
   const bar = (v, cls) => v == null ? "" : `<div class="fl-bar ${cls}"><i style="width:${Math.round(v * 100)}%"></i></div>`;
   return `<div class="panel fl-m st-${state} ${UI.focus === m.id ? "on" : ""}" data-flfocus="${esc(m.id)}">
     <div class="fl-mh"><b>${esc(m.name)}</b>${m.host ? `<span class="fl-badge">HOST</span>` : ""}${m.id === you ? `<span class="fl-badge you">YOU</span>` : ""}<span class="fl-st" style="--c:${t[2]}">${t[1]}</span></div>
-    <div class="fl-ml">${sh?.name || sh?.id ? `<span class="fl-ship">${esc(sh.name || shipName(sh.id))}</span>${sh.role ? ` · ${esc(String(sh.role).replace(/^ACTOR_CREW_ROLE_/, "").toLowerCase())}` : ""}` : st.onFoot ? "On foot" : `<span class="muted">No ship shared</span>`}</div>
+    <div class="fl-ml">${sh?.name || sh?.id ? `<span class="fl-ship">${esc(Names.ship(sh.name || sh.cls) || shipName(sh.id))}</span>${sh.role ? ` · ${esc(String(sh.role).replace(/^ACTOR_CREW_ROLE_/, "").toLowerCase())}` : ""}` : st.onFoot ? "On foot" : `<span class="muted">No ship shared</span>`}</div>
     <div class="fl-ml muted">${esc(locText(state === "lost" && !st.loc ? null : st))}</div>
     ${st.note ? `<div class="fl-note">“${esc(st.note)}”</div>` : ""}
     <div class="fl-bars">${sh?.hull != null ? `<span>Hull</span>${bar(sh.hull, "hull")}<em>${pct(sh.hull)}</em>` : ""}${sh?.shield != null ? `<span>Shield</span>${bar(sh.shield, "shd")}<em>${pct(sh.shield)}</em>` : ""}${vit?.health != null ? `<span>Health</span>${bar(vit.health, "hp")}<em>${pct(vit.health)}</em>` : ""}</div>
@@ -283,7 +310,7 @@ async function mount(list){
     const pk = (key.startsWith("s:") ? "s:" + (sh.cls || sh.id || sh.name) + "|" : "p:") + xs.map(x => x.m.name).sort().join(",");
     F.pinOf[key] = pk;
     return {key, pin: cfg.pins[pk] || null, ship: key.startsWith("s:") ? (sh.id || "") : "", state: worst, hull: sh?.hull ?? null, shield: sh?.shield ?? null, faces: sh?.faces || [],
-      label: esc(xs.map(x => x.m.name).join(", ")), sub: esc(key.startsWith("s:") ? (sh.name || shipName(sh.id)) : locText(lead.st).split(" · ")[0] || "On foot")}; });
+      label: esc(xs.map(x => x.m.name).join(", ")), sub: esc(key.startsWith("s:") ? (Names.ship(sh.name || sh.cls) || shipName(sh.id)) : locText(lead.st).split(" · ")[0] || "On foot")}; });
   F.viewer.setSlots(slots);
 }
 const slotKeyOf = id => F.slotOf?.[id] || id;
@@ -356,6 +383,6 @@ App.register({
   leave: () => { drop(); App.byId.telemetry?.hideDeck("fleet"); },
   onClick, onInput, onChange,
   sideFoot: () => F.snap?.mode ? `LINK · ${F.snap.mode === "host" ? "HOSTING" : String(F.snap.state || "").toUpperCase()}` : "LINK · OFFLINE",
-  positions,
+  positions, party, TAG: () => TAG,
 });
 })();

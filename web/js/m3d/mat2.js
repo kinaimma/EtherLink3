@@ -9,12 +9,18 @@ function tex(THREE, B, file, srgb, repeat){
   if (!file) return Promise.resolve(null);
   const key = file + (srgb ? "|s" : "") + (repeat ? "|r" : "");
   const url = window.M3D_TEX ? window.M3D_TEX(file) : `${B}/tex/${file}`;   // the app's viewer serves its own (WebP) copies
-  return cache[key] ||= new Promise(res => new THREE.TextureLoader().load(url, t => {
+  const done = (t, res) => {
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.flipY = false; t.anisotropy = 8;
     if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     res(t);
-  }, undefined, () => res(null)));
+  };
+  /* pictures are decoded off the main thread (ImageBitmap), so a ship's hundreds of textures don't freeze the app (2.4.0 fix);
+     the plain loader stays as the fallback */
+  if (typeof createImageBitmap === "function" && THREE.ImageBitmapLoader)
+    return cache[key] ||= new Promise(res => { const L = new THREE.ImageBitmapLoader(); L.setOptions({imageOrientation: "none", premultiplyAlpha: "none", colorSpaceConversion: "none"});
+      L.load(url, bmp => { const t = new THREE.Texture(bmp); t.needsUpdate = true; done(t, res); }, undefined, () => res(null)); });
+  return cache[key] ||= new Promise(res => new THREE.TextureLoader().load(url, t => done(t, res), undefined, () => res(null)));
 }
 const v3 = s => (s || "1,1,1").split(",").map(Number);
 const lin = c => c.map(x => Math.pow(x / 255, 2.2));

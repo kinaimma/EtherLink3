@@ -169,3 +169,56 @@ func TestHaulingCargo(t *testing.T) {
 		t.Fatalf("got %+v / %q", g, s.Contracts[0].Title)
 	}
 }
+
+// 2.4.0 bug (KinaImma, 2026-12-03): the station stuck after flying off to a moon or stopping in space.
+func TestLeaveStationAndMoon(t *testing.T) {
+	var st glState
+	for _, l := range []string{
+		`<2026-12-04T02:14:47.909Z> [Notice] <SHUDEvent_OnNotification> Added notification "Entered Hurston Dynamics Jurisdiction: " [2] to queue.`,
+		`<2026-12-04T02:14:48.213Z> [Notice] <RequestLocationInventory> Player[x] requested inventory for Location[RR_HUR_LEO] [Team_CoreGameplayFeatures][Inventory]`,
+		`<2026-12-04T02:22:51.882Z> [Notice] <SHUDEvent_OnNotification> Added notification "Entering Armistice Zone - Combat Prohibited: " [4] to queue.`,
+		`<2026-12-04T02:23:03.955Z> [Notice] <SHUDEvent_OnNotification> Added notification "Leaving Armistice Zone - Caution Advised: " [5] to queue.`,
+		`<2026-12-04T02:24:33.540Z> [Notice] <SHUDEvent_OnNotification> Added notification "Entering Armistice Zone - Combat Prohibited: " [8] to queue.`,
+	} {
+		st.apply(l)
+	}
+	if st.Body != "Everus Harbor (Hurston)" {
+		t.Fatalf("back in the hangar: want Everus, got %q", st.Body)
+	}
+	st.apply(`<2026-12-04T02:25:38.596Z> [Notice] <SHUDEvent_OnNotification> Added notification "Leaving Armistice Zone - Caution Advised: " [9] to queue.`)
+	if st.Body != "Everus Harbor (Hurston)" {
+		t.Fatalf("still in the hangar until Landing changes: got %q", st.Body)
+	}
+	st.apply(`<2026-12-04T02:25:39.080Z> [Notice] <Update Inventory Location> Player [x] is changing location. Landing [308639451] -> [0]. Location [308639451] -> [1902223495]. Pending [0] [Team_CoreGameplayFeatures][Inventory]`)
+	if st.Body != "Hurston" || st.BodyType != "planet" {
+		t.Fatalf("flew off: want Hurston planet, got %q %q", st.Body, st.BodyType)
+	}
+	st.apply(`<2026-12-04T02:33:42.174Z>   planet cells:    0 [16384] meshes:    0 [ 2048] name: OOC_Stanton_1b_Aberdeen`)
+	st.apply(`<2026-12-04T02:33:42.174Z>   planet cells:    0 [16384] meshes:    0 [ 2048] name: OOC_Stanton_1_Hurston`)
+	if st.Body != "Aberdeen" || st.BodyType != "moon" {
+		t.Fatalf("at Aberdeen: got %q %q", st.Body, st.BodyType)
+	}
+	st.apply(`<2026-12-04T02:43:42.174Z>   planet cells:    0 [    0] meshes:    0 [    0] name: OOC_Stanton_1b_Aberdeen`)
+	if st.Body != "Hurston" {
+		t.Fatalf("left Aberdeen: got %q", st.Body)
+	}
+}
+
+// In 4.10 the hangar is outside the armistice zone: walking into it or sitting in your ship there
+// must not move you off the station (2.4.1 bug: HUR-L4 became "Stanton" after using the M80).
+func TestHangarKeepsStation(t *testing.T) {
+	var st glState
+	for _, l := range []string{
+		`<2026-12-04T02:35:59.929Z> [Notice] <Update Inventory Location> Player [x] is changing location. Landing [308639451] -> [4243852663]. Location [3141311038] -> [4243852663]. Pending [0] [Team_CoreGameplayFeatures][Inventory]`,
+		`<2026-12-04T02:35:59.930Z> [Notice] <RequestLocationInventory> Player[x] requested inventory for Location[RR_HUR_L4] [Team_CoreGameplayFeatures][Inventory]`,
+		`<2026-12-04T02:35:59.942Z> [Notice] <SHUDEvent_OnNotification> Added notification "Entering Armistice Zone - Combat Prohibited: " [10] to queue.`,
+		`<2026-12-04T02:37:06.023Z> [Notice] <SHUDEvent_OnNotification> Added notification "Leaving Armistice Zone - Caution Advised: " [12] to queue.`,
+		`<2026-12-04T02:37:18.413Z> [Notice] <Vehicle Control Flow> CVehicleMovementBase::ClearDriver: Local client node [1] releasing control token for 'ORIG_m80_968413398585' [968413398585] [Team_CGP4][Vehicle]`,
+		`<2026-12-04T03:23:49.173Z> [Notice] <SHUDEvent_OnNotification> Added notification "Entering Armistice Zone - Combat Prohibited: " [18] to queue.`,
+	} {
+		st.apply(l)
+	}
+	if st.BodyType != "lagrange" && st.BodyType != "station" || !strings.Contains(st.Body, "L4") {
+		t.Fatalf("after the hangar: want HUR-L4, got %q %q", st.Body, st.BodyType)
+	}
+}

@@ -497,3 +497,42 @@ const Warm = {
 };
 addEventListener("el-booted", () => setTimeout(() => Warm.all(), 2500));
 setTimeout(() => Warm.all(), 20000);   // no boot screen (pop-outs, boot off): start anyway
+
+/* Readable names for what the game's telemetry calls by class (2.4.0 fix, KinaImma 2026-12-03): "ORIG_m80_968413398585"
+   → "M80" by Origin Jumpworks, "ESPR_BallisticCannon_S5" → the weapon's real name. Order: our ship pack's names, the Wiki
+   lists the app already loads (Shipyard ships, Armory ship weapons), then the class name tidied up. */
+const Names = {
+  MAKERS: {AEGS: "Aegis Dynamics", ANVL: "Anvil Aerospace", ARGO: "Argo Astronautics", BANU: "Banu", CNOU: "Consolidated Outland",
+    CRUS: "Crusader Industries", DRAK: "Drake Interplanetary", ESPR: "Esperia", GAMA: "Gatac Manufacture", GRIN: "Greycat Industrial",
+    KRIG: "Kruger Intergalactic", MISC: "MISC", MRAI: "Mirai", ORIG: "Origin Jumpworks", RSI: "Roberts Space Industries",
+    TMBL: "Tumbril", VNCL: "Vanduul", XIAN: "Aopoa", XNAA: "Aopoa", BEHR: "Behring", KLWE: "Klaus & Werner", GATS: "Gallenson Tactical",
+    AMRS: "Amon & Reese", HRST: "Hurston Dynamics", JOKR: "Joker Engineering", KBAR: "KnightBridge Arms", MXOX: "MaxOx", NOVP: "NovaPew",
+    PRAR: "Preacher Armaments", TOAG: "Talon", APAR: "Apocalypse Arms", WEIS: "Wei-Tek", FSKI: "FireStorm Kinetics", TALN: "Talon"},
+  pack: null, asked: false,
+  cls: s => String(s || "").replace(/_\d{6,}$/, ""),
+  isClass: s => /_/.test(String(s || "")) && !/\s/.test(String(s || "")),
+  maker(cls){ return this.MAKERS[this.cls(cls).split("_")[0].toUpperCase()] || ""; },
+  packList(){
+    if (!this.pack && !this.asked && App.desktop){ this.asked = true;
+      fetch(`/api/m3d?t=${encodeURIComponent(App.token)}&n=${encodeURIComponent("item/ships.json.gz")}`).then(r => r.ok ? r.json() : []).then(L => { this.pack = L || []; }).catch(() => { this.pack = []; }); }
+    return this.pack || [];
+  },
+  tidy(c){   // ORIG_m80 → M80, AEGS_Avenger_Titan → Avenger Titan, ESPR_BallisticCannon_S5 → Ballistic Cannon S5
+    const p = this.cls(c).split("_"); if (p.length > 1 && this.MAKERS[p[0].toUpperCase()]) p.shift();
+    return p.map(w => w.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^([a-z])/, m => m.toUpperCase())).join(" ").replace(/\bMk(\d)\b/g, "Mk $1").trim();
+  },
+  ship(raw){
+    if (!raw) return "";
+    if (!this.isClass(raw)) return String(raw);
+    const c = this.cls(raw).toLowerCase(); let best = null;
+    for (const s of this.packList()){ const k = s.id.toLowerCase(); if ((c === k || c.startsWith(k + "_")) && (!best || k.length > best.id.length)) best = s; }
+    if (best) return best.name;
+    const w = App.byId.shipyard?.nameOf?.(c); if (w) return w;
+    return this.tidy(raw);
+  },
+  weapon(raw){
+    if (!raw) return "";
+    if (!this.isClass(raw)) return String(raw);
+    return App.byId.armory?.weaponName?.(this.cls(raw)) || this.tidy(raw);
+  },
+};

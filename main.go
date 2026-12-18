@@ -31,7 +31,7 @@ var webFS embed.FS
 
 const (
 	appID            = "ether-link-1"
-	appVersion       = "2.4.0"
+	appVersion       = "2.4.1"
 	preferredPort    = 47321
 	saveFileName     = "wikelo-tracker-save.md"
 	settingsFileName = "ether-link-settings.json"

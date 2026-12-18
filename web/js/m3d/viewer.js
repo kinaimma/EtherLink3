@@ -45,8 +45,37 @@ async function parseMesh(buf){
   const idx = nv < 65536 ? new Uint16Array(buf.slice(o, o + ni * 2)) : new Uint32Array(buf.slice(o, o + ni * 4));
   return {nv, ni, lo, hi, q, uvh, col, idx};
 }
+/* meshes are decoded in two background workers (meshworker.js), so loading a big ship no longer freezes the app;
+   if workers can't start, the old main-thread path below still works */
+const MW = {pool: null, seq: 0, wait: new Map(), rr: 0};
+function workers(){
+  if (MW.pool !== null) return MW.pool;
+  try {
+    MW.pool = [0, 1].map(() => { const w = new Worker(new URL("./meshworker.js", import.meta.url), {type: "module"});
+      w.onmessage = e => { const p = MW.wait.get(e.data.id); if (p){ MW.wait.delete(e.data.id); p(e.data); } };
+      w.onerror = () => { for (const [k, p] of MW.wait) p({err: "worker"}); MW.wait.clear(); MW.pool = []; };
+      return w; });
+  } catch(e){ MW.pool = []; }
+  return MW.pool;
+}
+function meshInWorker(name){
+  const P = workers(); if (!P.length) return Promise.resolve(null);
+  const id = ++MW.seq, w = P[MW.rr++ % P.length];
+  return new Promise(res => { MW.wait.set(id, res); w.postMessage({id, url: new URL(url(`mesh/${name}.m3d.gz`), location.href).href}); })
+    .then(d => { if (d.err) return d.err === "worker" ? undefined : null;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(d.pos, 3)); g.setAttribute("normal", new THREE.BufferAttribute(d.nrm, 3));
+      g.setAttribute("uv", new THREE.BufferAttribute(d.uv, 2));
+      if (d.col) g.setAttribute("color", new THREE.BufferAttribute(d.col, 4, true));
+      g.setIndex(new THREE.BufferAttribute(d.idx, 1)); g.computeBoundingSphere();
+      return g; });
+}
 function getMesh(name){
-  if (!MESH.has(name)) MESH.set(name, fetch(url(`mesh/${name}.m3d.gz`)).then(r => r.ok ? r.arrayBuffer() : null).then(async buf => {
+  if (!MESH.has(name)) MESH.set(name, meshInWorker(name).then(g => g !== undefined && workers().length ? g : getMeshMain(name)));
+  return MESH.get(name);
+}
+function getMeshMain(name){
+  return fetch(url(`mesh/${name}.m3d.gz`)).then(r => r.ok ? r.arrayBuffer() : null).then(async buf => {
     if (!buf) return null;
     const {nv, lo, hi, q, uvh, col, idx} = await parseMesh(buf);
     const pos = new Float32Array(nv * 3);
@@ -57,8 +86,7 @@ function getMesh(name){
     if (col) g.setAttribute("color", new THREE.BufferAttribute(col, 4, true));
     g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
     return g;
-  }).catch(() => null));
-  return MESH.get(name);
+  }).catch(() => null);
 }
 
 export async function createViewer(host, opts = {}){
@@ -737,6 +765,7 @@ export async function createShipViewer(host, id, opts = {}){
   const ro = new ResizeObserver(resize); ro.observe(host); resize(); setView(opts.view || "34");
   renderer.domElement.addEventListener("pointerdown", () => host.classList.add("touched"), {once: true});
   controls.addEventListener("change", () => { dirty = true; });
+  if (renderer.extensions.has("KHR_parallel_shader_compile")) try { await renderer.compileAsync(scene, camera); } catch(e){}   // shaders compile in the background where the GPU driver can (no first-frame freeze)
   let lastT = 0;
   (function loop(t = 0){ if (!alive) return; requestAnimationFrame(loop);
     const anim = (holoMode !== "solid" || marks.some(k => k.ring)) && t - lastT > 33;     // hologram shimmer and pulsing rings at ~30 fps

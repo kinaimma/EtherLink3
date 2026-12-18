@@ -224,6 +224,7 @@ async function loadShip(force){
     // A weapon with required_tags only fits one vehicle (the Slayer needs the Nova tank's "TMBL_Nova" tag).
     // If any copy is locked and none is sold, the weapon counts as locked.
     const by = new Map(), lockOf = new Map();
+    SH.byCls = new Map(); for (const it of all) if (it.class_name && it.name && !/<=|placeholder/i.test(it.name)) SH.byCls.set(String(it.class_name).toLowerCase(), it.name);
     SH.all = new Map(); for (const it of all){ const w = normShip(it); if (w && it.uuid) SH.all.set(String(it.uuid).toLowerCase(), w); }   // every copy, for the 3D viewer
     for (const w of all.map(normShip).filter(Boolean)){
       const key = w.name.toLowerCase() + "|" + w.size, o = by.get(key);
@@ -629,6 +630,7 @@ function onChange(e){
 
 App.register({
   prefetch: () => Promise.all([load(), loadShip()]),
+  weaponName: cls => SH.byCls?.get(String(cls).toLowerCase()) || "",
   id: "armory", name: "Armory", tagline: "Weapon rankings", icon: "⦿", theme: "armory", rgb: "181,232,83",
   desc: "Top FPS and ship weapons by DPS and alpha, by size, range and fight length; click one to see where to buy it.",
   ui: UI, init,

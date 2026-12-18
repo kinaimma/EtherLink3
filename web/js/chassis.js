@@ -56,7 +56,7 @@
   const MAXT = 7;
   const saveT = () => { try { localStorage.setItem("el.tasks", JSON.stringify(tasks)); localStorage.setItem("el.taskUse", JSON.stringify(use)); } catch(e){} };
   let leaving = null, arriving = null, animT = 0;
-  function drawTasks(){
+  function drawTasks(noFit){
     const cur = App.cur?.id, box = task.querySelector(".tk-apps");
     task.querySelector(".tk-pin").innerHTML = PIN.filter(id => App.byId[id]).map(id => { const f = App.byId[id];
       return `<button class="tk pin ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span></button>`; }).join("");
@@ -64,7 +64,21 @@
     box.innerHTML = list.filter(id => App.byId[id] && !PIN.includes(id)).map(id => { const f = App.byId[id];
       const cls = leaving && id === leaving.id ? " tk-out" : id === arriving && !leaving ? " tk-in" : "";
       return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span>${id === cur ? "" : `<i class="tk-x" data-tkx="${id}" title="Close">✕</i>`}</button>`; }).join("");
+    if (!noFit){ requestAnimationFrame(fit); if (arriving) setTimeout(fit, 500); }
   }
+  /* never squeeze names: while any app's name is cut off, the app used longest ago leaves (KinaImma 2026-12-03) */
+  function fit(){
+    if (leaving) return;
+    const cur = tid(App.cur?.id || ""), box = task.querySelector(".tk-apps");
+    for (let guard = 0; guard < 8; guard++){
+      const cut = [...box.querySelectorAll(".tk:not(.tk-in):not(.tk-out) .tk-nm")].some(n => n.scrollWidth > n.clientWidth + 1);
+      if (!cut || tasks.length <= 1) return;
+      let old = null; for (const t of tasks) if (t !== cur && (!old || (use[t] || 0) < (use[old] || 0))) old = t;
+      if (!old) return;
+      tasks = tasks.filter(t => t !== old); delete use[old]; saveT(); drawTasks(true);
+    }
+  }
+  addEventListener("resize", () => { clearTimeout(fit._t); fit._t = setTimeout(fit, 150); });
   task.querySelector(".tk-pin").addEventListener("click", e => { const t = e.target.closest("[data-tk]"); if (t) App.switchTo(t.dataset.tk); });
   task.querySelector(".tk-apps").addEventListener("click", e => {
     const x = e.target.closest("[data-tkx]"); if (x){ e.stopPropagation(); tasks = tasks.filter(t => t !== x.dataset.tkx); saveT(); return drawTasks(); }

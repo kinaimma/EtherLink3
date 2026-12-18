@@ -488,3 +488,54 @@ body.dk-on .topbar,body.dk-on .layout,body.dk-on .drawer,body.dk-on .player{visi
   .dk-auto{padding:0 8px}
   .dk-ib{width:30px}
 }
+
+/* ---------- crew readouts (KinaImma 2026-12-03): whose pages, read-only, and the Party tab ---------- */
+.dk-who{position:relative;display:none;margin-left:8px;align-self:center}
+.dk-who.on{display:block}
+.dk-whob{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;cursor:pointer;color:var(--c2);font:600 11px var(--font);letter-spacing:.18em;
+  background:rgba(var(--c-rgb),.06);border:1px solid rgba(var(--c-rgb),.3);border-radius:3px}
+.dk-whob i{width:7px;height:7px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}
+.dk-whob em{font-style:normal;opacity:.7;transition:transform .2s}
+.dk-who.open .dk-whob em{transform:rotate(180deg)}
+.dk-who[data-st="crew"] .dk-whob{color:#fff;border-color:var(--amb);background:rgba(var(--amb-rgb),.12)}
+.dk-who[data-st="crew"] .dk-whob i{background:var(--amb);box-shadow:0 0 8px var(--amb)}
+.dk-whom{position:absolute;top:36px;left:0;z-index:30;min-width:240px;display:flex;flex-direction:column;gap:4px;padding:6px;
+  background:#040c14;backdrop-filter:blur(8px);border:1px solid rgba(var(--c-rgb),.35);border-radius:4px;box-shadow:0 12px 30px rgba(0,0,0,.6),0 0 18px rgba(var(--c-rgb),.08);
+  clip-path:inset(0 0 100% 0);opacity:0;pointer-events:none;transition:clip-path .3s cubic-bezier(.2,.8,.2,1),opacity .2s}
+.dk-who.open .dk-whom{clip-path:inset(0);opacity:1;pointer-events:auto}
+.dk-whom button{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:7px 28px 7px 10px;text-align:left;cursor:pointer;color:var(--ink);
+  background:rgba(var(--c-rgb),.03);border:1px solid transparent;border-radius:3px;font:inherit}
+.dk-whom button:hover{border-color:rgba(var(--c-rgb),.4);background:rgba(var(--c-rgb),.1)}
+.dk-whom button.on{border-color:var(--c);background:rgba(var(--c-rgb),.14)}
+.dk-whom b{font-size:13px;letter-spacing:.04em}
+.dk-whom small{font-size:10.5px;color:var(--dim);letter-spacing:.06em}
+.dk-whom button i{position:absolute;right:10px;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;background:var(--c);box-shadow:0 0 6px var(--c)}
+/* someone else's readouts: an amber frame says so, and nothing on the page acts on their game */
+.dk.remote .dk-frame{border-color:rgba(var(--amb-rgb),.45);box-shadow:inset 0 0 0 1px rgba(0,0,0,.6),inset 0 0 60px rgba(var(--amb-rgb),.05),0 0 0 3px #01050a,0 0 0 4px rgba(var(--amb-rgb),.12),0 18px 60px rgba(0,0,0,.6)}
+.dk.remote .dk-body [data-a],.dk.remote .dk-body .dk-ctl{pointer-events:none}
+.dk.remote .dk-src[data-st] i{background:var(--amb)}
+
+.dk-party{overflow:auto}
+.dk-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;padding:4px 2px}
+.dk-pc{display:flex;flex-direction:column;gap:6px;padding:14px 16px;text-align:left;cursor:pointer;color:var(--ink);font:inherit;
+  background:linear-gradient(180deg,rgba(var(--c-rgb),.07),rgba(var(--c-rgb),.02));border:1px solid rgba(var(--c-rgb),.22);border-left:3px solid var(--c);border-radius:4px;transition:border-color .15s,background .15s}
+.dk-pc:hover{border-color:rgba(var(--c-rgb),.55);background:rgba(var(--c-rgb),.1)}
+.dk-pc.on{box-shadow:0 0 0 1px var(--amb),0 0 18px rgba(var(--amb-rgb),.15)}
+.dk-ph{display:flex;align-items:center;gap:8px}
+.dk-ph b{font-size:16px;letter-spacing:.04em}
+.dk-ph em{font:600 9px var(--font);font-style:normal;letter-spacing:.16em;padding:2px 6px;border-radius:2px;background:rgba(var(--c-rgb),.14);color:var(--c2)}
+.dk-ph em.y{background:rgba(var(--grn-rgb),.14);color:var(--grn)}
+.dk-ph span{margin-left:auto;font:600 10.5px var(--font);letter-spacing:.18em;color:var(--c)}
+.dk-pl{font-size:12.5px;color:var(--c2)}
+.dk-pl.dim{color:var(--dim)}
+.dk-pn{font-size:12px;font-style:italic;color:var(--ink)}
+.dk-prs{display:flex;flex-direction:column;gap:5px;margin-top:4px}
+.dk-pr{display:grid;grid-template-columns:96px 70px 1fr;align-items:center;gap:8px;font-size:12px}
+.dk-pr span{color:var(--dim);letter-spacing:.06em}
+.dk-pr b{font-family:var(--mono,monospace);text-align:right;color:#fff}
+.dk-pb{display:block;height:5px;background:rgba(var(--c-rgb),.1);border-radius:1px;overflow:hidden}
+.dk-pb u{display:block;height:100%;background:var(--grn);box-shadow:0 0 6px rgba(var(--grn-rgb),.7)}
+.dk-pb[data-st="warn"] u{background:var(--amb)}
+.dk-pb[data-st="crit"] u{background:var(--red)}
+.dk-pf{display:flex;justify-content:space-between;margin-top:6px;padding-top:6px;border-top:1px solid rgba(var(--c-rgb),.12);font:600 10.5px var(--font);letter-spacing:.14em;text-transform:uppercase;color:var(--c)}
+.dk-pf span{color:var(--dim)}

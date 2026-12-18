@@ -473,14 +473,27 @@ const WK = new Map();
 /* UEX names whose wiki slug differs */
 const WK_ALIAS = {"Area 18": "area18"};
 const wikiSlug = n => WK_ALIAS[n] || String(n).toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const WKP = new Map();
 function wikiPlace(name){
   if (!App.desktop) return null;
   const k = wikiSlug(name);
   if (!WK.has(k)){
     WK.set(k, null);
-    App.wiki("/api/locations/" + k).then(r => { const d = r?.data || r; WK.set(k, d && d.name ? d : false); if (UI.view === "place") App.queueRender(); }).catch(() => WK.set(k, false));
+    WKP.set(k, App.wiki("/api/locations/" + k).then(r => { const d = r?.data || r; WK.set(k, d && d.name ? d : false); if (UI.view === "place") App.queueRender(); }).catch(() => WK.set(k, false)));
   }
   return WK.get(k) || null;
+}
+/* By Location in the background (2.4.0 fix): every place card's Wiki entry and picture are fetched after the shop data,
+   a few at a time, so the page opens with its pictures already there */
+let warmedPlaces = false;
+async function warmPlaces(){
+  if (warmedPlaces || !PL.index || !App.desktop) return; warmedPlaces = true;
+  const names = PL.index.map(p => p.name), keep = [];
+  let i = 0;
+  const one = async () => { while (i < names.length){ const n = names[i++]; wikiPlace(n); await WKP.get(wikiSlug(n));
+    const im = wikiImg(WK.get(wikiSlug(n)) || null, n), u = im && (im.thumbnail_url || im.original_url);
+    if (u){ const img = new Image(); img.decoding = "async"; img.src = u; keep.push(img); await new Promise(r => { img.onload = img.onerror = r; setTimeout(r, 8000); }); } } };
+  await Promise.all([one(), one(), one()]);
 }
 /* Pictures from the places' starcitizen.tools pages, for places whose wiki API entry has none. */
 const ST = "https://media.starcitizen.tools/thumb/";
@@ -624,7 +637,7 @@ App.register({
   nav: () => [["Find"], ["search","⌕","Search"], ["material","⌬","By crafting material"], ["place","⌂","By location"], ["nearby","◎","Nearby loot"], ["ships","⬡","Ships & Vehicles"], ["saved","★","Saved Items", cfg.saved.length], ["About"], ["about","ⓘ","Data Source"]],
   onNav: key => { UI.view = key; if (key === "saved") setTimeout(loadSaved, 0); if (key === "nearby"){ clearTimeout(NL.glTimer); NL.glTimer = 0; } },
   render: () => ({search:viewSearch, material:viewMaterial, place:viewPlace, nearby:viewNearby, ships:viewShips, saved:viewSaved, about:viewAbout}[UI.view] || viewSearch)(),
-  prefetch: () => Promise.all([loadBlueprints(), loadPlaces(), loadShips()]),
+  prefetch: () => Promise.all([loadBlueprints(), loadPlaces().then(warmPlaces), loadShips()]),
   enter: () => { if (UI.view === "search" && UI.q.trim().length >= 2 && !I.results.length && !I.loading && !I.error) runSearch(1); if (UI.view === "saved") setTimeout(loadSaved, 0); },
   onClick, onInput, onChange,
   searchShips: q => { App.switchTo("items"); UI.view = "ships"; SH.q = q || ""; App.syncHistory(); App.render(); },

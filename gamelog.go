@@ -43,10 +43,13 @@ type glState struct {
 	// tunnel, so it's inferred: after leaving a jump-point station's armistice
 	// zone, a long silence in the log is the tunnel, and the "changing
 	// location" / jurisdiction lines on the far side end it.
-	JumpArmedAt     int64     `json:"jumpArmedAt"` // at a departure jump-point station
-	JumpFrom        string    `json:"jumpFrom"`
-	JumpTo          string    `json:"jumpTo"` // destination system of the armed jump point
-	LeftArmisticeAt int64     `json:"-"`
+	JumpArmedAt     int64  `json:"jumpArmedAt"` // at a departure jump-point station
+	JumpFrom        string `json:"jumpFrom"`
+	JumpTo          string `json:"jumpTo"` // destination system of the armed jump point
+	LeftArmisticeAt int64  `json:"-"`
+	leftBody        string // the station/city leftPlace just left, and its type: back in its armistice zone soon after
+	leftType        string // (hangars and elevators sit outside it) means you never really left
+	leftDemoted     string
 	TunnelEndAt     int64     `json:"-"`
 	lastAt          int64     // timestamp of the previous log line
 	jumpSeenAt      int64     // last time at the departure station (survives a cancelled guess)
@@ -113,6 +116,7 @@ var (
 	reLocation     = regexp.MustCompile(`requested inventory for Location\[([A-Za-z0-9_]+)\]`)
 	reQTSelected   = regexp.MustCompile(`has selected point ([A-Za-z0-9_\-]+) as their destination`)
 	reTerrain      = regexp.MustCompile(`<InvalidateAllTerrainCells> Planet ([A-Za-z0-9_]+) invalidated`)
+	reCells        = regexp.MustCompile(`planet cells:\s+\d+ \[\s*(\d+)\] meshes:.*name: ([A-Za-z0-9_]+)`)
 	reJPPair       = regexp.MustCompile(`^(?:LOC_)?RR_JP_([A-Z][a-z]+)([A-Z][a-z]+)`)
 	reJPStation    = regexp.MustCompile(`(?i)rs_(?:ext|entry|comm)_([a-z]+)[-_]([a-z]+)_jp`)
 	reTransition   = regexp.MustCompile(`Transitioning from zone \S+ in (\w+) to zone \S+ in (\w+)`)
@@ -253,6 +257,7 @@ func interesting(line string) bool {
 		strings.Contains(line, "Quantum Target - Local") ||
 		strings.Contains(line, "Quantum Drive Arrived") ||
 		strings.Contains(line, "<InvalidateAllTerrainCells>") ||
+		strings.Contains(line, "planet cells:") ||
 		strings.Contains(line, "<Requesting Transition>") ||
 		strings.Contains(line, "<Tunnel ") ||
 		strings.Contains(line, "is changing location") ||
@@ -379,6 +384,9 @@ func (s *glState) apply(line string) {
 	if strings.Contains(line, "is changing location") {
 		if strings.Contains(line, "] -> [0]. Location") { // flew out of the landing area
 			s.disarm(at)
+			if !s.Armistice {
+				s.leftPlace(at) // only now are you away from the station or city
+			}
 		}
 		return
 	}
@@ -413,12 +421,19 @@ func (s *glState) apply(line string) {
 		case strings.HasPrefix(text, "Entering Armistice Zone"):
 			s.cancelTunnel(at) // the arrival side ends the tunnel before this, so this is back at the station
 			s.qtArrived(at)
+			if s.leftBody != "" && at-s.LeftArmisticeAt < 3*60*1000 && s.Body == s.leftDemoted {
+				s.Body, s.BodyType = s.leftBody, s.leftType // back inside the same station or city
+				s.event(at, "Back at "+s.leftBody)
+			}
+			s.leftBody = ""
 			s.Armistice = true
 			s.event(at, "Entered armistice zone")
 		case strings.HasPrefix(text, "Leaving Armistice Zone"):
 			s.Armistice = false
 			s.LeftArmisticeAt = at
 			s.event(at, "Left armistice zone")
+			// not leftPlace here: in 4.10 your hangar is outside the armistice zone, so walking into it
+			// (or sitting in your ship there) says "Leaving" too. Flying out also changes Landing to [0].
 		case strings.HasPrefix(text, "Entered Monitored Space"):
 			t := true
 			s.Monitored = &t
@@ -531,6 +546,10 @@ func (s *glState) apply(line string) {
 		}
 		return
 	}
+	if m := reCells.FindStringSubmatch(line); m != nil {
+		s.cells(at, m[2], m[1] != "0")
+		return
+	}
 	if m := reTransition.FindStringSubmatch(line); m != nil && s.BodyType == "jumppoint" && !s.Tunnel {
 		s.Tunnel = true
 		s.TunnelAt = at
@@ -544,6 +563,69 @@ func (s *glState) apply(line string) {
 		s.Tunnel = false
 		s.event(at, "Left the jump tunnel")
 		return
+	}
+}
+
+// leftPlace: flown out of a station's or city's landing area you're no longer "at" it (2.4.0 bug: the
+// station stuck while you flew to a moon or stopped in space). A city leaves you on or over its planet,
+// an orbital station in that planet's space, a rest stop or other station in open space.
+func (s *glState) leftPlace(at int64) {
+	if s.BodyType != "station" && s.BodyType != "city" && s.BodyType != "lagrange" {
+		return
+	}
+	old := s.Body
+	s.leftBody, s.leftType = old, s.BodyType
+	planet := ""
+	if i, j := strings.LastIndex(old, "("), strings.LastIndex(old, ")"); i >= 0 && j > i {
+		planet = old[i+1 : j]
+	}
+	s.Location = ""
+	if planet != "" && s.System == "Stanton" {
+		s.Body, s.BodyType, s.Area = planet, "planet", "planetspace"
+	} else {
+		s.Body, s.BodyType, s.Area = "", "space", "deepspace"
+	}
+	s.leftDemoted = s.Body
+	if old != "" {
+		s.event(at, "Left "+old)
+	}
+}
+
+// cells reads the game's terrain-streaming report (written every 10 minutes in 4.10): the planet or moon whose
+// terrain is loaded around you. A moon wins over its planet (both are loaded near a moon); a body you were at that
+// is no longer loaded means you left it. Ignored at stations, cities and in armistice zones, like other terrain hints.
+func (s *glState) cells(at int64, name string, loaded bool) {
+	sys, body, bt, ok := placeFromName(name)
+	if !ok || body == "" || (bt != "moon" && bt != "planet") {
+		return
+	}
+	if !loaded {
+		if s.Body == body && !s.Armistice && s.BodyType != "station" && s.BodyType != "city" {
+			if bt == "moon" {
+				for k, v := range stantonMoons {
+					if v == body {
+						s.Body, s.BodyType = stantonPlanets[k[:1]], "planet"
+					}
+				}
+			} else {
+				s.Body, s.BodyType, s.Area = "", "space", "deepspace"
+			}
+			s.event(at, "Left "+body)
+		}
+		return
+	}
+	if !s.terrainFits(sys, body) {
+		return
+	}
+	if bt == "planet" && (s.Body == body || isMoonOf(s.Body, body)) {
+		return // keep the moon (or the planet you already have)
+	}
+	if s.Body != body {
+		s.event(at, "Near "+body)
+	}
+	s.setPlace(sys, body, bt)
+	if sys == "Stanton" {
+		s.Area = "planetspace"
 	}
 }
 

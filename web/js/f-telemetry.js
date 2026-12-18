@@ -28,7 +28,7 @@ async function poll(bg){
   track(T.state?.frame);
   if (!bg && Date.now() - T.glAt > 2000){ T.glAt = Date.now(); App.api("/api/gamelog").then(r => { T.gl = r; }).catch(() => {}); }
   if (bg || document.hidden) return;
-  if (App.cur?.id === "telemetry" && UI.view === "raw"){
+  if (App.cur?.id === "telemetry" && (UI.view === "raw" || UI.view === "setup")){   // setup too: Connect showed "connecting" until reopened
     const s = T.state || {}, key = [s.frames, s.status, s.enabled, Math.floor(Date.now() / 1000)].join("|");
     if (key === T.lastKey) return; T.lastKey = key;
     const ae = document.activeElement;

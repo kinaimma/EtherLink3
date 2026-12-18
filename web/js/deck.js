@@ -14,7 +14,8 @@
    Data: the telemetry frame (f-telemetry.js polls /api/telemetry/state) and Game.log (location, zones, contracts).
    Original layout and art; the look takes ideas from other second-screen apps KinaImma showed, nothing copied. */
 (() => {
-const TABS = [["foot", "On foot"], ["flight", "Flight"], ["ground", "Ground"], ["mfd", "MFD"], ["fleet", "Fleet"]];
+const TABS = [["foot", "On foot"], ["flight", "Flight"], ["ground", "Ground"], ["mfd", "MFD"], ["party", "Party"], ["fleet", "Fleet"]];
+const NOSEAT = new Set(["fleet", "party", "mfd"]);   // tabs Auto switch leaves alone
 const ANN = ["pwr", "wpn", "thr", "shld", "cool", "qdrv", "radr", "prox", "hit", "misl"];
 const D = {root: null, tab: "foot", page: "", kind: "", els: null, frame: null, prev: null, ev: [], viewer: null, vhost: null, vship: "", vloading: false,
   ships: null, t0: Date.now(), ctx: null, lastRate: [], hbPhase: 0};
@@ -183,6 +184,7 @@ function ensureRoot(){
       <div class="dk-brand"><b>ETHER LINK</b><i>//</i><span>INTERLINK</span><small>Ship, crew and fleet link</small></div>
       <nav class="dk-tabs">${TABS.map(([k, l]) => `<button class="dk-tab" data-dktab="${k}"><span>${l}</span></button>`).join("")}</nav>
       <button class="dk-auto" data-dk="auto" title="Follow the seat you're in: on foot, ship or ground vehicle"><i></i>Auto<span> switch</span></button>
+      <div class="dk-who" data-h="whobox"><button class="dk-whob" data-dk="who" title="Whose readouts: yours, or a crew member's (read-only)"><i></i><span data-h="who">YOU</span><em>▾</em></button><div class="dk-whom" data-h="whom"></div></div>
       <div class="dk-sp"></div>
       <button class="dk-src" data-dk="src"><i></i><b data-h="src">DEMO</b><small data-h="srcsub">no telemetry</small></button>
       <button class="dk-ib" data-dk="popself" title="Open this tab in its own window">${IC.pop}</button>
@@ -338,7 +340,7 @@ function values(f, gl){
   V.press = num(av.pressure).toFixed(2); V.grav = num(av.gravity).toFixed(2); V.rad = num(ae.ambient_radiation_rate).toFixed(2);
   const ix = num(av.intoxication_level); V.bdl = ix ? Math.round(ix * 10) + "%" : "CLEAR"; P.bdl = ix * 10; V.bdlnote = ix ? (ix * 10 > 50 ? "Overdose: get medical help" : "Substances in your system") : "Nothing in your system";
   V.stance = /SEATED/.test(as.locomotion) ? "SEATED" : /EVA/.test(as.locomotion) ? "EVA" : /ON_FOOT/.test(as.locomotion) ? "STANDING" : "—";
-  V.uec = as.uec_balance != null ? fmt(as.uec_balance) : "—";
+  V.uec = D.remote ? "PRIVATE" : as.uec_balance != null ? fmt(as.uec_balance) : "—";
   const s = gl?.state || {}, al = as.location;                       // 5.0: the game's own location; else Game.log
   const tl = (al?.hierarchy || []).map(h => h.display_name || h.id).filter(Boolean);
   const loc = D.demo ? DEMO_LOC : tl.length ? tl : [s.system, s.body, s.location].filter(Boolean);
@@ -350,7 +352,7 @@ function values(f, gl){
   // vehicle
   if (vs){
     const fi = g(vs, "flight.instruments") || {}, fs = g(vs, "flight.state") || {}, se = g(vs, "flight.settings") || {};
-    V.vname = String(vs.name || vs.class_name || "—").toUpperCase(); V.vmake = String(vs.manufacturer || "").toUpperCase() || "—";
+    V.vname = (Names.ship(vs.name || vs.class_name) || "—").toUpperCase(); V.vmake = String(vs.manufacturer || Names.maker(vs.class_name || vs.name)).toUpperCase() || "—";
     V.vtype = enumL(vs.type, "VEHICLE_TYPE_");
     const sp = num(fi.speed); V.spd = sp > 99999 ? (sp / 1e6).toFixed(1) + "M" : fmt(sp); P.spd = clamp(sp / (vs.type === "VEHICLE_TYPE_GROUND" ? 40 : sp > 1300 ? sp : 1300) * 100);
     const mm = String(vs.master_mode?.mode || "");
@@ -416,8 +418,8 @@ function events(f, prev, demoEv){
   D.lastDemoEv = demoEv;
   if (D.demo || !prev) return;
   const vs = g(f, "vehicle.state"), pv = g(prev, "vehicle.state");
-  if (vs && !pv) add("", "Now in " + String(vs.name || vs.class_name).toUpperCase());
-  if (!vs && pv) add("", "Left the " + String(pv.name || pv.class_name || "vehicle").toUpperCase());
+  if (vs && !pv) add("", "Now in " + Names.ship(vs.name || vs.class_name).toUpperCase());
+  if (!vs && pv) add("", "Left the " + (Names.ship(pv.name || pv.class_name) || "vehicle").toUpperCase());
   if (vs && pv){
     const gq = x => String(g(x, "flight.state.gear") || ""), a = gq(vs), b = gq(pv);
     if (a !== b && /DEPLOYING|RETRACTING/.test(a)) add("warn", /DEPLOYING/.test(a) ? "Gear deploying" : "Gear retracting");
@@ -469,6 +471,7 @@ function update(R){
 
 /* event log and contracts (rebuilt when they change) */
 function logRows(){
+  if (D.remote) return [];
   const gl = D.ctx?.gl?.state;
   const rows = D.ev.slice();
   if (!D.demo) for (const e of (gl?.events || []).slice(-30)) rows.push({at: e.at, lvl: /armistice/i.test(e.text) ? "info" : "", text: e.text});
@@ -479,6 +482,8 @@ function updateLog(){
   const el = D.root.querySelector("[data-log]"); if (!el) return;
   const rows = logRows(), key = rows.map(r => r.at + r.text).join("|"); if (el._k === key) return;
   const fresh = el._k !== undefined; el._k = key;
+  if (D.remote){ el.innerHTML = `<div class="dk-none">${esc2(D.remote.name)}'s event log stays on their PC: event logs are never shared.</div>`; el._k = "remote" + D.remote.id;
+    const n = D.root.querySelector('[data-b="logn"]'); if (n) setText(n, "NOT SHARED"); return; }
   el.innerHTML = rows.map((r, i) => `<div class="dk-lr ${r.lvl || ""} ${fresh && i === 0 ? "new" : ""}"><i></i><span>${new Date(r.at).toLocaleTimeString([], {hour12: false})}</span><b>${esc2(r.text)}</b></div>`).join("") || `<div class="dk-none">Nothing yet this session.</div>`;
   const n = D.root.querySelector('[data-b="logn"]'); if (n) setText(n, rows.length + " entries");
 }
@@ -487,7 +492,7 @@ function updateContracts(){
   let list;
   if (D.demo) list = DEMO_CONTRACTS;
   else {
-    list = (D.ctx?.gl?.state?.contracts || []).filter(c => /accept/i.test(c.state)).slice(-3).reverse().map(c => ({title: c.title, kind: "Accepted", where: "", steps: [], reward: ""}));
+    list = (D.gl?.state?.contracts || []).filter(c => /accept/i.test(c.state)).slice(-3).reverse().map(c => ({title: c.title, kind: "Accepted", where: "", steps: [], reward: ""}));
     const tc = g(D.frame, "actor.state.tracked_contract.details");        // 5.0: the contract you track, with its objective
     if (tc?.title){
       list = list.filter(c => c.title !== tc.title);
@@ -500,23 +505,23 @@ function updateContracts(){
   const key = JSON.stringify(list); if (el._k === key) return; el._k = key;
   el.innerHTML = list.map(c => `<div class="dk-c"><small>${esc2(c.kind)}</small><b>${esc2(c.title)}</b>${c.where ? `<div class="dk-cw">${IC.pin}${esc2(c.where)}</div>` : ""}
     ${c.steps.map(([s, n]) => `<div class="dk-cs"><i></i><span>${esc2(s)}</span><em>${esc2(n)}</em></div>`).join("")}${c.reward ? `<div class="dk-cr"><span>Reward</span><b>${esc2(c.reward)}</b></div>` : ""}${c.left ? `<div class="dk-cr"><span>Time left</span><b>${esc2(c.left)}</b></div>` : ""}</div>`).join("")
-    || `<div class="dk-none">No accepted contracts in Game.log this session.</div>`;
+    || `<div class="dk-none">${D.remote ? "No tracked contract shared." : "No accepted contracts in Game.log this session."}</div>`;
   const n = D.root.querySelector('[data-b="ctrn"]'); if (n) setText(n, list.length ? String(list.length).padStart(2, "0") + " ACTIVE" : "NONE");
 }
 /* weapons list (Flight, 16:9) */
 function updateWeapons(){
   const el = D.root.querySelector("[data-wpns]"); if (!el) return;
   const L = D.wpn || [], key = JSON.stringify(L); if (el._k === key) return; el._k = key;
-  el.innerHTML = L.map((w, i) => `<div class="dk-wr" data-st="${w.ready_to_fire ? "on" : w.is_powered ? "avail" : ""}"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc2(String(w.name || "Weapon").replace(/_\d{6,}$/, ""))}</b><em>${w.ready_to_fire ? "READY" : w.is_powered ? "POWERED" : "OFF"}</em></div>`).join("")
+  el.innerHTML = L.map((w, i) => `<div class="dk-wr" data-st="${w.ready_to_fire ? "on" : w.is_powered ? "avail" : ""}"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc2(Names.weapon(w.name) || "Weapon")}</b><em>${w.ready_to_fire ? "READY" : w.is_powered ? "POWERED" : "OFF"}</em></div>`).join("")
     || `<div class="dk-none">No weapons reported.</div>`;
 }
 /* vitals trend (On foot, 16:9): a sample every 2 s, 5 minutes kept; the demo fills its history at once */
 const TR = {hr: [40, 180], thirst: [0, 100], hunger: [0, 100], o2: [0, 100]};
 function sampleOf(f){ const av = g(f, "actor.vitals") || {}; return {hr: num(av.heart_rate), thirst: gp(av.thirst), hunger: gp(av.hunger), o2: gp(av.oxygen)}; }
-function trackTrends(f){
+function trackTrends(f, remote){
   const now = Date.now(); D.hist ||= [];
-  if (D.demo && !D.histDemo){ D.histDemo = true; D.hist = []; const T = (now - D.t0) / 1000; for (let k = 149; k > 0; k--) D.hist.push({t: now - k * 2000, ...sampleOf(demoFrame(T - k * 2).f)}); }
-  if (!D.demo && D.histDemo){ D.histDemo = false; D.hist = []; }
+  if (!remote && D.demo && !D.histDemo){ D.histDemo = true; D.hist = []; const T = (now - D.t0) / 1000; for (let k = 149; k > 0; k--) D.hist.push({t: now - k * 2000, ...sampleOf(demoFrame(T - k * 2).f)}); }
+  if (!remote && !D.demo && D.histDemo){ D.histDemo = false; D.hist = []; }
   if (D.hist.length && now - D.hist[D.hist.length - 1].t < 2000) return false;
   if (!g(f, "actor.vitals")) return false;
   D.hist.push({t: now, ...sampleOf(f)}); while (D.hist.length && now - D.hist[0].t > 300000) D.hist.shift();
@@ -587,6 +592,7 @@ function wantTab(f){
 function build(){
   const body = D.root.querySelector("[data-dkbody]");
   if (D.tab === "fleet"){ body.className = "dk-body dk-fleet"; body.innerHTML = fleetHtml(); D.page = "fleet"; collect(); return; }
+  if (D.tab === "party"){ body.className = "dk-body dk-party"; body.innerHTML = `<div class="dk-pgrid" data-pgrid></div>`; D.page = "party"; D.pkey = ""; collect(); return; }
   body.className = "dk-body";
   body.innerHTML = {foot: pageFoot, flight: pageFlight, ground: pageGround, mfd: pageMfd}[D.tab]()
     + (D.tab === "foot" ? "" : `<div class="dk-novh"><b>Not in a vehicle</b><small>Take a seat and this page fills in.${D.cfg.autoTab ? "" : " Auto switch follows the seat you're in."}</small></div>`);
@@ -621,29 +627,50 @@ function show(ctx){
   D.demo = !f && ctx.cfg.demo !== false;
   if (D.demo){ const r = demoFrame((Date.now() - D.t0) / 1000); f = r.f; demoEv = r.ev; demoBackfill(); }
   D.root.classList.toggle("demo", D.demo);
-  if (D.cfg.autoTab && f && D.tab !== "fleet" && D.tab !== "mfd"){ const w = wantTab(f); if (w !== D.tab){ D.tab = w; D.cfg.tab = w; } }
+  /* a crew member's readouts (read-only): their shared frame, their location, no event log, their own vitals trend */
+  const P = party(), R0 = D.who && P ? P.list.find(x => x.id === D.who && !x.you) : null;
+  if (D.who && !R0) D.who = "";
+  let gl = ctx.gl, remote = null;
+  if (R0){
+    remote = R0; D.demo = P.demo;
+    f = P.demo ? demoFrame((Date.now() - D.t0) / 1000 + 23 * (1 + P.list.indexOf(R0))).f : R0.st.tele || null;
+    const l = R0.st.loc || {};
+    gl = {state: {system: l.system || "", body: l.body || "", location: l.place || "", armistice: !!l.armistice, jurisdiction: l.jur || "", events: [], contracts: []}};
+  }
+  D.remote = remote; D.gl = gl; whoBar(P);
+  D.root.classList.toggle("remote", !!remote);
+  if (D.cfg.autoTab && f && !NOSEAT.has(D.tab)){ const w = wantTab(f); if (w !== D.tab){ D.tab = w; if (!remote) D.cfg.tab = w; } }
   if (D.page !== D.tab) build();
   tabs();
-  const prev = D.frame; D.frame = f;
-  events(f, prev, demoEv);
+  D.frame = f;
+  if (!remote){ events(f, D.myPrev, demoEv); D.myPrev = f; }
   // header
   const live = ctx.state?.status === "live";
+  if (remote){
+    const ago = Math.max(0, Math.round((Date.now() - (remote.seen || Date.now())) / 1000));
+    H("src").textContent = "CREW"; H("srcsub").textContent = `read-only${!P.demo && ago > 3 ? " · " + ago + " s ago" : ""}`;
+    D.root.querySelector('[data-dk="src"]').dataset.st = P.demo ? "demo" : f ? "live" : "off";
+  } else {
   H("src").textContent = D.demo ? "DEMO" : live ? "LIVE" : f ? "STALE" : "OFFLINE";
   H("srcsub").textContent = D.demo ? (ctx.state?.enabled ? "waiting for the game" : "no telemetry") : live ? (ctx.state.rate ? ctx.state.rate + " updates/s" : "game connected") : (ctx.state?.status || "");
   D.root.querySelector('[data-dk="src"]').dataset.st = D.demo ? "demo" : live ? "live" : "off";
+  }
   if (D.tab === "fleet") { D.root.querySelector('[data-dk="popself"]').title = "Open Fleet in its own window"; }
   // footer
-  const R = values(f, ctx.gl);
+  const R = values(f, gl);
   const [lvl, txt] = alertText(f, R.ann);
   const stE = H("state"); if (stE.dataset.st !== lvl){ stE.dataset.st = lvl; lightUp(stE); } setText(H("statetxt"), D.demo && lvl === "ok" ? "ALL SYSTEMS NOMINAL" : txt);
   D.root.dataset.alert = lvl;
   setText(H("seat"), R.seat);
   const dbg = g(f, "game.debug"), ping = num(dbg?.network?.ping_ms);
   setText(H("rate"), D.demo ? "DEMO · NO LIVE DATA" : live ? (dbg?.fps ? `FPS ${Math.round(dbg.fps)} · PING ${ping ? Math.round(ping) + " MS" : "—"}${dbg.server?.fps ? " · SERVER " + Math.round(dbg.server.fps) : ""}` : `${ctx.state.rate || "—"} UPDATES/S`) : String(ctx.state?.status || "off").toUpperCase());
-  if (D.page !== "fleet"){
+  if (D.page === "party") partyUpdate(P);
+  else if (D.page !== "fleet"){
     const body = D.root.querySelector("[data-dkbody]"), novh = (D.page === "flight" || D.page === "ground" || D.page === "mfd") && !g(f, "vehicle.state");
     if (body.classList.contains("novh") !== novh) body.classList.toggle("novh", novh);
-    trackTrends(f);
+    D.hist = (D.hists ||= {})[remote ? remote.id : "me"] ||= [];
+    if (remote && remote.st.tele == null && !P.demo){ D.hist.length = 0; }
+    trackTrends(f, !!remote); D.hists[remote ? remote.id : "me"] = D.hist;
     update(R); updateLog(); updateContracts(); updateWeapons(); updateTrends();
     if (D.page === "flight" || D.page === "ground") holo(g(f, "vehicle.state"));
   }
@@ -681,12 +708,15 @@ function loopFx(){ clearInterval(ecgTimer); ecgTimer = setInterval(() => { if (d
 function onClick(e){
   const t = e.target, q = s => t.closest(s);
   let el;
+  if (!q(".dk-who")) H("whobox")?.classList.remove("open");
   if ((el = q("[data-dktab]"))){ const tab = el.dataset.dktab;
-    if (tab !== "fleet"){ D.cfg.lastTele = tab; if (tab !== "mfd") D.cfg.autoTab = false; }
+    if (tab !== "fleet" && tab !== "party"){ D.cfg.lastTele = tab; if (tab !== "mfd") D.cfg.autoTab = false; }
     D.cfg.tab = tab; App.saveSettings();
     if (App.cur?.id === "fleet" && tab !== "fleet"){ D.tab = tab; D.page = ""; App.switchTo("telemetry"); return; }   // Fleet module → the telemetry tabs
     D.tab = tab; D.page = ""; App.byId.telemetry?.deckRefresh?.(); if (tab === "fleet") App.render(true); return; }
+  if ((el = q("[data-dkwho]"))){ pickWho(el.dataset.dkwho); return; }
   if ((el = q("[data-dk]"))){ const a = el.dataset.dk;
+    if (a === "who"){ H("whobox").classList.toggle("open"); return; }
     if (a === "auto"){ D.cfg.autoTab = !D.cfg.autoTab; App.saveSettings(); tabs(); return App.byId.telemetry?.deckRefresh?.(); }
     if (a === "popself") return D.tab === "fleet" ? App.popOut("fleet", "fleet") : App.popOut("telemetry", "deck:" + D.tab);
     if (a === "setup"){ return App.byId.telemetry?.openSetup?.(); }
@@ -694,6 +724,60 @@ function onClick(e){
     if (a === "close"){ return App.byId.telemetry?.closeDeck?.(); }
   }
   fleetEvent("onClick", e);
+}
+
+/* ---------- the crew: whose readouts, and the Party tab ---------- */
+function party(){ try { return App.byId.fleet?.party?.() || null; } catch(e){ return null; } }
+const TAGC = {ready: ["READY", "#7dff9a"], busy: ["BUSY", "#5fe3ff"], help: ["NEED HELP", "#ffc04a"], down: ["DOWN", "#ff5a4a"], afk: ["AFK", "#8a96a3"]};
+function whoBar(P){
+  const box = H("whobox"), others = P ? P.list.filter(x => !x.you) : [];
+  box.classList.toggle("on", others.length > 0); if (!others.length){ box.classList.remove("open"); return; }
+  setText(H("who"), D.remote ? D.remote.name.toUpperCase() : "YOU");
+  box.dataset.st = D.remote ? "crew" : "";
+  const key = (D.who || "") + "|" + others.map(x => x.id + x.name + x.tag).join(",");
+  const m = H("whom"); if (m._k === key) return; m._k = key;
+  m.innerHTML = `<button data-dkwho="" class="${D.who ? "" : "on"}"><b>You</b><small>your own readouts</small></button>`
+    + others.map(x => `<button data-dkwho="${esc2(x.id)}" class="${D.who === x.id ? "on" : ""}"><b>${esc2(x.name)}</b><small>${esc2(shipLine(x))}</small><i style="--c:${(TAGC[x.tag] || TAGC.ready)[1]}"></i></button>`).join("");
+}
+function shipLine(x){ const sh = x.st.ship; return sh && !x.st.onFoot ? Names.ship(sh.name || sh.cls) || "" : x.st.onFoot ? "On foot" : x.st.tele ? "" : "no readouts shared"; }
+function pickWho(id){
+  D.who = id || ""; H("whobox").classList.remove("open"); D.page = "";
+  const P = party(), x = P?.list.find(y => y.id === D.who);
+  if (x && NOSEAT.has(D.tab) && D.tab !== "mfd"){ const f = P.demo ? demoFrame(0).f : x.st.tele; D.tab = f ? wantTab(f) : "foot"; }
+  if (!x && D.tab === "party") D.tab = D.cfg.tab && !NOSEAT.has(D.cfg.tab) ? D.cfg.tab : "foot";
+  App.byId.telemetry?.deckRefresh?.();
+}
+/* Party: everyone in the fleet at a glance, the most important readouts; click a card for their pages */
+function partyUpdate(P){
+  const el = D.root.querySelector("[data-pgrid]"); if (!el) return;
+  const now0 = Date.now(); if (el._k && now0 - (el._t || 0) < 900) return; el._t = now0;   // once a second is plenty
+  if (!P){ el.innerHTML = `<div class="dk-none">Host or join a fleet (Fleet tab) to see your crew here.</div>`; return; }
+  const now = Date.now(), T = (now - D.t0) / 1000;
+  const cards = P.list.map((x, i) => {
+    const f = P.demo ? demoFrame(T + 23 * (1 + i)).f : x.you ? D.ctx?.frame : x.st.tele;
+    const av = g(f, "actor.vitals") || {}, vs = g(f, "vehicle.state"), fi = g(vs, "flight.instruments") || {}, as = g(f, "actor.state") || {};
+    const st = x.st, sh = st.ship || {}, vit = st.vitals || {};
+    const hp = av.health ? gp(av.health) : vit.health != null ? vit.health * 100 : null, o2 = av.oxygen ? gp(av.oxygen) : vit.o2 != null ? vit.o2 * 100 : null;
+    const hull = sh.hull != null ? sh.hull * 100 : vs?.health != null ? p01(vs.health) : null, shd = sh.shield != null ? sh.shield * 100 : vs?.shields?.level != null ? p01(vs.shields.level) : null;
+    const row = (l, v, p, lo) => `<div class="dk-pr"><span>${l}</span><b>${v}</b>${p != null ? `<i class="dk-pb" data-st="${p < lo ? "crit" : p < lo * 2 ? "warn" : ""}"><u style="width:${clamp(p).toFixed(0)}%"></u></i>` : "<i></i>"}</div>`;
+    const pc = v => v == null ? "—" : Math.round(v) + "%";
+    const loc = (st.loc?.hier?.length ? st.loc.hier.slice(-2).join(" · ") : [st.loc?.place || st.loc?.body, st.loc?.system].filter(Boolean).join(" · ")) || "Location not shared";
+    const qt = vs?.quantum_travel?.state ? enumL(vs.quantum_travel.state, /^QUANTUM_TRAVEL_STATE_/) : "";
+    const t = TAGC[x.tag] || TAGC.ready, ago = Math.max(0, Math.round((now - (x.seen || now)) / 1000));
+    const seat = /SEATED/.test(as.locomotion || "") ? enumL(as.crew_role, /^ACTOR_CREW_ROLE_/).toLowerCase() : /EVA/.test(as.locomotion || "") ? "EVA" : vs ? "aboard" : "on foot";
+    return `<button class="dk-pc ${D.who === x.id ? "on" : ""}" data-dkwho="${x.you ? "" : esc2(x.id)}" style="--c:${t[1]}">
+      <div class="dk-ph"><b>${esc2(x.name)}</b>${x.host ? "<em>HOST</em>" : ""}${x.you ? "<em class=y>YOU</em>" : ""}<span>${t[0]}</span></div>
+      <div class="dk-pl">${esc2(shipLine(x) || (vs ? Names.ship(vs.name || vs.class_name) : "On foot"))}${seat && vs ? " · " + esc2(seat) : ""}</div>
+      <div class="dk-pl dim">${esc2(loc)}${st.loc?.armistice ? " · armistice" : ""}</div>
+      ${st.note ? `<div class="dk-pn">“${esc2(st.note)}”</div>` : ""}
+      <div class="dk-prs">${row("Health", pc(hp), hp, 25)}${row("Oxygen", pc(o2), o2, 25)}
+        ${av.thirst ? row("Hydration", pc(gp(av.thirst)), gp(av.thirst), 15) : ""}${av.hunger ? row("Nutrition", pc(gp(av.hunger)), gp(av.hunger), 15) : ""}
+        ${hull != null ? row("Hull", pc(hull), hull, 25) : ""}${shd != null ? row("Shields", pc(shd), shd, 25) : ""}
+        ${vs ? row("Speed", num(fi.speed) >= 10000 ? fmt(num(fi.speed) / 1000) + " km/s" : fmt(fi.speed) + " m/s", null) : ""}${fi.hydrogen_fuel != null ? row("Hydrogen", pc(p01(fi.hydrogen_fuel)), p01(fi.hydrogen_fuel), 10) : ""}
+        ${fi.quantum_fuel != null ? row("Quantum fuel", pc(p01(fi.quantum_fuel)), p01(fi.quantum_fuel), 10) : ""}${qt && !/IDLE/i.test(qt) ? row("Quantum", qt.toLowerCase(), null) : ""}
+        ${as.crime_stat ? row("CrimeStat", String(as.crime_stat), null) : ""}</div>
+      <div class="dk-pf">${x.you ? "Your readouts" : f ? "Open their readouts ›" : "No readouts shared"}<span>${P.demo ? "DEMO" : x.you ? "" : ago > 3 ? ago + " s ago" : "now"}</span></div></button>`; });
+  const key = cards.join(""); if (el._k === key) return; el._k = key; el.innerHTML = cards.join("");
 }
 
 window.Deck = {show, hide, refreshFleet, loopFx, demoFrame, seek: s => { D.t0 = Date.now() - s * 1000; D.histDemo = D.evDemo = false; }, get tab(){ return D.tab; }, set tab(v){ D.tabSet = true; if (v && v !== D.tab){ D.tab = v; D.page = ""; } }, get demo(){ return D.demo; }, get root(){ return D.root; }};
