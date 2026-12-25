@@ -62,12 +62,6 @@ Where to mine every ore, by system and by Nyx I biome, plus the signature scanne
 
 ![Regolith](docs/img/regolith.webp)
 
-## HCN Radio
-
-The HCN stations, with a player that stays at the bottom on every page. **Immersive** mode makes the signal follow where you are, jump tunnels included.
-
-![HCN Radio](docs/img/hcn-radio.webp)
-
 ## UEX Lite
 
 Commodity prices, where to buy and sell, and the UEX player marketplace.
@@ -120,8 +114,7 @@ To build on Windows yourself: install [Go](https://go.dev/dl/) and Node, run `np
 - Ships, armor, missions, mining and most other game data are read from your own game files.
 - Mining: [SCMiner](https://scminer.rocks).
 - Blueprints, items and shops: [Star Citizen Wiki](https://api.star-citizen.wiki), with [UEX](https://uexcorp.space) prices.
-- Radio: [HCN Radio](https://www.hcnradio.com).
 - Signature digits: SC Signature contributors (MIT, `sigdata/LICENSE-sc-signature.txt`).
 - Font: Barlow Semi Condensed (SIL Open Font License).
 
-Not affiliated with Cloud Imperium Games, Roberts Space Industries, HCN, SCMiner, UEX or the Star Citizen Wiki. Star Citizen® is a trademark of Cloud Imperium Rights LLC.
+Not affiliated with Cloud Imperium Games, Roberts Space Industries, SCMiner, UEX or the Star Citizen Wiki. Star Citizen® is a trademark of Cloud Imperium Rights LLC.
