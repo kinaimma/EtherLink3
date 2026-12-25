@@ -3,12 +3,15 @@
 #   tools/release/build.sh <version> <out dir>      e.g. tools/release/build.sh 3.1.0-RC2 out
 # Makes SCEtherLink.exe, InterlinkPortable.exe and the Stream Deck plugin from the repo, on Linux or Windows (Git Bash).
 # The credits art and icon come from build/art/ (credits-art.mp4|webm|gif|png|jpg|webp, app-icon.ico|png|jpg).
-# Game cache versions are NOT bumped here: bump them in cacheversions.go before tagging when builder code changed.
+# Game cache versions are NOT bumped here: tools/release/cachecheck.py --bump does that before a release (this only warns).
 set -euo pipefail
 VER="${1:?version, e.g. 3.1.0-RC2}"; OUT="$(mkdir -p "${2:?out dir}" && cd "$2" && pwd)"
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 BOX_RIGHT=3.5; BOX_TOP=12; BOX_WIDTH=42           # where the credits box sits on the art (percent), as in build-3.ps1
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+
+echo "== game cache versions"
+python3 "$HERE/tools/release/cachecheck.py" || echo "::warning::Cache builder code changed without a version bump (run tools/release/cachecheck.py --bump before releasing)"
 
 echo "== copying the source"
 tar -C "$HERE" --exclude=./.git --exclude=./dist --exclude=./_incoming --exclude=./m3d-ships --exclude=./streamdeck/node_modules \
