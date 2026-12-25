@@ -463,6 +463,7 @@ func (s *Source) Mining() map[string]any {
 
 	// heads, modules, gadgets
 	var heads, mods, gadgets []map[string]any
+	gear := map[string]any{}
 	for _, i := range recs["EntityClassDefinition"] {
 		n := s.DB.RecordName(i)
 		if !strings.Contains(strings.ToLower(n), "mining") {
@@ -516,6 +517,7 @@ func (s *Source) Mining() map[string]any {
 			base["slots"] = slots
 			if fnum(base["power"]) > 0 { // a multi-tool's mining attachment has no laser power of its own
 				heads = append(heads, base)
+				gear[strings.ToLower(str(base["record"]))] = copyMap(base)
 			}
 			continue
 		}
@@ -566,6 +568,7 @@ func (s *Source) Mining() map[string]any {
 		} else {
 			mods = append(mods, base)
 		}
+		gear[strings.ToLower(str(base["record"]))] = base
 	}
 	// Several heads share a display name (the MPUV arm and the Arbor MH1, say): keep one row per name, preferring the
 	// sold head (class named ..._S<size>) and listing the rest as ship-fitted variants.
@@ -594,6 +597,7 @@ func (s *Source) Mining() map[string]any {
 		hs = append(hs, h)
 	}
 	out["heads"], out["modules"], out["gadgets"] = hs, mods, gadgets
+	out["items"] = gear // the item database's mining piece (ItemDB.mining): every head, module and gadget by class name, variants included
 	return out
 }
 
@@ -793,4 +797,13 @@ func (s *Source) environment(e [3]string) map[string]any {
 		out["hazards"] = hz
 	}
 	return out
+}
+
+// copyMap: a shallow copy (a head's database entry keeps its own stats when Regolith's list folds it into a variant)
+func copyMap(a map[string]any) map[string]any {
+	b := make(map[string]any, len(a))
+	for k, v := range a {
+		b[k] = v
+	}
+	return b
 }

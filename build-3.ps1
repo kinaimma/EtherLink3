@@ -37,20 +37,20 @@ if ($artMB -gt 60) { Write-Host "  Heads up: the art is $artMB MB, and the exe g
 # The app rebuilds a cache set when its version differs from the one the cache was built with. This shows the
 # versions, which sets' builder files changed since the last bump (cacheversions.lock keeps their fingerprints),
 # and asks which sets to bump. The sets drawn from another (the pictures) are rebuilt with it on their own.
-$verFile  = Join-Path $Here "cacheversions.go"
+$verFile  = Join-Path $Here "app\cacheversions.go"
 $lockFile = Join-Path $Here "cacheversions.lock"
 $readers  = @("internal/ivo", "internal/anim", "internal/mtl", "internal/tex", "internal/p4k", "internal/dcb", "internal/zstd")
 $modelSets = @("ships", "cargo", "intel", "weapons", "fps", "outfits", "paints", "gamedata")
 $setFiles = [ordered]@{
-    "ships"    = @("internal/live/live.go", "internal/live/subparts.go", "internal/live/gear.go", "internal/live/fold.go", "internal/live/ships.go", "internal/live/interior.go", "internal/live/hardpoints.go", "internal/live/openings.go", "internal/live/subgeo.go", "internal/live/selection.go", "gamedata/live/openings.json", "gamedata/live/ships.json")
+    "ships"    = @("internal/live/live.go", "internal/live/subparts.go", "internal/live/gear.go", "internal/live/fold.go", "internal/live/ships.go", "internal/live/interior.go", "internal/live/hardpoints.go", "internal/live/openings.go", "internal/live/subgeo.go", "internal/live/selection.go", "app/gamedata/live/openings.json", "app/gamedata/live/ships.json")
     "cargo"    = @("internal/live/cargo.go")
     "intel"    = @("internal/live/hull.go")
     "weapons"  = @("internal/live/library.go", "internal/live/selection.go")
     "fps"      = @("internal/live/fps.go", "internal/live/selection.go")
     "outfits"  = @("internal/live/outfit.go")
     "paints"   = @("internal/live/paints.go")
-    "gamedata" = @("internal/live/wikelo.go", "internal/live/mining.go", "internal/live/keybinds.go", "internal/live/factions.go", "internal/live/uiasset.go", "internal/live/loot.go", "internal/live/starmap.go")
-    "pictures" = @("web/js/m3d/viewer.js", "web/js/m3d/mat2.js", "web/js/m3d/meshworker.js", "web/js/core.js#ShipPics")
+    "gamedata" = @("internal/live/wikelo.go", "internal/live/mining.go", "internal/live/keybinds.go", "internal/live/factions.go", "internal/live/uiasset.go", "internal/live/loot.go", "internal/live/starmap.go", "internal/live/components.go", "internal/live/weaponstats.go", "internal/live/armor.go")
+    "pictures" = @("app/web/js/m3d/viewer.js", "app/web/js/m3d/mat2.js", "app/web/js/m3d/meshworker.js", "app/web/js/core.js#ShipPics")
 }
 $picSets = @("pictures", "itempics", "outfitpics")
 
@@ -59,8 +59,8 @@ function Get-TextHash([string]$text) {
     ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))) -replace "-", "").ToLower()
 }
 function Get-SourceHash([string]$rel) {
-    if ($rel -eq "web/js/core.js#ShipPics") {   # only the picture-drawing part of core.js
-        $t = [IO.File]::ReadAllText((Join-Path $Here "web\js\core.js"))
+    if ($rel -eq "app/web/js/core.js#ShipPics") {   # only the picture-drawing part of core.js
+        $t = [IO.File]::ReadAllText((Join-Path $Here "app\web\js\core.js"))
         $a = $t.IndexOf("const ShipPics = {"); $b = $t.IndexOf("const GameCache = {")
         if ($a -lt 0 -or $b -le $a) { return Get-TextHash $t }
         return Get-TextHash $t.Substring($a, $b - $a)
@@ -151,7 +151,7 @@ Write-Host ""
 # Push-Location / Copy-Item / Remove-Item can't resolve.
 # The HUD (12-20) carries Microsoft's WebView2Loader.dll, which isn't kept in git: fetched once from nuget.org and
 # checked against its SHA-256 (cmd/overlaytest/getloader).
-if (-not (Test-Path (Join-Path $Here "cmd\overlaytest\WebView2Loader.dll"))) {
+if (-not (Test-Path (Join-Path $Here "app\webview2\WebView2Loader.dll"))) {
     Write-Host "Fetching Microsoft's WebView2Loader.dll for the HUD (once)..."
     Push-Location $Here
     & go run ./cmd/overlaytest/getloader
@@ -162,21 +162,21 @@ if (-not (Test-Path (Join-Path $Here "cmd\overlaytest\WebView2Loader.dll"))) {
 $Work = Join-Path $env:LOCALAPPDATA ("SCEtherLink-build\" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Path $Work -Force | Out-Null
 try {
-    Write-Host "Copying the source (robocopy, about 16,000 files)..."
+    Write-Host "Copying the source (robocopy, about 700 files)..."
     # robocopy copies 16 files at a time; Copy-Item could take an hour on this many small files (antivirus scans each one).
-    & robocopy $Here $Work /E /MT:16 /R:1 /W:1 /NFL /NDL /NP /NJH /XD (Join-Path $Here "dist") (Join-Path $Here ".git") (Join-Path $Here "m3d-ships") (Join-Path $Here "_incoming") /XF build-3.ps1 build-3.bat cacheversions.lock *.tmp | Out-Host
+    & robocopy $Here $Work /E /MT:16 /R:1 /W:1 /NFL /NDL /NP /NJH /XD (Join-Path $Here "dist") (Join-Path $Here ".git") (Join-Path $Here "m3d-ships") (Join-Path $Here "_incoming") (Join-Path $Here "streamdeck\node_modules") (Join-Path $Here "relay\node_modules") /XF build-3.ps1 build-3.bat cacheversions.lock *.tmp | Out-Host
     if ($LASTEXITCODE -ge 8) { Fail "Copying the source failed (robocopy code $LASTEXITCODE)." }
     # Ether Link 3.0.0: no 2.4 game data in the exe at all (ships, paints, hulls, weapons, cargo, FPS items, outfits,
     # their pictures, the Star Map and its planets): the app builds everything from your game files, and a game cache
     # can be imported from another PC. The m3d folder the code embeds is just a placeholder now.
-    $m3dDir = Join-Path $Work "m3d"
+    $m3dDir = Join-Path $Work "app\m3d"
     if (Test-Path -LiteralPath $m3dDir) { Remove-Item -LiteralPath $m3dDir -Recurse -Force }
     New-Item -ItemType Directory -Path $m3dDir -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $m3dDir "placeholder.json"), "{}", (New-Object Text.UTF8Encoding $false))
-    New-Item -ItemType Directory -Path (Join-Path $Work "web\img") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $Work "app\web\img") -Force | Out-Null
 
     Write-Host "Adding your credits art..."
-    Copy-Item -LiteralPath $ArtFile -Destination (Join-Path $Work "web\img\credits-art$artExt")
+    Copy-Item -LiteralPath $ArtFile -Destination (Join-Path $Work "app\web\img\credits-art$artExt")
     $isVideo = if ($artExt -eq ".mp4" -or $artExt -eq ".webm") { "true" } else { "false" }
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $config = "/* written by build-custom.ps1 */`r`nwindow.EL_BUILD = {art:`"img/credits-art$artExt`", video:$isVideo, box:{right:$($BoxRight.ToString($inv)), top:$($BoxTop.ToString($inv)), width:$($BoxWidth.ToString($inv))}};`r`n"
@@ -184,20 +184,20 @@ try {
     if ($IconFile -ne "") {
         Write-Host "Making the exe icon..."
         $iconExt = [IO.Path]::GetExtension($IconFile).ToLower()
-        Copy-Item -LiteralPath $IconFile -Destination (Join-Path $Work "web\img\app-icon$iconExt")
+        Copy-Item -LiteralPath $IconFile -Destination (Join-Path $Work "app\web\img\app-icon$iconExt")
         $config += "document.querySelector('link[rel=icon]')?.setAttribute('href', 'img/app-icon$iconExt');`r`n"
         Push-Location $Work
-        & go run ./tools/winres -icon $IconFile -out rsrc_windows_amd64.syso
+        & go run ./tools/winres -icon $IconFile -out app\rsrc_windows_amd64.syso
         if ($LASTEXITCODE -ne 0) { Pop-Location; Fail "Couldn't turn the icon into a Windows icon (see the message above)." }
         Pop-Location
     }
-    [IO.File]::WriteAllText((Join-Path $Work "web\js\build-config.js"), $config, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText((Join-Path $Work "app\web\js\build-config.js"), $config, (New-Object Text.UTF8Encoding $false))
 
     # (12-24) the Stream Deck plugin goes inside the exe (deckplug.go); Ether Link's Stream Deck page installs it from there
     $deckPkg = Join-Path $Here "dist\xyz.kinaimma.etherlink.streamDeckPlugin"
     if (Test-Path -LiteralPath $deckPkg) {
         Write-Host "Adding the Stream Deck plugin..."
-        Copy-Item -LiteralPath $deckPkg -Destination (Join-Path $Work "deckplug\xyz.kinaimma.etherlink.streamDeckPlugin")
+        Copy-Item -LiteralPath $deckPkg -Destination (Join-Path $Work "app\deckplug\xyz.kinaimma.etherlink.streamDeckPlugin")
         $deckSrc = Get-ChildItem -LiteralPath (Join-Path $Here "streamdeck\src"), (Join-Path $Here "streamdeck\tools") -Recurse -File -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($deckSrc -and $deckSrc.LastWriteTime -gt (Get-Item -LiteralPath $deckPkg).LastWriteTime) {
@@ -213,7 +213,7 @@ try {
     $out = Join-Path $dist $OutName
     Push-Location $Work
     $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
-    & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1" -o $out .
+    & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1" -o $out ./app
     $code = $LASTEXITCODE
     Pop-Location
     if ($code -ne 0) { Fail "The build failed (see the messages above)." }
@@ -223,20 +223,20 @@ try {
     if ($BuildPortable) {
         Write-Host "Compiling Interlink Portable..."
         # no credits art in it (it has no About page): only the icon line stays in build-config.js
-        Get-ChildItem -LiteralPath (Join-Path $Work "web\img") -Filter "credits-art*" | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $Work "app\web\img") -Filter "credits-art*" | Remove-Item -Force
         $pconfig = "/* written by build-3.ps1 (Interlink Portable) */`r`nwindow.EL_BUILD = {};`r`n"
         if ($IconFile -ne "") { $pconfig += "document.querySelector('link[rel=icon]')?.setAttribute('href', 'img/app-icon$iconExt');`r`n" }
-        [IO.File]::WriteAllText((Join-Path $Work "web\js\build-config.js"), $pconfig, (New-Object Text.UTF8Encoding $false))
+        [IO.File]::WriteAllText((Join-Path $Work "app\web\js\build-config.js"), $pconfig, (New-Object Text.UTF8Encoding $false))
         $pout = Join-Path $dist "InterlinkPortable.exe"
         Push-Location $Work
-        & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1 -X main.edition=interlink" -o $pout .
+        & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1 -X main.edition=interlink" -o $pout ./app
         $pcode = $LASTEXITCODE
         Pop-Location
         if ($pcode -ne 0) { Fail "The Interlink Portable build failed (see the messages above)." }
         $pmb = [math]::Round((Get-Item -LiteralPath $pout).Length / 1MB, 1)
         Write-Host "  Done: $pout ($pmb MB)" -ForegroundColor Green
         Write-Host "  Share it on its own. On first start it asks for a ship cache: build it from the game folder (about 10 min)," -ForegroundColor Green
-        Write-Host "  or import a .zip from Ether Link (Systems > Game folder > Export for Interlink Portable)." -ForegroundColor Green
+        Write-Host "  or import a .zip from Ether Link (Systems > Cache > Export for Interlink Portable)." -ForegroundColor Green
     }
 
     $mb = [math]::Round((Get-Item -LiteralPath $out).Length / 1MB, 1)

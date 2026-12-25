@@ -40,7 +40,8 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	dir := filepath.Join("cmd", "overlaytest")
+	// beside the overlay test, and in app/webview2 for the HUD built into Ether Link (app/hud_windows.go)
+	dirs := []string{filepath.Join("cmd", "overlaytest"), filepath.Join("app", "webview2")}
 	for _, want := range []struct{ in, out string }{{"build/native/x64/WebView2Loader.dll", "WebView2Loader.dll"}, {"LICENSE.txt", "WebView2-LICENSE.txt"}} {
 		var b []byte
 		for _, f := range zr.File {
@@ -65,10 +66,15 @@ func main() {
 				fail(fmt.Errorf("WebView2Loader.dll has an unexpected checksum %x", h))
 			}
 		}
-		if err := os.WriteFile(filepath.Join(dir, want.out), b, 0o644); err != nil {
-			fail(err)
+		for _, dir := range dirs {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				fail(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, want.out), b, 0o644); err != nil {
+				fail(err)
+			}
+			fmt.Println("wrote", filepath.Join(dir, want.out))
 		}
-		fmt.Println("wrote", filepath.Join(dir, want.out))
 	}
 }
 

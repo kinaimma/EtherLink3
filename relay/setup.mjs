@@ -11,7 +11,7 @@ import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pubFile = join(here, "..", "frontiernav-server.txt");
+const pubFile = join(here, "..", "app", "frontiernav-server.txt");
 const rl = createInterface({input: process.stdin, output: process.stdout});
 const win = process.platform === "win32";
 const step = t => console.log(`\n=== ${t}`);

@@ -8,7 +8,10 @@ ether-link-settings.json
 interlink-portable-settings.json
 exports/
 credits-art*
-/m3d/
+/app/m3d/
+
+# the HUD's WebView2 loader, fetched by go run ./cmd/overlaytest/getloader (embedded from here at build time)
+app/webview2/
 
 # the overlay test: Microsoft's WebView2 loader is fetched by go run ./cmd/overlaytest/getloader
 cmd/overlaytest/WebView2Loader.dll
@@ -31,7 +34,7 @@ streamdeck/xyz.kinaimma.etherlink.sdPlugin/manifest.json
 streamdeck/xyz.kinaimma.etherlink.sdPlugin/THIRD-PARTY.txt
 
 # the Stream Deck plugin build-3.ps1 puts inside the exe (deckplug.go): built, not kept
-deckplug/*.streamDeckPlugin
+app/deckplug/*.streamDeckPlugin
 
 # release art (tools/release/build.sh): kept in git so GitHub can build the exes
 !build/art/credits-art.*

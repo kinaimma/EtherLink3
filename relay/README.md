@@ -9,7 +9,7 @@ Protocol and crypto: [PROTOCOL.md](PROTOCOL.md). Ether Link's side: `internal/fn
 2. In this folder: `powershell -ExecutionPolicy Bypass -File setup.ps1`
    - signs in to Cloudflare in the browser, deploys to `frontiernav.kinaimma.xyz`,
    - makes the server's secret keys on this PC and stores them as Worker secrets (never shown, never saved),
-   - writes the server's public key to `../frontiernav-server.txt` for the Ether Link build.
+   - writes the server's public key to `../app/frontiernav-server.txt` for the Ether Link build.
 3. Open `https://frontiernav.kinaimma.xyz/admin`, sign in through Cloudflare Access, scan the authenticator QR.
 4. Rebuild Ether Link (build-3).
 

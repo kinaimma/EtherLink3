@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!-- Interlink Portable (Ether Link 3.0.0; 3.1: with the HUD, Stream Deck and FrontierNav): index.html with only Interlink's scripts. The server serves it as the
+     home page in the "interlink" edition (main.go). Keep the markup in step with index.html. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SC · Interlink Portable</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%2303070d'/%3E%3Cpath d='M32 6 56 32 32 58 8 32Z' fill='none' stroke='%2329d3ff' stroke-width='5'/%3E%3Cpath d='M32 20 44 32 32 44 20 32Z' fill='%2329d3ff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/hud.css">
+<link rel="stylesheet" href="css/deck.css">
+<link rel="stylesheet" href="css/fx.css">
+<link rel="stylesheet" href="css/chassis.css">
+<script type="importmap">{"imports":{"three":"/js/m3d/three.module.js"}}</script>
+<script>window.EL_EDITION = "interlink";   /* Interlink Portable: only Interlink (edition.go) */</script>
+</head>
+<body data-theme="fleet" class="el-portable">
+<header class="topbar">
+  <button id="menuBtn" class="hamburger" title="Switch feature" aria-label="Switch feature"><span></span><span></span><span></span></button>
+  <div class="brand"><span class="brand-mark">◆</span><span class="brand-sc">SC</span>INTERLINK<span class="brand-sep">//</span><span class="brand-sub" id="brandSub">—</span></div>
+  <button id="backBtn" class="back-btn" title="Back"></button>
+  <div class="top-right">
+    <span id="afkChip" class="afk-chip"><button id="afkSw" class="afk-sw" role="switch" aria-checked="false" title="Turn Anti-AFK on or off"><i></i></button><span id="afkTxt" title="Anti-AFK settings">AFK OFF</span></span>
+    <span id="saveStatus" class="save-status">LOADING</span>
+    <span class="ver" id="verTag">5.0</span>
+  </div>
+</header>
+<aside id="drawer" class="drawer" aria-label="Features"></aside>
+<div id="drawerScrim" class="drawer-scrim"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Section menu"></nav>
+  <main id="main"></main>
+</div>
+<div id="player" class="player"></div>
+<audio id="audio" preload="none"></audio>
+<datalist id="locList"></datalist>
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast"></div>
+
+<script src="js/build-config.js"></script>
+<script src="js/core.js"></script>
+<script src="js/gameicons.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/hud-core.js"></script>
+<script src="js/f-hud.js"></script>
+<script src="js/f-streamdeck.js"></script>
+<script src="js/deck.js"></script>
+<script src="js/f-fleet.js"></script>
+<script src="js/f-telemetry.js"></script>
+<script src="js/fnav.js"></script>
+<script src="js/f-portable.js"></script>
+<script src="js/chassis.js"></script>
+<script src="js/tour.js"></script>
+<script>App.boot();</script>
+</body>
+</html>

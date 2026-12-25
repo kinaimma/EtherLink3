@@ -842,7 +842,7 @@ func (s *Source) roleTextures(items []map[string]any) []string {
 		for _, mt := range mats {
 			T := m(mt["textures"])
 			png := func(k string) string { return str(m(T[k])["png"]) }
-			for _, kr := range [][2]string{{"TexSlot1", "col"}, {"TexSlot5", "col"}, {"TexSlot2", "nrm"}, {"TexSlot3", "nrm"}, {"TexSlot9", "col"}, {"TexSlot12", "blend"}, {"TexSlot11", "g_wear"}, {"TexSlot13", "g_hal"}} {
+			for _, kr := range [][2]string{{"TexSlot1", "col"}, {"TexSlot5", "col"}, {"TexSlot2", "nrm"}, {"TexSlot3", "nrm"}, {"TexSlot9", "col"}, {"TexSlot10", "col"}, {"TexSlot12", "blend"}, {"TexSlot11", "g_wear"}, {"TexSlot13", "g_hal"}} {
 				put(png(kr[0]), kr[1])
 			}
 			if t3 := png("TexSlot3"); strings.HasSuffix(t3, "_ddna.png") && s.glossExists(t3) {
