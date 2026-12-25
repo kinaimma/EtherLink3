@@ -11,16 +11,16 @@ Inv.onChange(rr);
 function picker(){
   const res = UI.addOpen ? (T.pick = Inv.search(UI.add, () => { T.pick = Inv.search(UI.add); rr(); })) : [];
   return `<div class="panel trk-add"><div class="panel-title">Add an item</div>
-    <div class="trk-pick"><input class="inp" id="trkAdd" placeholder="Search any item, ore or commodity…" value="${esc(UI.add)}" data-input="add" data-fkey="trk-add" autocomplete="off">
+    <div class="trk-pick"><input class="inp" id="trkAdd" placeholder="Search items, ores and commodities  ( / )" value="${esc(UI.add)}" data-input="add" data-fkey="trk-add" autocomplete="off">
       ${UI.addOpen && UI.add.trim() ? `<div class="trk-res">${res.map(x => `<button class="trk-opt" data-trk-pick="${esc(x.name)}"><b>${esc(x.name)}</b><small>${esc(x.kind || "")}</small></button>`).join("")}
         <button class="trk-opt new" data-trk-pick="${esc(UI.add.trim())}"><b>＋ Add “${esc(UI.add.trim())}”</b><small>as typed</small></button></div>` : ""}</div>
-    <p class="hint" style="margin-bottom:0">Pick an item, then where it is and how many. Add more places for the same item any time (Titanium at Nyx Gateway <i>and</i> HUR-L2).</p></div>`;
+    <p class="hint" style="margin-bottom:0">Pick an item, then where it is and how many. You can add more places for the same item.</p></div>`;
 }
 function viewItems(){
   const q = UI.q.trim().toLowerCase();
   const items = Inv.items().filter(n => !q || n.toLowerCase().includes(q) || Inv.stacks(n).some(x => (x.loc || "").toLowerCase().includes(q) || (x.note || "").toLowerCase().includes(q)));
-  let h = UIx.head("Inventory", "Item Tracker") + picker();
-  h += `<div class="panel mt"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter by item, place or note…" value="${esc(UI.q)}" data-input="q" data-fkey="trk-q"></div>
+  let h = UIx.head("Item Tracker", "Items") + picker();
+  h += `<div class="panel mt"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter by item, place or note" value="${esc(UI.q)}" data-input="q" data-fkey="trk-q"></div>
     <span class="muted mono" style="font-size:12px">${Inv.items().length} items · ${Inv.locationsUsed().length} places</span></div>`;
   h += items.length ? `<div class="trk-list">${items.map(n => `<div class="trk-row"><div class="trk-name"><b>${App.matLink ? App.matLink(n) : esc(n)}</b><small>${fmt(Inv.total(n))} total</small></div>
       ${Inv.stacksUI(n, {all: true})}<button class="x-btn" data-trk-del="${esc(n)}" title="Stop tracking this item">✕</button></div>`).join("")}</div>`
@@ -29,7 +29,7 @@ function viewItems(){
 }
 function viewPlaces(){
   const g = Inv.byLocation(), keys = Object.keys(g).sort((a, b) => (a.startsWith("—") - b.startsWith("—")) || a.localeCompare(b));
-  let h = UIx.head("Inventory", "By Location");
+  let h = UIx.head("Item Tracker", "By location");
   if (!keys.length) return h + UIx.empty("◈", "Nothing stored yet", "Items you add in Item Tracker or Wikelo show up here, grouped by where they're kept.");
   return h + `<div class="lgrid">${keys.map(loc => `<div class="panel lcard"><h4>${esc(loc)}</h4><ul>${g[loc].sort((a, b) => a[0].localeCompare(b[0])).map(([k, x]) =>
     `<li><span>${App.matLink ? App.matLink(k) : esc(k)}${x.for ? ` <i class="inv-for">for ${esc({wikelo: "Wikelo"}[x.for] || x.for)}</i>` : ""}</span><span>${fmt(+x.qty || 0)}</span></li>`).join("")}</ul></div>`).join("")}</div>`;
@@ -56,7 +56,7 @@ App.register({
   id: "tracker", name: "Item Tracker", tagline: "What you own, where", icon: "▦", theme: "tracker", rgb: "120,200,255",
   desc: "Log any item and every place you keep it. Shared with Wikelo, Shipyard, Armory, Outfits and Regolith.",
   ui: UI,
-  nav: () => [["Inventory"], ["items", "▦", "Items", Inv.items().length], ["places", "◈", "By Location", Inv.locationsUsed().length]],
+  nav: () => [["Inventory"], ["items", "▦", "Items", Inv.items().length], ["places", "◈", "By location", Inv.locationsUsed().length]],
   render: () => (UI.view === "places" ? viewPlaces : viewItems)(),
   after: () => Inv.loadLocations(),
   onClick, onInput, onKey,

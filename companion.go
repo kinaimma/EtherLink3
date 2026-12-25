@@ -73,11 +73,12 @@ import (
 )
 
 const (
-	companionPort    = 47660
-	companionProto   = "etherlink-companion/1"
-	companionPairFor = 3 * time.Minute
-	companionMaxDevs = 8
-	companionIdle    = 35 * time.Second // the phone pings every 10 s
+	companionPort     = 47660
+	companionProto    = "etherlink-companion/1"
+	companionPairFor  = 3 * time.Minute
+	companionMaxDevs  = 8
+	companionIdle     = 35 * time.Second // the phone pings every 10 s
+	companionMaxConns = 64               // open connections at once (8 phones, each with its live link and a few requests)
 )
 
 type phoneDevice struct {
@@ -114,6 +115,7 @@ type companion struct {
 	codeTil time.Time
 	codeQR  string // the pairing QR code (SVG) for code
 	fails   map[string]*fleetFail
+	failAll failBudget // wrong codes from everyone: too many end the pairing code
 	live    map[*phoneLive]bool
 	err     string
 	acts    []phoneAct           // the last game actions phones ran (newest last), for Systems
@@ -226,14 +228,51 @@ func (c *companion) start() error {
 	mux.HandleFunc("/companion/v1/file", c.lan(c.srvFile))
 	mux.HandleFunc("/companion/v1/actions", c.lan(c.srvActions))
 	mux.HandleFunc("/companion/v1/action", c.lan(c.srvAction))
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(discardWriter{}, "", 0)}
+	// timeouts and a cap on connections, so idle or trickling ones can't pile up (stress test 12-20); no write
+	// timeout: files can be large, and the live link clears its deadlines once upgraded
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
+		ErrorLog: log.New(discardWriter{}, "", 0)}
 	c.srv = srv
+	ln = &capListener{Listener: ln, sem: make(chan struct{}, companionMaxConns)}
 	go func() {
 		if err := srv.Serve(tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("phone link: %v", err)
 		}
 	}()
 	return nil
+}
+
+// capListener: at most cap(sem) connections at a time; more are closed straight away
+type capListener struct {
+	net.Listener
+	sem chan struct{}
+}
+
+func (l *capListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case l.sem <- struct{}{}:
+			return &capConn{Conn: conn, sem: l.sem}, nil
+		default:
+			_ = conn.Close()
+		}
+	}
+}
+
+type capConn struct {
+	net.Conn
+	sem  chan struct{}
+	once sync.Once
+}
+
+func (c *capConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() { <-c.sem })
+	return err
 }
 
 type discardWriter struct{}
@@ -308,28 +347,40 @@ func (c *companion) srvPair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := remoteIP(r)
+	fk := failKey(ip) // an IPv6 /64 counts as one address (stress test 12-20)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := time.Now()
+	for k, x := range c.fails { // old ones go, so the map can't grow without end
+		if now.After(x.until) {
+			delete(c.fails, k)
+		}
+	}
 	if c.code == "" || time.Now().After(c.codeTil) {
 		writeJSONTo(w, http.StatusGone, map[string]string{"error": "Pairing isn't on: start it in Ether Link (Systems → Phone link)."})
 		return
 	}
-	if x := c.fails[ip]; x != nil && x.n >= fleetMaxFails && time.Now().Before(x.until) {
+	if x := c.fails[fk]; x != nil && x.n >= fleetMaxFails && time.Now().Before(x.until) {
 		writeJSONTo(w, http.StatusTooManyRequests, map[string]string{"error": "Too many wrong codes. Try again in a few minutes."})
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(digitsOnly(req.Code)), []byte(c.code)) != 1 {
-		x := c.fails[ip]
+		x := c.fails[fk]
 		if x == nil {
 			x = &fleetFail{}
-			c.fails[ip] = x
+			c.fails[fk] = x
 		}
 		x.n++
 		x.until = time.Now().Add(fleetBlockFor)
+		if c.failAll.add(now) { // guessing from many addresses: this code is spent, pairing has to be started again
+			c.code = ""
+			writeJSONTo(w, http.StatusGone, map[string]string{"error": "Too many wrong codes: pairing stopped. Start it again in Ether Link."})
+			return
+		}
 		writeJSONTo(w, http.StatusForbidden, map[string]string{"error": "Wrong pairing code."})
 		return
 	}
-	delete(c.fails, ip)
+	delete(c.fails, fk)
 	if len(c.cfg.Devices) >= companionMaxDevs {
 		writeJSONTo(w, http.StatusConflict, map[string]string{"error": "Too many phones linked: remove one in Ether Link first."})
 		return

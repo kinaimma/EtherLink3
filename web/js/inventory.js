@@ -12,13 +12,23 @@
 const T = s => String(s ?? "").trim();
 const norm = s => T(s).toLowerCase();
 let cfg = null;
-const sec = () => { if (!cfg){ cfg = App.sec("inventory"); cfg.items ||= {}; cfg.v ||= 1; } return cfg; };
+/* items is keyed by whatever the user typed, so it's kept prototype-less: "constructor" or "__proto__"
+   are just item names (stress test 12-20). Re-checked when another window's sync swaps the section in. */
+function cleanItems(o){
+  const out = Object.create(null);
+  if (o && typeof o === "object" && !Array.isArray(o)) for (const k of Object.keys(o)) if (Array.isArray(o[k])) out[k] = o[k].filter(x => x && typeof x === "object");
+  return out;
+}
+// also when another window's sync filled the same section object in place (App._adopt) with a plain items object
+const sec = () => { const s = App.sec("inventory"); if (s !== cfg || !s.items || Object.getPrototypeOf(s.items) !== null){ cfg = s; cfg.items = cleanItems(cfg.items); cfg.v ||= 1; } return cfg; };
 const listeners = new Set();
 let saveT = 0;
 function changed(){
   clearTimeout(saveT); saveT = setTimeout(() => App.saveSettings(), 250);
   for (const f of listeners){ try { f(); } catch(e){ console.error(e); } }
 }
+/* quantities: a number from 0 to a billion ("1e400" or "-5" typed in a box can't break totals or the save) */
+const qn = v => Math.min(1e9, Math.max(0, +v || 0));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 /* item names are matched case-insensitively; the first spelling saved is kept */
 function keyOf(name){ const n = norm(name), it = sec().items; if (it[name]) return name; return Object.keys(it).find(k => norm(k) === n) || T(name); }
@@ -45,13 +55,13 @@ const Inv = {
     const k = keyOf(name); if (!k) return;
     const list = sec().items[k] ||= [], tag = opts.for || "";
     const hit = list.find(x => norm(x.loc) === norm(loc) && (x.for || "") === tag);
-    if (hit){ hit.qty = +((+hit.qty || 0) + (+qty || 0)).toFixed(3); if (opts.note) hit.note = opts.note; hit.at = Date.now(); }
-    else list.push({id: uid(), loc: T(loc), qty: +(+qty || 0).toFixed(3), for: tag, note: opts.note || "", at: Date.now()});
+    if (hit){ hit.qty = +qn((+hit.qty || 0) + qn(qty)).toFixed(3); if (opts.note) hit.note = opts.note; hit.at = Date.now(); }
+    else list.push({id: uid(), loc: T(loc), qty: +qn(qty).toFixed(3), for: tag, note: opts.note || "", at: Date.now()});
     Inv._clean(k); changed();
   },
   update(name, id, patch){
     const k = keyOf(name), x = (sec().items[k] || []).find(s => s.id === id); if (!x) return;
-    Object.assign(x, patch, {at: Date.now()}); if ("qty" in patch) x.qty = Math.max(0, +(+x.qty || 0).toFixed(3));
+    Object.assign(x, patch, {at: Date.now()}); if ("qty" in patch) x.qty = +qn(x.qty).toFixed(3);
     if ("loc" in patch) x.loc = T(x.loc);
     /* two entries now at the same place for the same purpose: fold them together */
     const list = sec().items[k], twin = list.find(s => s !== x && norm(s.loc) === norm(x.loc) && (s.for || "") === (x.for || ""));
@@ -61,7 +71,7 @@ const Inv = {
   remove(name, id){ const k = keyOf(name), list = sec().items[k]; if (!list) return; const i = list.findIndex(s => s.id === id); if (i >= 0) list.splice(i, 1); Inv._clean(k); changed(); },
   /* set the total held for a purpose: grows or shrinks its entries (newest first when shrinking) */
   setTotal(name, v, tag = ""){
-    const k = keyOf(name); v = Math.max(0, +v || 0);
+    const k = keyOf(name); v = qn(v);
     const list = sec().items[k] ||= [], mine = list.filter(x => (x.for || "") === tag);
     let d = +(v - mine.reduce((a, x) => a + (+x.qty || 0), 0)).toFixed(3);
     if (d > 0){ const t = mine.find(x => !x.loc) || mine[0]; if (t) t.qty = +((+t.qty || 0) + d).toFixed(3); else list.push({id: uid(), loc: "", qty: d, for: tag, note: "", at: Date.now()}); }

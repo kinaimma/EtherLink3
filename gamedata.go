@@ -30,6 +30,15 @@ var embeddedFactions []byte
 //go:embed gamedata/keybinds.min.json.gz
 var embeddedKeybinds []byte
 
+// Mining and Wikelo as read from the game files of 5.0.205.33738 (12-19), for when the player's own files can't be
+// read. Same format the game-built sets have; "build" has no space, which is how the pages tell the built-in copy.
+//
+//go:embed gamedata/mining.min.json.gz
+var embeddedMining []byte
+
+//go:embed gamedata/wikelo.min.json.gz
+var embeddedWikelo []byte
+
 // Faction logos and rank icons, built in (KinaImma, 2026-11-29: personal app, so the
 // game's own UI art ships inside the exe). ui-assets.zip holds SCUnpacked/app-assets
 // (ui_assets.py output, lower-case paths, PNG/SVG). A folder on disk still wins, so
@@ -65,6 +74,8 @@ func builtinAsset(rel string) ([]byte, bool) {
 var gameDataSets = map[string][]byte{
 	"factions": embeddedFactions,
 	"keybinds": embeddedKeybinds,
+	"mining":   embeddedMining,
+	"wikelo":   embeddedWikelo,
 }
 
 type gameData struct {

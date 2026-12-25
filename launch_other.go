@@ -39,6 +39,7 @@ func openPopout(url string)       { openExternal(url) }
 func openAppWindow(url, _ string) { openExternal(url) }
 func openExternal(url string)     { _ = exec.Command(opener(), url).Start() }
 func openFolder(dir string)       { _ = exec.Command(opener(), dir).Start() }
+func openFile(path string)        { _ = exec.Command(opener(), path).Start() }
 
 func fatal(err error) {
 	fmt.Fprintln(os.Stderr, "SC Ether Link couldn't start:", err)

@@ -23,8 +23,8 @@ function buildNote(S){
   const b = gameBuild(); if (!b?.found || !S?.ver) return "";
   const mine = b.change, data = changeOf(S.ver);
   if (!mine || !data) return "";
-  if (mine === data) return ` · <span class="tag good" title="The data matches your installed build">matches your game</span>`;
-  return ` · <span class="tag fav" title="Your ${esc(b.channel)} install is build ${esc(mine)}; the Wiki data is from ${esc(data)}. Numbers can differ until the Wiki catches up.">your game is build ${esc(mine)}</span>`;
+  if (mine === data) return ` · <span class="tag good">Data matches your game</span>`;
+  return ` · <span class="tag fav">Data is from a different game build</span>${UIx.help(`Ship data comes from the Star Citizen Wiki, which is from build ${esc(data)}. Your game is build ${esc(mine)}. Some numbers may differ until the Wiki updates.`)}`;
 }   // swap dialog state
 let cfg;
 
@@ -360,8 +360,7 @@ async function fromRegolith(fit, save){
 
 /* ---------------- views ---------------- */
 function head(title, right = ""){
-  const n = cfg.cart.reduce((s, c) => s + c.qty, 0);
-  return UIx.head("Shipyard", title, `${right}<button class="btn ghost sm" data-nav-go="cart">Cart${n ? ` <span class="sy-cnt">${n}</span>` : ""}</button>`);
+  return UIx.head("Shipyard", title, right);
 }
 /* Ship picker: search on top, then cards with the ship's own 3/4 render (or the wiki picture), like Item Finder's places. */
 function packIds(){
@@ -419,7 +418,7 @@ window.ShipCards = (() => {
           ${o.curName ? `<button class="btn ghost sm" data-scclose style="margin-left:auto">Back to ${esc(o.curName)}</button>` : ""}</div>` + g.html;
       }
     }
-    return `<div class="sy-pick sc-pick ${S.open ? "open" : ""}" data-scp="${esc(key)}"><input class="inp" placeholder="${esc(o.placeholder || "Search a ship or vehicle: name, maker or role…  ( / )")}" value="${esc(S.q)}" data-scq data-fkey="scq-${esc(key)}" autocomplete="off">${body}</div>`;
+    return `<div class="sy-pick sc-pick ${S.open ? "open" : ""}" data-scp="${esc(key)}"><input class="inp" placeholder="${esc(o.placeholder || "Search ships and vehicles  ( / )")}" value="${esc(S.q)}" data-scq data-fkey="scq-${esc(key)}" autocomplete="off">${body}</div>`;
   }
   const keyOf = el => el?.closest?.("[data-scp]")?.dataset.scp;
   const close = k => { const S = st(k); S.open = false; S.q = ""; S.more = 48; };
@@ -469,7 +468,7 @@ function shipPicker(){
           : `<div class="muted" style="padding:14px 2px">No ship matches${q ? ` “${esc(UI.shipQ)}”` : ""}.</div>`);
     }
   }
-  return `<div class="sy-pick ${open ? "open" : ""}"><input class="inp" placeholder="Search a ship or vehicle: name, maker or role…  ( / )" value="${esc(UI.shipQ)}" data-shipq data-fkey="shipq" autocomplete="off">${body}</div>`;
+  return `<div class="sy-pick ${open ? "open" : ""}"><input class="inp" placeholder="Search ships and vehicles  ( / )" value="${esc(UI.shipQ)}" data-shipq data-fkey="shipq" autocomplete="off">${body}</div>`;
 }
 function needDesktop(title){ return App.desktop ? "" : head(title) + UIx.empty("⬡", "Needs the desktop app", "Shipyard loads ship and component data through SCEtherLink.exe."); }
 
@@ -627,7 +626,11 @@ async function mountShip(id){
     SM.loading = true; SM.err = "";
     try {
       const mod = await import("/js/m3d/viewer.js");
-      SM.viewer = await mod.createShipViewer(SM.host, id, {systems: SM.sys, onPin: name => focusPin(name), onInterior: () => rr()}); SM.viewerFor = id; SM.viewerPaint = ""; SM.intAsk = false;
+      const v = await mod.createShipViewer(SM.host, id, {systems: SM.sys, onPin: name => focusPin(name), onInterior: () => rr()});
+      /* left the page, closed the 3D view or picked another ship while it loaded: drop it (stress test 12-20) */
+      const cur = ship();
+      if (!here() || SM.view !== "3d" || !cur || modelId(cur) !== id){ v.dispose(); SM.loading = false; return here() && rr(); }
+      SM.viewer = v; SM.viewerFor = id; SM.viewerPaint = ""; SM.intAsk = false;
     } catch(e){ SM.err = e.message || String(e); }
     SM.loading = false; slot.querySelector(".of-3dbusy")?.classList.remove("on");
     if (SM.err) return rr();
@@ -661,8 +664,8 @@ function viewBuild(){
   h += `<div class="sy-ship"><div class="sy-img">${S.img ? `<img src="${esc(S.img)}" alt="" referrerpolicy="no-referrer">` : `<span>⬡</span>`}</div>
     <div class="sy-ship-info"><div class="muted">${esc(S.mfr)}</div><h2>${esc(S.name)}</h2>
       <div class="tags">${S.size ? `<span class="tag acc">S${S.size}</span>` : ""}${S.career ? `<span class="tag">${esc(S.career)}</span>` : ""}${S.role ? `<span class="tag">${esc(S.role)}</span>` : ""}${S.cargo ? `<span class="tag">${fmtNum(S.cargo)} SCU</span>` : ""}${S.face ? `<span class="tag">${esc(S.face)} shields</span>` : ""}</div>
-      <div class="muted" style="font-size:12px;margin-top:8px">${nChanged ? `${nChanged} part${nChanged > 1 ? "s" : ""} changed from stock · ` : "Stock loadout · "}data ${esc(S.ver || "—")}${buildNote(S)}${pending.length ? ` · <span class="spin"></span> loading ${pending.map(c => T[c].label.toLowerCase()).join(", ")}…` : ""}</div></div>
-    <div class="sy-ship-act"><button class="btn" data-act="toCart" ${nChanged ? "" : "disabled"}>Add non-stock parts to cart</button><div class="muted" style="font-size:11.5px">Every swapped-in part, then the cart finds the fewest shop stops.</div></div></div>`;
+      <div class="muted" style="font-size:12px;margin-top:8px">${nChanged ? `${nChanged} part${nChanged > 1 ? "s" : ""} changed from stock` : "Stock loadout"}${buildNote(S)}${pending.length ? ` · <span class="spin"></span> loading ${pending.map(c => T[c].label.toLowerCase()).join(", ")}…` : ""}</div></div>
+    <div class="sy-ship-act"><div class="sy-tocart"><button class="btn" data-act="toCart" ${nChanged ? "" : "disabled"}>Add swapped parts to cart</button>${UIx.help("Adds every part you swapped in. The cart then finds the fewest shops to buy them from.")}</div></div></div>`;
   h += shipHero(S);      // model box (renders, live 3D, hardpoints) between the ship bar and the stats
   h += statCards(t);
   const mg = S.groups.filter(gr => gr.type === "MiningModifier");
@@ -672,27 +675,26 @@ function viewBuild(){
   const sys = COMP.map(c => S.groups.find(gr => gr.type === c)).filter(Boolean);
   const showArm = arm.length || !mg.length;
   h += `<div class="sy-lo ${showArm ? "" : "one"}">
-    ${showArm ? `<section class="sy-col cat-gun"><div class="sy-colh"><span class="ic">${T.WeaponGun.g}</span><h3>Armament</h3>
+    ${showArm ? `<section class="sy-col cat-gun"><div class="sy-colh"><span class="ic">${T.WeaponGun.g}</span><h3>Armament${UIx.help("Mounts, turrets and missile racks show as fitted. You can swap the guns and missiles in them.")}</h3>
       <span class="sy-colsum">${t.guns ? `<span><b>${k(t.dps)}</b> DPS</span><span><b>${k(t.alpha)}</b> alpha</span>` : ""}${t.missiles ? `<span><b>${k(t.mDmg)}</b> missile dmg</span>` : ""}</span></div>
       ${arm.map(groupCard).join("") || `<p class="muted">No weapon hardpoints.</p>`}</section>` : ""}
     <section class="sy-col cat-sys"><div class="sy-colh"><span class="ic">◈</span><h3>Systems</h3>
       <span class="sy-colsum"><span><b>${k(t.shHp)}</b> shield HP</span><span><b class="${t.pMax > t.pGen ? "dn" : ""}">${f1(t.pMax)}</b> / ${f1(t.pGen)} pips</span></span></div>
       ${sys.map(groupCard).join("")}</section></div>`;
-  h += `<p class="hint">Mounts, turrets and missile racks are shown as fitted; the guns and missiles in them can be swapped. Power and cooling count the swappable components only: thrusters, life support and other fixed systems also draw from the ship.</p>`;
   return h;
 }
 function statCards(t){
   const bar = (used, gen, cls) => { const p = gen ? Math.min(100, used / gen * 100) : (used ? 100 : 0); return `<div class="sy-bar ${used > gen ? "over" : ""} ${cls || ""}"><i style="width:${p.toFixed(1)}%"></i></div>`; };
   const cats = (field) => ["Shield", "WeaponGun", "QuantumDrive", "Radar", "Cooler", "PowerPlant"].map(c => t.by[c] && (t.by[c][field + "Max"] || t.by[c][field + "Min"]) ? `<div class="sy-brk"><span>${T[c].g} ${esc(T[c].label)}</span><b>${f1(t.by[c][field + "Min"])}${t.by[c][field + "Max"] !== t.by[c][field + "Min"] ? "–" + f1(t.by[c][field + "Max"]) : ""}</b></div>` : "").join("");
-  const pw = `<div class="sy-card cat-pwr"><div class="lbl">Power budget</div>
+  const pw = `<div class="sy-card cat-pwr"><div class="lbl">Power budget${UIx.help("Each component uses a certain amount of power. Total power pips depend on the power plant you have equipped.")}</div>
     <div class="sy-big"><b class="${t.pMax > t.pGen ? "dn" : ""}">${f1(t.pMax)}</b><span>/ ${f1(t.pGen)} pips</span></div>
-    ${bar(t.pMax, t.pGen)}<div class="muted sy-sub">Components draw ${f1(t.pMin)} pips idle and ${f1(t.pMax)} at full power. Power plants make ${f1(t.pGen)}.</div>
-    ${t.pMax > t.pGen ? `<div class="note-box bad sm">At full draw you're ${f1(t.pMax - t.pGen)} pips short, so not everything can run at full power at once.</div>` : ""}
+    ${bar(t.pMax, t.pGen)}
+    ${t.pMax > t.pGen ? `<div class="note-box bad sm">Currently equipped components exceed maximum power plant pips.</div>` : ""}
     <div class="sy-brks">${cats("p")}</div></div>`;
-  const cl = `<div class="sy-card cat-cool"><div class="lbl">Cooling budget</div>
+  const cl = `<div class="sy-card cat-cool"><div class="lbl">Cooling budget${UIx.help("Each component needs a certain amount of coolant. Total coolant depends on the coolers you have equipped.")}</div>
     <div class="sy-big"><b class="${t.cMax > t.cGen ? "dn" : ""}">${f1(t.cMax)}</b><span>/ ${f1(t.cGen)} coolant</span></div>
-    ${bar(t.cMax, t.cGen, "cool")}<div class="muted sy-sub">Components need ${f1(t.cMin)} idle and ${f1(t.cMax)} at full power. Coolers make ${f1(t.cGen)}.</div>
-    ${t.cMax > t.cGen ? `<div class="note-box bad sm">At full draw the coolers are ${f1(t.cMax - t.cGen)} short, so the ship will run hot.</div>` : ""}
+    ${bar(t.cMax, t.cGen, "cool")}
+    ${t.cMax > t.cGen ? `<div class="note-box bad sm">Currently equipped components exceed maximum cooler coolant.</div>` : ""}
     <div class="sy-brks">${cats("c")}</div></div>`;
   const dmg = `<div class="sy-card cat-gun"><div class="lbl">Damage</div><div class="sy-trio"><div><b>${k(t.dps)}</b><span>DPS</span></div><div><b>${k(t.sust)}</b><span>Sustained 60 s</span></div><div><b>${k(t.alpha)}</b><span>Alpha</span></div></div>
     <div class="sy-brk"><span>${T.WeaponGun.g} ${t.guns} guns</span><b></b></div><div class="sy-brk"><span>${T.Missile.g} ${t.missiles} missiles</span><b>${k(t.mDmg)} dmg</b></div></div>`;
@@ -812,12 +814,12 @@ function openSwap(keys){
   m.innerHTML = `<div class="panel sy-modal">
     <div class="sy-mh"><h3>Swap ${esc(T[sl.type].one)} <span class="sy-size">S${sl.min === sl.max ? sl.max : sl.min + "–" + sl.max}</span></h3><button class="x-btn" data-mclose>✕</button></div>
     <div class="muted" style="margin:-6px 0 12px">Now fitted: <b>${cur ? esc(cur.name) : "nothing"}</b>${keys.length > 1 ? ` (${keys.length} slots)` : ""}</div>
-    <div class="sy-mf"><input class="inp" style="flex:1;min-width:200px" placeholder="Search…" data-mq autofocus>
+    <div class="sy-mf"><input class="inp" style="flex:1;min-width:200px" placeholder="Search ${esc(T[sl.type].label.toLowerCase())}" data-mq autofocus>
       ${sl.type === "WeaponGun" || sl.type === "Missile" ? `<div class="seg" data-grp="dmg">${["All","Physical","Energy","Distortion"].map(x => `<button class="${x === "All" ? "on" : ""}" data-v="${x}">${x}</button>`).join("")}</div>` : ""}
       ${wTypes ? `<div class="seg" data-grp="wt">${wTypes.map(x => `<button class="${x === "All" ? "on" : ""}" data-v="${x}">${x}</button>`).join("")}</div>` : ""}
       ${COMP.includes(sl.type) ? `<div class="seg" data-grp="cls">${["All", ...CLASSES].map(x => `<button class="${x === "All" ? "on" : ""}" data-v="${x}">${x}</button>`).join("")}</div>
       <div class="seg" data-grp="grade">${["All","A","B","C","D"].map(x => `<button class="${x === "All" ? "on" : ""}" data-v="${x}">${x}</button>`).join("")}</div>` : ""}
-      <label class="opt-chk"><input type="checkbox" data-mbuy> Buyable only</label></div>
+      <label class="opt-chk"><input type="checkbox" data-mbuy> Sold in shops</label></div>
     <div id="swTable" class="sy-mt"></div>
     <div class="sy-mfoot"><span class="muted" id="swCount"></span><div class="sp"></div>
       ${nMatch > keys.length ? `<label class="opt-chk"><input type="checkbox" data-mall> Install in all ${nMatch} matching slots</label>` : ""}
@@ -888,8 +890,13 @@ function viewHangar(){
 const shareCode = () => "ETHER1:" + btoa(unescape(encodeURIComponent(JSON.stringify({s: L().ship, c: L().sel}))));
 function readCode(code){
   const m = String(code).trim().match(/^ETHER1:([A-Za-z0-9+/=]+)$/); if (!m) throw new Error("That isn't an Ether Link loadout code.");
-  const j = JSON.parse(decodeURIComponent(escape(atob(m[1])))); if (!j.s) throw new Error("The code has no ship in it.");
-  return {ship: j.s, sel: j.c || {}};
+  const j = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+  if (!j || typeof j.s !== "string" || !j.s) throw new Error("The code has no ship in it.");
+  /* the parts: port -> part name, or null for a part taken out (Remove in the swap dialog); nothing else, so a
+     hand-made code can't put odd values into the loadout */
+  const c = j.c ?? {};
+  if (typeof c !== "object" || Array.isArray(c) || Object.values(c).some(v => v !== null && typeof v !== "string")) throw new Error("That loadout code is damaged.");
+  return {ship: j.s, sel: Object.fromEntries(Object.entries(c))};
 }
 
 /* ---------------- cart ---------------- */
@@ -955,7 +962,7 @@ function viewCart(){
   const unknown = cfg.cart.filter(c => !item(c.uuid));
   if (unknown.length) for (const t of CATS) loadCat(t);
   let h = head("Cart", cfg.cart.length ? `<button class="btn ghost sm" data-act="copyList">Copy list</button><button class="btn ghost sm bad" data-act="emptyCart">Empty cart</button>` : "");
-  if (!cfg.cart.length) return h + UIx.empty("◫", "Your cart is empty", "Build a loadout and press <b>Add non-stock parts to cart</b>, or add parts from the swap list.");
+  if (!cfg.cart.length) return h + UIx.empty("◫", "Your cart is empty", "Build a loadout and press <b>Add swapped parts to cart</b>.");
   if (unknown.length && Y.loadingCats) return h + UIx.loading("Loading prices for the parts in your cart…");
   const P = planCart();
   const other = (() => { const m = cfg.cartMode; cfg.cartMode = m === "stops" ? "cheapest" : "stops"; const o = planCart(); cfg.cartMode = m; return o; })();
@@ -993,15 +1000,14 @@ function cartText(){
 function viewData(){
   const S = ship();
   const rows = CATS.map(c => { const x = Y.cat[c]; return `<tr><td>${T[c].g} ${esc(T[c].label)}</td><td class="num">${x?.items ? x.items.length : "—"}</td><td>${x?.loading ? `<span class="spin"></span> page ${x.page || 1} of ${x.pages || "?"}` : x?.err ? `<span class="tag bad">${esc(x.err)}</span>` : x?.items ? `<span class="tag good">ready</span>` : `<span class="tag">not loaded</span>`}</td></tr>`; }).join("");
-  return head("Data") + `<div class="grid2"><div class="panel"><div class="panel-title">Component data</div>
+  return head("Data Source") + `<div class="grid2"><div class="panel"><div class="panel-title">Component data</div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Type</th><th class="num">Items</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn ghost" data-act="loadAll">Load everything now</button></div>
-    <p class="hint">Wiki data: <b>${esc(S?.ver || "—")}</b>. Ships: ${Y.ships ? Y.ships.length : "—"}.</p>
-    ${(() => { const b = gameBuild(); return b?.found ? `<p class="hint">Your game (${esc(b.channel)}): <b>build ${esc(b.change)}</b>, version ${esc(b.version)}, ${esc(b.branch)}, built ${esc(b.date)}.${S?.ver && changeOf(S.ver) && changeOf(S.ver) !== b.change ? " The Wiki data is from a different build, so a few numbers may differ until it updates." : ""}</p>` : `<p class="hint">Your game build will show here once the app finds your Star Citizen folder.</p>`; })()}</div>
+    <div style="display:flex;gap:8px;margin-top:12px;align-items:center"><button class="btn ghost" data-act="loadAll">Download all now</button>${UIx.help("Component data downloads when you first need it. This downloads all of it at once.")}</div>
+    <p class="hint">${Y.ships ? `${Y.ships.length} ships and vehicles.` : ""}${S?.ver ? ` Wiki data: ${esc(S.ver)}.` : ""}</p>
+    ${(() => { const b = gameBuild(); return b?.found ? `<p class="hint">Star Citizen (${esc(b.channel)}): <b>${esc(b.version)}</b>, build ${esc(b.change)}.${S?.ver && changeOf(S.ver) && changeOf(S.ver) !== b.change ? " The Wiki data is from a different build, so some numbers may differ until it updates." : ""}</p>` : `<p class="hint">Star Citizen could not be automatically located. Set the game folder in Systems.</p>`; })()}</div>
     <div class="panel"><div class="panel-title">Where the data comes from</div>
-    <p class="hint" style="margin-top:0">Ships, loadouts and component stats come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>, which is generated from the game's files for each patch and tagged with the game build. Shop prices are UEX community reports included with it.</p>
-    <p class="hint">When a new patch lands, the Wiki updates and the app picks it up on its own: lookups are cached for 12 hours, and <b>Systems → Settings → Clear cache</b> forces a fresh download. No app update is needed unless the Wiki changes its format.</p>
-    <p class="hint">The power and cooling numbers are a budget: pips and coolant made vs. what the swappable components want at idle and at full power. The game's own pip allocation isn't simulated.</p></div></div>`;
+    <p class="hint" style="margin-top:0">Ships, loadouts and component stats come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>, which is built from the game files for each patch. Shop prices are UEX community reports.</p>
+    <p class="hint">New patch data downloads automatically. Downloads are kept for 12 hours. To get fresh data now, use <a href="#" data-feature-go="systems" data-view="settings">Systems › Settings &amp; Files</a> › Clear web cache.</p></div></div>`;
 }
 
 /* ---------------- events ---------------- */
@@ -1088,7 +1094,7 @@ App.register({
   id: "shipyard", name: "Shipyard", tagline: "Loadout builder", icon: "⬡", theme: "shipyard", rgb: "255,95,135",
   desc: "Build ship loadouts, compare every component that fits, check power and cooling, and plan where to buy parts with the fewest stops.",
   ui: UI, init,
-  nav: () => [["Build"], ["build","⬡","Loadout", L().ship ? (ship()?.name || "") : ""], ["hangar","▤","Hangar", cfg.saved.length || ""], ["cart","◫","Cart", cfg.cart.reduce((s, c) => s + c.qty, 0) || ""], ["App"], ["data","⚙","Data"]],
+  nav: () => [["Build"], ["build","⬡","Loadout", L().ship ? (ship()?.name || "") : ""], ["hangar","▤","Hangar", cfg.saved.length || ""], ["cart","◫","Cart", cfg.cart.reduce((s, c) => s + c.qty, 0) || ""], ["About"], ["data","ⓘ","Data Source"]],
   render: () => ({build:viewBuild, hangar:viewHangar, cart:viewCart, data:viewData}[UI.view] || viewBuild)(),
   onClick, onInput, onChange, onKey,
   nameOf: cls => { const c = String(cls).toLowerCase(); let b = null; for (const s of Y.ships || []){ const k = String(s.cls || "").toLowerCase(); if (k && (c === k || c.startsWith(k + "_")) && (!b || k.length > b.cls.length)) b = s; } return b ? b.name : ""; },

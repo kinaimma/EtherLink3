@@ -10,6 +10,8 @@ import (
 	"flag"
 	"log"
 	"net"
+	"os"
+	"time"
 
 	"sccompanion/internal/fakesc"
 )
@@ -20,6 +22,11 @@ func main() {
 	old := flag.Bool("4x", false, "act like a 4.x game: no actions")
 	ship := flag.String("ship", "", "the ship's class name (Ether Link's ship id), e.g. DRAK_Corsair")
 	name := flag.String("name", "", "the ship's name, e.g. Corsair")
+	die := flag.Duration("die", 0, "die in the seat this long after starting (Interlink's death card), e.g. 25s")
+	respawn := flag.Duration("respawn", 15*time.Second, "back on foot this long after dying")
+	gamelog := flag.String("gamelog", "", "a Game.log to write the login and ship-destroyed lines to (point Interlink's Game.log path at it)")
+	part := flag.String("part", "Nose", "the damage part that takes the fatal hit")
+	reason := flag.String("reason", "Collision", "Collision or Combat")
 	flag.Parse()
 	g := fakesc.New()
 	if *ship != "" {
@@ -29,6 +36,14 @@ func main() {
 		}
 	}
 	g.Seated, g.NoActions = !*onFoot, *old
+	g.GameLog, g.Part, g.Reason = *gamelog, *part, *reason
+	if *gamelog != "" {
+		ts := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+		os.WriteFile(*gamelog, []byte("<"+ts+"> [Notice] <CLoginSession> [CompleteAuthentication] {success} Fully authenticated : handle[tester] hub[1] in 1s [Team_GameServices][Login]\n"), 0o644)
+	}
+	if *die > 0 {
+		time.AfterFunc(*die, func() { g.Die(*respawn) })
+	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)

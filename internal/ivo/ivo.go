@@ -53,6 +53,9 @@ func Chunks(b []byte) ([]Chunk, error) {
 		return nil, errors.New("ivo: not an IVO file")
 	}
 	n, off := int(le32(b, 8)), int(le32(b, 12))
+	if off > len(b) || n > (len(b)-off)/16 { // (stress test 12-20: the count is sized from the file, not trusted)
+		return nil, errors.New("ivo: chunk table out of range")
+	}
 	out := make([]Chunk, n)
 	for i := range out {
 		p := off + i*16
@@ -78,7 +81,7 @@ func MtlName(b []byte) string {
 	if err != nil {
 		return ""
 	}
-	if c, ok := find(cs, chMtlName); ok {
+	if c, ok := find(cs, chMtlName); ok && int(c.Off) < len(b) {
 		s := b[c.Off:min(int(c.Off)+256, len(b))]
 		for i, x := range s {
 			if x == 0 {
@@ -134,8 +137,14 @@ func ReadMesh(b []byte) (*Mesh, error) {
 		return nil, errors.New("ivo: no mesh chunk")
 	}
 	o := int(c.Off)
+	if o+168 > len(b) {
+		return nil, errors.New("ivo: mesh chunk out of range")
+	}
 	m := &Mesh{NV: int(le32(b, o+8)), NI: int(le32(b, o+12))}
 	nsub := int(le32(b, o+16))
+	if nsub > (len(b)-o-168)/48 {
+		return nil, errors.New("ivo: mesh chunk out of range")
+	}
 	for i := 0; i < 3; i++ {
 		m.BMin[i] = lef(b, o+24+4*i)
 		m.BMax[i] = lef(b, o+36+4*i)
@@ -163,6 +172,14 @@ func ReadMesh(b []byte) (*Mesh, error) {
 			cnt = m.NI
 		}
 		d := b[p+8:]
+		// each stream's elements must be in the file before they are allocated (stress test 12-20); this also keeps
+		// the skip below from overflowing
+		if bpe > len(d) || cnt > len(d) || cnt*bpe > len(d) {
+			break
+		}
+		if typ == sIndices && bpe != 2 && cnt > len(d)/4 {
+			break // read as 4 bytes each
+		}
 		switch {
 		case typ == sIndices:
 			m.Idx = make([]uint32, cnt)
@@ -522,6 +539,9 @@ func Nodes(cga []byte) (names []string, mats [][12]float64, err error) {
 	}
 	o := int(c.Off)
 	nn := int(le32(cga, o+4))
+	if nn > 0 && o+64+(nn-1)*208+48 > len(cga) { // (stress test 12-20: the count is checked before it sizes anything)
+		return nil, nil, errors.New("ivo: node table out of range")
+	}
 	mats = make([][12]float64, nn)
 	for k := range mats {
 		for i := 0; i < 12; i++ {

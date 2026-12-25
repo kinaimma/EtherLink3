@@ -7,7 +7,7 @@ import (
 
 // patch day: why the cache builds, for the build screen
 func TestCacheWhy(t *testing.T) {
-	c := newGameCache(filepath.Join(t.TempDir(), "gc"))
+	c := newTestCache(t, filepath.Join(t.TempDir(), "gc"))
 	c.open(&gameInstall{Channel: "LIVE", Key: "4.10.201-aaaaaaaa", Version: "4.10.201"})
 	if w, _ := c.reasons(); w == nil || w.Kind != "first" || w.To != "LIVE 4.10.201" {
 		t.Fatalf("first build: %+v", w)

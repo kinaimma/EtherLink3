@@ -43,6 +43,10 @@ var (
 	reSmSkip  = regexp.MustCompile(`asteroidbase|gascloud|ab_final|clusters_mod|derelict`)
 	reSmSeg   = regexp.MustCompile(`keegerbelt|glaciemring`)
 	reSmGenrc = regexp.MustCompile(`(?i)^(asteroid cluster|keeger belt cluster|asteroid mining base)$`)
+	// 5.0's settlements (Nyx I): MissionLocationTemplate entities placed in the planet's own container, named
+	// "location_<template> (<place name>)", e.g. "location_ht_a_habitation_m_hubremote_001 (Nam's Hub)"
+	reMLoc   = regexp.MustCompile(`^location_(.+?)\s+\(([^()]+)\)\s*$`)
+	reMLKind = regexp.MustCompile(`outlaw_supplycache|supplycache|securitypost|habitation|agriculture|surveyance|extraction|logistics|construction|campsite|science|research|medical|communications|compound|cave|moisture|data_centre|power`)
 )
 
 // smEnts: the entities of one object container (path as records/entities name it, with or without Data/).
@@ -300,10 +304,57 @@ func (s *Source) StarMap() map[string]any {
 			places = append(places, e)
 			have[strings.ToLower(nm)] = true
 		}
+		// settlements and smaller sites on a planet's surface (Nyx I in 5.0): hubs join the places, the rest is a
+		// separate, compact list the map shows on request
+		sites := []map[string]any{}
+		seen := map[string]bool{}
+		for _, e := range raw[p.name] {
+			k := strings.ToLower(e.sm)
+			if len(k) < 8 || e.oc == "" || bodyAt[k[:8]] == nil {
+				continue
+			}
+			body, bid := bodyAt[k[:8]], k[:8]
+			for _, c := range kids[e.oc] {
+				if c.cls != "MissionLocationTemplate" {
+					continue
+				}
+				m := reMLoc.FindStringSubmatch(c.name)
+				if m == nil {
+					continue
+				}
+				tpl, nm := strings.ToLower(m[1]), cleanName(m[2])
+				if nm == "" || strings.Contains(tpl, "game_logic") || strings.Contains(tpl, "sublocation") || seen[strings.ToLower(nm)] || have[strings.ToLower(nm)] {
+					continue
+				}
+				seen[strings.ToLower(nm)] = true
+				q := parsePos(c.pos)
+				r := math.Sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2])
+				if r <= 0 {
+					continue
+				}
+				lat, lon := round(math.Asin(q[2]/r)*180/math.Pi, 2), round(math.Atan2(q[1], q[0])*180/math.Pi, 2)
+				kind := ""
+				if km := reMLKind.FindString(tpl); km != "" {
+					kind = km
+				}
+				if strings.Contains(tpl, "hub") {
+					places = append(places, map[string]any{"name": nm, "type": "Settlement", "kind": kind, "body": bid, "desc": "",
+						"pos": [3]float64{round(body.pos[0]+q[0]/1000, 3), round(body.pos[1]+q[1]/1000, 3), round(body.pos[2]+q[2]/1000, 3)},
+						"alt": 0.0, "lat": lat, "lon": lon})
+					continue
+				}
+				sites = append(sites, map[string]any{"name": nm, "kind": kind, "body": bid, "lat": lat, "lon": lon})
+			}
+		}
+		sort.SliceStable(sites, func(a, b int) bool { return str(sites[a]["name"]) < str(sites[b]["name"]) })
 		if star == nil {
 			star = map[string]any{"name": strings.ToUpper(p.name[:1]) + p.name[1:], "r": 0}
 		}
-		out[p.name] = map[string]any{"star": star, "bodies": bodies, "places": places}
+		sys := map[string]any{"star": star, "bodies": bodies, "places": places}
+		if len(sites) > 0 {
+			sys["sites"] = sites
+		}
+		out[p.name] = sys
 	}
 	return out
 }
@@ -324,7 +375,7 @@ var pyroPal = map[string][][3]float64{
 	"pyro5f": {{44, 40, 46}, {92, 86, 96}, {146, 138, 146}, {204, 198, 204}},    // Vuur
 }
 
-var rePlanetCode = regexp.MustCompile(`^(stanton[1-4][a-d]?|pyro[1-6][a-f]?|delamar)$`)
+var rePlanetCode = regexp.MustCompile(`^(stanton[1-4][a-d]?|pyro[1-6][a-f]?|delamar|nyx1)$`)
 
 // PlanetTexture: the Star Map globe for a body code (stanton1, pyro5a, delamar …), as PNG.
 func (s *Source) PlanetTexture(code string) ([]byte, error) {
@@ -364,6 +415,48 @@ func (s *Source) PlanetTexture(code string) ([]byte, error) {
 			return nil, fmt.Errorf("no starmap texture for delamar")
 		}
 		out = fitImg(img, 512)
+	case code == "nyx1":
+		// Nyx I (5.0) has no starmap texture: its own rock and soil colour maps, mixed by the soil amount, lit by its
+		// normal map; seas from its elevation map. Sea level: every one of Nyx I's 604 named places stands at 124/255 of the
+		// elevation range or above (that floor is the shore), so lower is water; u = 0 is longitude 0, like the other globes
+		// (with this, all 604 land on land)
+		rock, soil := load("nyx/nyx1/nyx1_rock_color.dds", 2048), load("nyx/nyx1/nyx1_soil_color.dds", 2048)
+		if rock == nil || soil == nil {
+			return nil, fmt.Errorf("no colour maps for nyx1")
+		}
+		amt, ddn, elev := load("nyx/nyx1/nyx1_soil_amount.dds", 2048), load("nyx/nyx1/nyx1_ddn.dds", 2048), load("nyx/nyx1/nyx1_elev.dds", 4096)
+		const W, H = 1024, 512
+		at := func(img *image.NRGBA, x, y int) color.NRGBA {
+			if img == nil {
+				return color.NRGBA{128, 128, 128, 255}
+			}
+			b := img.Rect
+			return img.NRGBAAt(b.Min.X+x*b.Dx()/W, b.Min.Y+y*b.Dy()/H)
+		}
+		o := image.NewNRGBA(image.Rect(0, 0, W, H))
+		for y := 0; y < H; y++ {
+			for x := 0; x < W; x++ {
+				r, s2 := at(rock, x, y), at(soil, x, y)
+				a := float64(at(amt, x, y).R) / 255
+				if amt == nil {
+					a = .5
+				}
+				c := [3]float64{float64(r.R)*(1-a) + float64(s2.R)*a, float64(r.G)*(1-a) + float64(s2.G)*a, float64(r.B)*(1-a) + float64(s2.B)*a}
+				k := 1.0
+				if ddn != nil {
+					n := at(ddn, x, y)
+					k = math.Max(.55, math.Min(1.4, 1+(-(float64(n.R)/255*2-1)*.7+(float64(n.G)/255*2-1)*.7)*1.6))
+				}
+				if elev != nil {
+					if h := float64(at(elev, x, y).R); h < 123 {
+						d := math.Min(1, (123-h)/75) // 0 at the shore, 1 in deep water
+						c, k = [3]float64{70 - 34*d, 92 - 38*d, 118 - 36*d}, 1
+					}
+				}
+				o.SetNRGBA(x, y, color.NRGBA{clamp8(c[0] * k), clamp8(c[1] * k), clamp8(c[2] * k), 255})
+			}
+		}
+		out = o
 	case code == "pyro5":
 		cl, tg := load("pyro/pyro5/pyro5_cloud_global.dds", 1024), load("pyro/pyro5/pyro5_cloud_tint_gradient.dds", 1024)
 		if cl == nil || tg == nil {

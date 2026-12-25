@@ -149,6 +149,16 @@ Write-Host ""
 # Work on a temporary copy so the source folder stays untouched.
 # %LOCALAPPDATA%, not %TEMP%: on some PCs TEMP holds an 8.3 short path (C:\Users\ABCDEF~1.XYZ\...) that PowerShell's
 # Push-Location / Copy-Item / Remove-Item can't resolve.
+# The HUD (12-20) carries Microsoft's WebView2Loader.dll, which isn't kept in git: fetched once from nuget.org and
+# checked against its SHA-256 (cmd/overlaytest/getloader).
+if (-not (Test-Path (Join-Path $Here "cmd\overlaytest\WebView2Loader.dll"))) {
+    Write-Host "Fetching Microsoft's WebView2Loader.dll for the HUD (once)..."
+    Push-Location $Here
+    & go run ./cmd/overlaytest/getloader
+    $code = $LASTEXITCODE
+    Pop-Location
+    if ($code -ne 0) { Fail "Couldn't fetch WebView2Loader.dll, which the HUD needs. Check the internet connection and try again." }
+}
 $Work = Join-Path $env:LOCALAPPDATA ("SCEtherLink-build\" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Path $Work -Force | Out-Null
 try {
@@ -182,6 +192,20 @@ try {
         Pop-Location
     }
     [IO.File]::WriteAllText((Join-Path $Work "web\js\build-config.js"), $config, (New-Object Text.UTF8Encoding $false))
+
+    # (12-24) the Stream Deck plugin goes inside the exe (deckplug.go); Ether Link's Stream Deck page installs it from there
+    $deckPkg = Join-Path $Here "dist\xyz.kinaimma.etherlink.streamDeckPlugin"
+    if (Test-Path -LiteralPath $deckPkg) {
+        Write-Host "Adding the Stream Deck plugin..."
+        Copy-Item -LiteralPath $deckPkg -Destination (Join-Path $Work "deckplug\xyz.kinaimma.etherlink.streamDeckPlugin")
+        $deckSrc = Get-ChildItem -LiteralPath (Join-Path $Here "streamdeck\src"), (Join-Path $Here "streamdeck\tools") -Recurse -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($deckSrc -and $deckSrc.LastWriteTime -gt (Get-Item -LiteralPath $deckPkg).LastWriteTime) {
+            Write-Host "  The plugin is older than its source ($($deckSrc.Name)). To include the newest: in streamdeck, npm run pack, then build again." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "  The Stream Deck plugin isn't built yet (in streamdeck: npm run pack), so this exe won't include it." -ForegroundColor Yellow
+    }
 
     Write-Host "Compiling (the first time can take a minute)..."
     $dist = Join-Path $Here "dist"

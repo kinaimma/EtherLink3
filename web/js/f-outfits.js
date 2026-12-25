@@ -170,15 +170,20 @@ async function mountView(V, sel, ids, extra = {}, style = "normal", holoIds = nu
     V.loading = true;
     try {
       const mod = await import("/js/m3d/viewer.js");
-      V.viewer = await mod.createViewer(V.host, {onBusy: b => { V.busy = b; slot.querySelector(".of-3dbusy")?.classList.toggle("on", b); }, ...extra});
+      const v = await mod.createViewer(V.host, {onBusy: b => { V.busy = b; slot.querySelector(".of-3dbusy")?.classList.toggle("on", b); }, ...extra});
+      /* left Outfits (or closed the compare popup) while it loaded: don't keep a viewer nobody sees (stress test 12-20) */
+      if (App.cur?.id !== "outfits" || !V.host.isConnected){ v.dispose(); V.loading = false; return; }
+      V.viewer = v;
     } catch(e){ V.err = e.message || String(e); rr(); }
     V.loading = false;
   }
   V.viewer?.setHoloIds?.(style === "body" ? holoIds : null);
   V.viewer?.setStyle(style);
   const g = slot.querySelector(".of-gpu");
-  if (g && V.viewer) g.innerHTML = V.viewer.gpu.software ? `<b>Software rendering</b> (slow) · see Systems → Settings → 3D graphics` : `GPU · ${esc(V.viewer.gpu.name)}`;
-  V.viewer?.setItems(ids);
+  if (g && V.viewer) g.innerHTML = V.viewer.gpu.software ? `<b>Software rendering</b> (slow) · see Systems › Settings & Files` : `GPU · ${esc(V.viewer.gpu.name)}`;
+  // posed in the game's own relaxed standing idle (character select screen), not the arms-out bind pose; the backpack is
+  // built standing and follows the armour's backpack helper (viewer.js)
+  V.viewer?.setItems(ids.map(id => /backpack/i.test(id) || id.includes("@") ? id : id + "@idle"));
 }
 /* The stand-in (body, head, or the ADP set in the Armour section) is always the blue hologram; worn pieces are drawn
    as themselves (KinaImma 2026-12-02) */
@@ -254,7 +259,7 @@ function viewTryOn(){
       <select class="inp" data-ofload><option value="">Saved outfits…</option>${saved.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join("")}</select>
       <button class="btn ghost" data-ofsave>☆ Save outfit</button><button class="btn ghost" data-ofclear ${Object.keys(o).length ? "" : "disabled"}>Take off all</button></div>`);
   h += `<div class="of-board ${OA.z ? "wide3d" : ""}">
-    <div class="of-col"><div class="of-grp">${[["armor", "Armour"], ["cloth", "Clothing"]].map(([g, l]) => `<button class="chip ${grp === g ? "on" : ""}" data-ofgrp="${g}">${l}${nOn(g) ? ` <small>${nOn(g)}</small>` : ""}</button>`).join("")}</div>${list.map(slotCard).join("")}</div>
+    <div class="of-col"><div class="of-grp">${[["armor", "Armor"], ["cloth", "Clothing"]].map(([g, l]) => `<button class="chip ${grp === g ? "on" : ""}" data-ofgrp="${g}">${l}${nOn(g) ? ` <small>${nOn(g)}</small>` : ""}</button>`).join("")}</div>${list.map(slotCard).join("")}</div>
     <div class="of-doll">${outfitView() || dollSvg()}</div>
     <div class="of-col of-statcol">${statsPanel(items, st)}</div>
   </div>`;
@@ -273,7 +278,7 @@ function statsPanel(items, st){
   const g = st.g ? (st.g > 0 ? "+" : "") + Math.round(st.g * 100) + " %" : "—";
   return `<div class="of-stats">
     <div class="of-shead"><small>Outfit</small><b>${esc(outfitClass())}</b><span class="muted">${st.count} piece${st.count === 1 ? "" : "s"} worn</span></div>
-    <div class="of-ssec">Damage reduction <small>torso, from the core</small></div>${dr}
+    <div class="of-ssec">Damage reduction ${UIx.help("From the core armor, which covers the torso. Each piece protects its own body part, listed under Physical, by body part.")}</div>${dr}
     <div class="of-ssec">Physical, by body part</div>${parts}
     <div class="of-ssec">Environment</div>
     ${row("Temperature", st.tmin != null ? `${fmtNum(st.tmin)} … ${fmtNum(st.tmax)} °C` : "—", st.tmin != null ? "widest range any worn piece reaches" : "")}
@@ -325,16 +330,16 @@ function catalogPanel(key){
   const makers = [...new Set((c.list || []).map(maker).filter(Boolean))].sort();
   const armour = s[3] === "armor" && key !== "undersuit" && key !== "backpack";
   let h = `<div class="panel mt of-cat"><div class="of-tabs">${SLOTS.filter(x => x[3] === s[3]).map(x => `<button class="chip ${x[0] === key ? "on" : ""}" data-ofslot="${x[0]}">${esc(x[1])}${worn()[x[0]] ? " ●" : ""}</button>`).join("")}</div>
-    <div class="toolbar mt"><input class="inp grow" id="searchBox" placeholder="Search ${esc(s[1].toLowerCase())} by name, maker or tag…" value="${esc(UI.q)}" data-ofq data-fkey="ofq">
+    <div class="toolbar mt"><input class="inp grow" id="searchBox" placeholder="Search ${esc(s[1].toLowerCase())}  ( / )" value="${esc(UI.q)}" data-ofq data-fkey="ofq">
       <select class="inp" data-of="maker"><option value="All">All makers</option>${makers.map(m => `<option ${UI.maker === m ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
       ${armour ? `<select class="inp" data-of="cls">${["All","Light","Medium","Heavy"].map(v => `<option value="${v}" ${UI.cls === v ? "selected" : ""}>${v === "All" ? "Any class" : v}</option>`).join("")}</select>` : ""}
       <select class="inp" data-of="src">${[["All","Any source"],["loot","Lootable"],["shop","Sold in shops"],["craft","Craftable"]].map(([v, l]) => `<option value="${v}" ${UI.src === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select class="inp" data-of="sort">${[["name","Name"],["dr","Most protection"],["mass","Lightest"],["store","Most storage"]].map(([v, l]) => `<option value="${v}" ${UI.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <label class="opt-chk"><input type="checkbox" class="chk" data-ofvar ${UI.variants ? "checked" : ""}> Every colour</label></div>`;
+      <label class="opt-chk"><input type="checkbox" class="chk" data-ofvar ${UI.variants ? "checked" : ""}> Every color ${UIx.help("Lists each color of a piece separately.")}</label></div>`;
   if (c.err) return h + `<div class="note-box bad">${esc(c.err)}</div></div>`;
   if (!c.list) return h + `<p class="muted"><span class="spin"></span> Loading ${esc(s[1].toLowerCase())}${c.pages ? ` (page ${c.page} of ${c.pages})` : ""}…</p></div>`;
   const gs = filtered(key);
-  h += `<p class="muted sm">${gs.length} ${UI.variants ? "items" : "designs"} · ${c.list.length} with colours</p><div class="of-grid">${gs.slice(0, 240).map(g => itemCard(g, key)).join("")}</div>`;
+  h += `<p class="muted sm">${gs.length} ${UI.variants ? "items" : "designs"} · ${c.list.length} with colors</p><div class="of-grid">${gs.slice(0, 240).map(g => itemCard(g, key)).join("")}</div>`;
   if (gs.length > 240) h += `<p class="muted">Showing 240 of ${gs.length}. Narrow the search to see the rest.</p>`;
   return h + `</div>`;
 }
@@ -343,7 +348,7 @@ function itemCard(g, key){
   const isOn = g.all.some(x => x.uuid === wornId);
   const drs = cls(it) ? `<span class="of-mini">${DMG.slice(0, 3).map(([k, l]) => `${l} ${pct(dmgOf(it, k)) ?? "—"}%`).join(" · ")}</span>` : "";
   const cols = g.all.length > 1 ? `<select class="inp of-col-sel" data-ofcolour="${esc(key)}">${g.all.map(x => `<option value="${esc(x.uuid)}" ${x.uuid === wornId ? "selected" : ""}>${esc(colourName(x, it))}</option>`).join("")}</select>` : "";
-  return `<div class="of-card ${isOn ? "on" : ""}">${thumb(it, "lg")}<div class="of-cb"><button class="linkish of-name" data-ofinfo="${esc(it.name)}" title="Open in Item Finder">${esc(it.name)}</button>${Inv.badge(it.name)}<span class="muted">${esc(maker(it))}${cls(it) ? " · " + esc(cls(it)) : ""}${g.all.length > 1 ? ` · ${g.all.length} colours` : ""}</span>${drs}<div class="of-tags">${srcTags(it)}</div>
+  return `<div class="of-card ${isOn ? "on" : ""}">${thumb(it, "lg")}<div class="of-cb"><button class="linkish of-name" data-ofinfo="${esc(it.name)}" title="Open in Item Finder">${esc(it.name)}</button>${Inv.badge(it.name)}<span class="muted">${esc(maker(it))}${cls(it) ? " · " + esc(cls(it)) : ""}${g.all.length > 1 ? ` · ${g.all.length} colors` : ""}</span>${drs}<div class="of-tags">${srcTags(it)}</div>
     <div class="of-acts">${cols}<button class="btn sm ${isOn ? "" : "ghost"}" data-ofwear="${esc(key)}|${esc(it.uuid)}">${isOn ? "✓ Wearing" : "Try on"}</button>${wornId && !isOn ? `<button class="btn sm ghost" data-ofvs="${esc(key)}|${esc(it.uuid)}" title="Compare with what you're wearing now">⇄</button>` : ""}<button class="btn sm ghost" data-ofinfo="${esc(it.name)}" title="Where to get it (Item Finder)">⌖</button></div></div></div>`;
 }
 
@@ -418,13 +423,13 @@ function viewSaved(){
 }
 function viewAbout(){
   loadArt();
-  return head("About") + `<div class="panel"><p class="hint">Armour and clothing come from the Star Citizen Wiki API, which generates its item data from the game files each patch (cached for 12 hours).</p>
-    <p class="hint">The outfit is drawn live in 3D from the game's own models, materials and palettes (${OA.idx ? Object.keys(OA.idx).length.toLocaleString() : "about 4,380"} pieces), so you can turn, zoom and move around it. Like in the game, clothing hides the body zones it covers. What you haven't put on is a blue hologram: in the Armour section an ADP set with the Balor HCH helmet, in the Clothing section the plain body. Logos and markings come from each piece's decal sheet, placed where the model's own data puts them. It uses <a href="https://threejs.org">three.js</a> (MIT licence, © three.js authors).</p>
-    <p class="hint">⇄ on a piece compares it with what you're wearing in that slot: both outfits side by side with the cameras moving together, the two pieces' stats, and what the swap does to the outfit. Apply wears it.</p>
-    <p class="hint">The small pictures of each piece are our own snapshots from the same models. Anything newer than them uses the Star Citizen Wiki's pictures (<a href="https://starcitizen.tools">starcitizen.tools</a>, CC BY-SA 4.0).</p>
-    <p class="hint">Outfit totals add up mass, storage, radiation protection, EM signature and G tolerance across what you wear. Damage reduction is the core armour's, which covers the torso; each piece protects its own body part, as listed under Physical, by body part. The temperature range shown is the widest any worn piece reaches.</p>
-    <p class="hint">“Best drop” uses the loot locations extracted from your own game files (the same as Item Finder). ⌖ opens the piece in Item Finder for every drop site, shop and blueprint.</p>
-</div>`;
+  return head("Data Source") + `<div class="grid2"><div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Armor and clothing stats come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>, which is built from the game files for each patch.</p>
+    <p class="hint">The 3D outfit is drawn from the game's own models, materials and palettes${OA.idx ? ` (${Object.keys(OA.idx).length.toLocaleString()} pieces)` : ""}, using three.js (MIT license). Pictures are snapshots of the same models; newer pieces use the Star Citizen Wiki's (<a href="https://starcitizen.tools">starcitizen.tools</a>, CC BY-SA 4.0).</p>
+    <p class="hint">"Best drop" uses the loot locations from your game files, the same as Item Finder.</p></div>
+    <div class="panel"><div class="panel-title">How totals work</div>
+    <p class="hint" style="margin-top:0">Outfit totals add up mass, storage, radiation protection, EM signature and G tolerance across what you wear. The temperature range is the widest any worn piece reaches.</p>
+    <p class="hint">Damage reduction is the core armor's, which covers the torso. Each piece protects its own body part.</p></div></div>`;
 }
 
 /* ---------------- events ---------------- */
@@ -466,16 +471,13 @@ function onInput(e){ if (e.target.dataset.ofq !== undefined){ UI.q = e.target.va
 
 App.register({
   prefetch: async () => { await loadArt(); for (const s of SLOTS) await loadSlot(s[0]); },
-  id: "outfits", name: "Outfits", tagline: "Armour & clothing", icon: "⛉", theme: "outfits", rgb: "200,184,120",
+  id: "outfits", name: "Outfits", tagline: "Armor & clothing", icon: "⛉", theme: "outfits", rgb: "200,184,120",
   desc: "Put an outfit together, see its combined protection and stats, and save loadouts.",
   ui: UI,
   init(){ cfg = App.sec("outfits"); },
   /* Try on › Armour / Clothing › one entry per slot. Comparing a piece is the ⇄ popup on catalogue cards. */
-  nav: () => [["Try on"],
-    ["grp:armor", "⛨", "Armour", "", "sub"], ...SLOTS.filter(s => s[3] === "armor").map(s => ["slot:" + s[0], "·", s[1], worn()[s[0]] ? "●" : "", "sub2"]),
-    ["grp:cloth", "◇", "Clothing", "", "sub"], ...SLOTS.filter(s => s[3] === "cloth").map(s => ["slot:" + s[0], "·", s[1], worn()[s[0]] ? "●" : "", "sub2"]),
-    ["Outfits"], ["saved","☆","Saved outfits", (cfg.saved || []).length || ""], ["About"], ["about","ⓘ","Data & pictures"]],
-  current: () => UI.view === "tryon" ? "slot:" + UI.slot : UI.view,
+  nav: () => [["Outfits"], ["tryon","⛨","Try on", Object.keys(worn()).length || ""], ["saved","☆","Saved outfits", (cfg.saved || []).length || ""], ["About"], ["about","ⓘ","Data Source"]],
+  current: () => UI.view === "about" || UI.view === "saved" ? UI.view : "tryon",
   navGroupOf: key => "grp:" + (SLOT[String(key).slice(5)]?.[3] || ""),
   onNav: key => {
     const m = String(key).match(/^(slot|grp):(\w+)$/);

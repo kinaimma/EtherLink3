@@ -6,9 +6,11 @@ const parseOres = s => String(s || "").split(/\s+/).filter(Boolean).map(t => { c
 /* The data sets, in SCMiner's shapes (data-mining.js). They start as the baked SCMiner compile and are swapped for
    the player's own game files when /api/gamedata?name=mining answers (fromGame below). */
 let LOC, ORES, SHIP_ORES, HEADS, HEAD, GADGETS, GADGET, MODS, MOD;
+const K_W_PER_KG = 0.36; // crack threshold, W per kg of rock: SCMiner's 5.0 calculator (3,900 W cracks 10,833 kg at 0% resistance)
 const DATA = {version: MN_VERSION, date: MN_DATE, game: false};
 function derive(src){
-  LOC = src.locs.map(([sys,name,type,g,hazard,laser,roc,fps,env]) => ({sys, name, type, g, hazard, laser:parseOres(laser), roc:parseOres(roc), fps:parseOres(fps), env: env || ""}));
+  LOC = src.locs.map(([sys,name,type,g,hazard,laser,roc,fps,env,gear,ground]) => ({sys, name, type, g, hazard, laser:parseOres(laser), roc:parseOres(roc), fps:parseOres(fps), env: env || "", gear: gear ?? MN_HAZARD_GEAR[hazard] ?? "",
+    ground: (ground || []).map(([m, where, kind, dens, ores]) => ({m, where, kind, dens, ores: parseOres(ores)}))}));
   ORES = {};
   for (const [name,value,rs,head,gadget] of src.ores) ORES[name] = {name, value, rs, head, gadget, method:"Ship"};
   SHIP_ORES = src.ores.map(r => r[0]);
@@ -16,7 +18,7 @@ function derive(src){
     for (const o of l.roc) if (!ORES[o.ore]) ORES[o.ore] = {name:o.ore, value:0, rs:0, method:"ROC"};
     for (const o of l.fps) if (!ORES[o.ore]) ORES[o.ore] = {name:o.ore, value:0, rs:0, method:"FPS"};
   }
-  HEADS = src.heads.map(([name,maker,size,power,res,gz,slots,solo,price]) => ({name,maker,size,power,res,gz,slots,solo,price}));
+  HEADS = src.heads.map(([name,maker,size,power,res,gz,slots,solo,price]) => ({name,maker,size,power,res,gz,slots,solo: power > 10 ? Math.round(power / K_W_PER_KG) : 0,price}));
   HEAD = Object.fromEntries(HEADS.map(h => [h.name, h]));
   GADGETS = src.gadgets.map(([name,maker,res,inst,gz,clu,price]) => ({name,maker,res,inst,gz,clu,price}));
   GADGET = Object.fromEntries(GADGETS.map(g => [g.name, g]));
@@ -85,8 +87,9 @@ async function toShipyard(si, save){
      doesn't have keeps the game's;
    - Lagrange fields: SCMiner's figure, a rock type's share × the field's ship-mineable share of every spawn (salvage
      included), main ores only;
-   - gravity, the hazard label, prices, solo-crack estimates and the ore advice (not in the game files). The game's
-     own atmosphere facts sit beside the label.
+   - prices and the ore advice (not in the game files).
+   Gravity and the hazard label come from the game files (2026-12-19): the planet's surface gravity (<planet>.ale) and
+   its atmosphere (vacuum, breathable or not, harmful radiation, base temperature).
    SCMiner rows the game files don't place (the Hathor caves, the Nyx Breaker Stations) stay as SCMiner has them. */
 const ORE_ALIAS = {Aluminum: "Aluminium"};
 const oreN = n => ORE_ALIAS[n] || n;
@@ -103,6 +106,16 @@ function envText(g){
   const breathe = (g.hazards || []).includes("Unbreathable") ? "unbreathable" : (g.hazards || []).includes("Vacuum") ? "vacuum" : "breathable";
   return `${g.atmoTempC}°C base · ${g.pressure} atm · ${breathe}${gases.length ? " · " + gases.join(", ") : ""}`;
 }
+/* the hazard label and suit advice from the game's atmosphere: no air at all, air you can't breathe, harmful radiation,
+   then the base temperature (the surface swings round it by day and night) */
+function gameHazard(g){
+  const hz = g.hazards || [], t = g.atmoTempC;
+  const air = g.kind === "Belt" || hz.includes("Vacuum") ? "Vacuum" : hz.includes("Unbreathable") ? "Unbreathable" : g.pressure != null ? "Breathable" : "";
+  const label = [air, hz.includes("Radiation") ? "Radiation" : "", t != null && g.kind !== "Belt" ? `${Math.round(t)} °C` : ""].filter(Boolean).join(" · ");
+  const gear = [air === "Vacuum" ? "Sealed suit and helmet" : air === "Unbreathable" ? "Helmet with oxygen" : "",
+    hz.includes("Radiation") ? "radiation protection" : "", t >= 80 ? "a suit rated for heat" : t <= -30 ? "a suit rated for cold" : ""].filter(Boolean);
+  return {label, gear: gear.length ? gear[0].charAt(0).toUpperCase() + gear.join(", ").slice(1) : ""};
+}
 const modName = n => String(n).replace(/\s+Module$/i, "");
 function bakedByKey(rows, name, tries){
   for (const t of tries(name)){ const r = rows.find(x => gearKey(x[0]) === gearKey(t)); if (r) return r; }
@@ -118,8 +131,9 @@ function fromGame(doc){
     const key = g.system + "|" + name;
     if (seen.has(key)) continue;   // one place, two presets (a moon and its ring keep their own names)
     seen.add(key);
-    const hazard = b?.[4] || (g.kind === "Belt" ? "Vacuum Belt" : "");
-    src.locs.push([g.system, name, g.kind, b ? b[3] : 0, hazard, listStr(ship), listStr(g.roc), listStr(g.fps), envText(g)]);
+    const gh = gameHazard(g);
+    const grav = g.kind === "Belt" ? 0 : g.gravity > 0 ? g.gravity : b ? b[3] : 0;   // the game's surface gravity
+    src.locs.push([g.system, name, g.kind, grav, gh.label, listStr(ship), listStr(g.roc), listStr(g.fps), envText(g), gh.gear]);
   }
   for (const r of MN_LOCATIONS_RAW) if (!seen.has(r[0] + "|" + r[1]) && !(doc.locations || []).some(g => bakedLoc(g) === r)) src.locs.push(r);
   src.locs.sort((a, b) => a[1].localeCompare(b[1]));
@@ -149,7 +163,7 @@ function fromGame(doc){
   for (const [k, raw] of [["heads", MN_HEADS_RAW], ["gadgets", MN_GADGETS_RAW], ["mods", MN_MODULES_RAW]]) if (!src[k].length) src[k] = raw;
   return src;
 }
-/* "pending" while the game's data is being read (the page waits rather than showing SCMiner's 4.10.3 compile and then
+/* "pending" while the game's data is being read (the page waits rather than showing SCMiner's compile and then
    swapping), "game" once it arrived, "baked" when the game files can't be read (the compile, labelled) */
 let gameState = "baked";
 async function loadGame(){
@@ -161,7 +175,8 @@ async function loadGame(){
     for (let i = 0; doc?.building && i < 40; i++){ await new Promise(r => setTimeout(r, 15000)); doc = await App.api("/api/gamedata?name=mining"); }
     if (!doc?.locations?.length) return;
     derive(fromGame(doc));
-    Object.assign(DATA, {version: (doc.build || "").trim() || "your game", date: "read from your game files", game: true});
+    const builtin = !/\s/.test(String(doc.build || "").trim());   // Ether Link's built-in copy, when the game files can't be read
+    Object.assign(DATA, {version: (doc.build || "").trim() || "your game", date: builtin ? "from the game files of that build" : "read from your game files", game: true, builtin});
     gameState = "game";
     if (C) normalizeCrack();
     if (App.cur?.id === "mining") App.queueRender();
@@ -170,24 +185,29 @@ async function loadGame(){
     if (gameState !== "game"){ gameState = "baked"; if (App.cur?.id === "mining") App.queueRender(); }
   }
 }
+const shortPatch = v => (String(v).match(/^(\d+\.\d+)/) || [])[1] || String(v);   // "5.0.205.33738" → "5.0"
 const oreKey = n => String(n || "").toLowerCase().replace(/\s*\((ore|raw|gem)\)\s*$/, "").replace(/aluminum/, "aluminium").trim();
 const oreByName = n => Object.values(ORES).find(o => oreKey(o.name) === oreKey(n));
-const K_W_PER_KG = 0.11; // calibrated to SCMiner's 4.10.3 head table (solo crack limits, which imply about 15% rock resistance)
 
 function whereFor(ore){
   const rows = [];
   for (const l of LOC){
     for (const [method, list] of [["Ship", l.laser], ["ROC", l.roc], ["FPS", l.fps]]){
       const hit = list.find(o => o.ore === ore);
-      if (hit && hit.p > 0) rows.push({l, p: hit.p, method});
+      if (!hit || !(hit.p > 0)) continue;
+      // (12-24) SCMiner lists some planets (Nyx I) by ground type: the share is of rocks on that ground
+      const on = l.ground.filter(g => g.m === method && g.ores.some(o => o.ore === ore)).sort((a, b) => b.ores.find(o => o.ore === ore).p - a.ores.find(o => o.ore === ore).p);
+      rows.push({l, p: on.length ? on[0].ores.find(o => o.ore === ore).p : hit.p, method, on});
     }
   }
   return rows.sort((a,b) => b.p - a.p || a.l.name.localeCompare(b.l.name));
 }
+const gTxt = l => l.g == null ? "—" : l.g.toFixed(2) + "G";
+const onTxt = on => on.map(g => `${esc(g.where)} <span class="muted">· ${esc(g.kind)}${g.dens ? ", " + g.dens : ""}</span>`).join("<br>");
 const pctFmt = n => (n > 0 ? "+" : "") + n + "%";
 const money = n => n ? fmtNum(n) + " aUEC" : "—";
 
-const UI = {view:"where", ore:"Quantainium", oreSys:"All", oreMethod:"All", locQ:"", locSys:"All", locType:"All", sig:"", tol:1, sigRocks:6, headSize:"All", headSort:"power", headDir:-1, modKind:"All"};
+const UI = {view:"where", ore:"Quantainium", oreSys:"All", oreMethod:"All", oreQ:"", locQ:"", locSys:"All", locType:"All", sig:"", tol:1, sigRocks:6, headSize:"All", headSort:"power", headDir:-1, modKind:"All"};
 let C = null; // crack calculator config
 
 function init(){
@@ -221,9 +241,13 @@ function viewWhere(){
   const groups = [["Ship mining", SHIP_ORES], ["ROC mining", Object.values(ORES).filter(x => x.method === "ROC").map(x => x.name)], ["Hand mining (FPS)", Object.values(ORES).filter(x => x.method === "FPS").map(x => x.name)]];
   let rows = whereFor(o.name);
   if (UI.oreSys !== "All") rows = rows.filter(r => r.l.sys === UI.oreSys);
-  const best = rows.slice(0, 3);
-  let h = UIx.head("Mining intel · " + DATA.version, "Where to Mine");
-  h += `<div class="panel">` + groups.map(([label, names]) => `<div class="panel-title" style="margin-top:4px">${esc(label)}</div><div class="ore-grid" style="margin-bottom:14px">${names.map(n => {
+  // (12-24) a ground SCMiner calls sparse (Nyx I's Limestone, loose rock) can show 100% of very few rocks: listed, never Best spot
+  const sparse = r => r.on?.length && r.on[0].dens === "sparse", best = rows.filter(r => !sparse(r)).slice(0, 3);
+  let h = UIx.head("Regolith", "Where to mine");
+  // (12-24) find an ore by name instead of looking through the cards
+  const oq = (UI.oreQ || "").trim().toLowerCase(), shown = groups.map(([label, names]) => [label, oq ? names.filter(n => n.toLowerCase().includes(oq)) : names]).filter(([, names]) => names.length);
+  h += `<div class="toolbar"><div class="search"><input class="inp" id="searchBox" placeholder="Find an ore…  ( / )" value="${esc(UI.oreQ || "")}" data-fkey="oreq" data-input="oreQ" autocomplete="off"></div>${oq ? `<span class="muted mono" style="font-size:12px">${shown.reduce((n, [, a]) => n + a.length, 0)} found</span>` : ""}</div>`;
+  h += `<div class="panel">` + (shown.length ? "" : `<div class="empty" style="padding:18px">No ore called “${esc(UI.oreQ)}”.</div>`) + shown.map(([label, names]) => `<div class="panel-title" style="margin-top:4px">${esc(label)}</div><div class="ore-grid" style="margin-bottom:14px">${names.map(n => {
     const x = ORES[n]; return `<button class="ore ${n === o.name ? "on" : ""} ${x.value >= 100000 ? "t1" : x.value >= 15000 ? "t2" : x.value ? "t3" : ""}" data-ore="${esc(n)}"><div class="on-name">${esc(n)}</div><div class="ov">${x.value ? `<b>${fmtNum(x.value)}</b> aUEC/SCU` : x.method === "Ship" ? "value n/a" : x.method}</div>${x.rs ? `<div class="ok">Signature <b>${fmtNum(x.rs)}</b></div>` : ""}</button>`;
   }).join("")}</div>`).join("") + `</div>`;
   h += `<div class="panel mt"><div class="panel-title">${esc(o.name)} · ${esc(o.method)} mining ${Inv.badge(o.name, {unit: "SCU"})}</div>
@@ -237,9 +261,9 @@ function viewWhere(){
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sm ghost" data-uex="sell|${esc(o.name)}">Where to sell ${esc(o.name)} ▲</button><button class="btn sm ghost" data-uex="buy|${esc(o.name)}">Where to buy it ▼</button></div>
     <div class="toolbar mt"><div class="chips">${["All", ...SYSTEMS].map(s => `<button class="chip sys-chip ${s !== "All" ? "c-" + s.toLowerCase() : ""} ${UI.oreSys === s ? "on" : ""}" data-oresys="${s}">${s}<span class="n">${s === "All" ? whereFor(o.name).length : whereFor(o.name).filter(r => r.l.sys === s).length}</span></button>`).join("")}</div></div>
     ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Location</th><th>System</th><th>Type</th><th>Method</th><th>Abundance</th><th>Gravity</th><th>Hazard</th><th>Suggested gear</th></tr></thead><tbody>
-      ${rows.map((r,i) => `<tr class="${i < 3 ? "hl" : ""}"><td><button class="linkish" data-loc="${esc(r.l.name)}">${esc(r.l.name)}</button></td><td>${UIx.sys(r.l.sys)}</td><td>${esc(r.l.type)}</td><td>${r.method}</td><td><div class="pctbar">${UIx.pctBar(r.p)}<span>${r.p}%</span></div></td><td class="num">${r.l.g.toFixed(2)}G</td><td title="${esc(r.l.env)}">${esc(r.l.hazard || "—")}${r.l.env ? ` <span class="muted" style="font-size:11px">ⓘ</span>` : ""}</td><td class="muted">${esc(MN_HAZARD_GEAR[r.l.hazard] || "—")}</td></tr>`).join("")}
+      ${rows.map(r => `<tr class="${best.includes(r) ? "hl" : ""}"><td><button class="linkish" data-loc="${esc(r.l.name)}">${esc(r.l.name)}</button>${r.on?.length ? `<div class="mn-on">on ${onTxt(r.on)}</div>` : ""}</td><td>${UIx.sys(r.l.sys)}</td><td>${esc(r.l.type)}</td><td>${r.method}</td><td><div class="pctbar">${UIx.pctBar(r.p)}<span>${r.p}%</span></div></td><td class="num">${gTxt(r.l)}</td><td title="${esc(r.l.env)}">${esc(r.l.hazard || "—")}${r.l.env ? ` <span class="muted" style="font-size:11px">ⓘ</span>` : ""}</td><td class="muted">${esc(r.l.gear || "—")}</td></tr>`).join("")}
     </tbody></table></div>` : `<div class="empty" style="padding:24px">No ${esc(o.name)} listed in ${esc(UI.oreSys)}.</div>`}
-    <p class="hint mt">Abundance is the share of deposits at that location that roll this ore${DATA.game ? ", from your game files, in SCMiner's way of counting (Lagrange fields: share of all spawns there, salvage included)" : ", as listed by SCMiner"}. Rows don't always add up to 100%. Hover a hazard for the atmosphere the game files give.</p>
+    <p class="hint mt">Abundance is the share of deposits at that location that roll this ore${DATA.game ? ", from your game files, in SCMiner's way of counting (Lagrange fields: share of all spawns there, salvage included)" : ", as listed by SCMiner"}. Rows don't always add up to 100%. Hover a hazard for the full atmosphere.</p>
   </div>`;
   return h;
 }
@@ -247,17 +271,23 @@ function viewLocations(){
   const q = UI.locQ.trim().toLowerCase();
   let list = LOC.filter(l => (UI.locSys === "All" || l.sys === UI.locSys) && (UI.locType === "All" || l.type === UI.locType));
   if (q) list = list.filter(l => (l.name + " " + l.sys + " " + [...l.laser, ...l.roc, ...l.fps].map(o => o.ore).join(" ")).toLowerCase().includes(q));
+  const oreRows = arr => arr.slice().sort((a,b) => b.p - a.p).map(o => `<div style="display:grid;grid-template-columns:120px 1fr 40px;gap:8px;align-items:center;margin:4px 0"><button class="linkish" data-ore="${esc(o.ore)}" style="text-align:left">${esc(o.ore)}</button>${UIx.pctBar(o.p)}<span class="mono" style="font-size:12px;color:var(--acc2);text-align:right">${o.p}%</span></div>`).join("");
   const oreList = (label, arr) => arr.length ? `<div class="lbl" style="margin-top:10px">${label}</div>${arr.slice().sort((a,b) => b.p - a.p).map(o => `<div style="display:grid;grid-template-columns:120px 1fr 40px;gap:8px;align-items:center;margin:4px 0"><button class="linkish" data-ore="${esc(o.ore)}" style="text-align:left">${esc(o.ore)}</button>${UIx.pctBar(o.p)}<span class="mono" style="font-size:12px;color:var(--acc2);text-align:right">${o.p}%</span></div>`).join("")}` : "";
-  let h = UIx.head("Mining intel · " + DATA.version, "Ore by Location", `<span class="muted mono" style="font-size:12px">${list.length} of ${LOC.length}</span>`);
+  // (12-24) by ground type, with the biomes SCMiner puts each ground in
+  const groundList = l => [["Ship", "Ship mining"], ["ROC", "ROC"], ["FPS", "Hand mining"]].map(([m, label]) => {
+    const gs = l.ground.filter(g => g.m === m); if (!gs.length) return "";
+    return `<div class="lbl" style="margin-top:10px">${label}</div>` + gs.map(g => `<div class="mn-gr"><div class="mn-grh"><b>${esc(g.where)}</b><span>${esc(g.kind)}${g.dens ? " · " + g.dens : ""}</span></div>${oreRows(g.ores)}</div>`).join("");
+  }).join("") + `<div class="hint mt">Shares are of the rocks on that ground. Which biome has which ground is SCMiner's best guess, not confirmed in game.</div>`;
+  let h = UIx.head("Regolith", "Ore by location", `<span class="muted mono" style="font-size:12px">${list.length} of ${LOC.length}</span>`);
   h += `<div class="toolbar"><div class="search"><input class="inp" id="searchBox" placeholder="Search locations or ores…  ( / )" value="${esc(UI.locQ)}" data-fkey="locq" data-input="locQ"></div>
     <div class="chips">${["All", ...SYSTEMS].map(s => `<button class="chip sys-chip ${s !== "All" ? "c-" + s.toLowerCase() : ""} ${UI.locSys === s ? "on" : ""}" data-locsys="${s}">${s}</button>`).join("")}</div>
     <div class="chips">${["All","Planet","Moon","Belt"].map(s => `<button class="chip ${UI.locType === s ? "on" : ""}" data-loctype="${s}">${s}</button>`).join("")}</div></div>`;
   if (!list.length) return h + UIx.empty("∅", "No matches", "Try another search or filter.");
   h += `<div class="lgrid">` + list.map(l => `<div class="panel lcard" id="loc-${slug(l.name)}"><h4>${esc(l.name)}</h4>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">${UIx.sys(l.sys)}<span class="tag">${esc(l.type)}</span><span class="tag">${l.g.toFixed(2)}G</span>${l.hazard ? `<span class="tag fav">${esc(l.hazard)}</span>` : ""}</div>
-    ${oreList("Ship mining", l.laser)}${oreList("ROC", l.roc)}${oreList("Hand mining", l.fps)}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${UIx.sys(l.sys)}<span class="tag">${esc(l.type)}</span><span class="tag">${gTxt(l)}</span>${l.hazard ? `<span class="tag fav">${esc(l.hazard)}</span>` : ""}</div>
+    ${l.ground.length ? groundList(l) : oreList("Ship mining", l.laser) + oreList("ROC", l.roc) + oreList("Hand mining", l.fps)}
     ${l.env ? `<div class="hint mt">Atmosphere (game files): ${esc(l.env)}</div>` : ""}
-    ${MN_HAZARD_GEAR[l.hazard] ? `<div class="hint mt">Gear: ${esc(MN_HAZARD_GEAR[l.hazard])}</div>` : ""}</div>`).join("") + `</div>`;
+    ${l.gear ? `<div class="hint mt">Gear: ${esc(l.gear)}</div>` : ""}</div>`).join("") + `</div>`;
   return h;
 }
 /* Signature decoding: a cluster scans as (one object's signature) × (how many), so a reading N is decoded
@@ -354,7 +384,7 @@ function viewScanner(){
   const N = Math.min(10, Math.max(3, +UI.sigRocks || 6));
   const kinds = UI.sigKinds || "ship,ground,debris";
   const exact = matches[0]?.exact;
-  let h = UIx.head("Mining intel · " + DATA.version, "Signature Scanner");
+  let h = UIx.head("Regolith", "Signature scanner");
   h += `<div class="grid2"><div class="panel"><div class="panel-title">Decode a scan</div>
     <div class="toolbar" style="margin-bottom:10px"><div class="chips"><button class="chip ${UI.sigAuto ? "" : "on"}" data-sigauto="0">Manual</button><button class="chip ${UI.sigAuto ? "on" : ""}" data-sigauto="1" ${App.desktop ? "" : "disabled"}>Auto</button></div>
       ${UI.sigAuto ? `<span style="font-size:13px">${autoStatus()}</span>` : `<span class="hint" style="margin:0">Auto reads the number off your HUD while you play.</span>`}</div>
@@ -364,7 +394,7 @@ function viewScanner(){
     <div class="search big"><input class="inp" id="searchBox" inputmode="numeric" placeholder="${UI.sigAuto ? "Filled in from your HUD; you can still type a number" : "Type the signature you see, e.g. 9510, then Enter to log it"}" value="${esc(UI.sig)}" data-fkey="sig" data-input="sig" data-siglog></div>
     <div class="toolbar mt"><div class="chips">${Object.entries(SIG_KIND).map(([k, l]) => `<button class="chip ${kinds.includes(k) ? "on" : ""}" data-sigkind="${k}">${l}</button>`).join("")}</div>
       <span class="lbl" style="margin:0 0 0 auto">If nothing fits exactly</span><div class="chips">${[0.5,1,2].map(t => `<button class="chip ${+UI.tol === t ? "on" : ""}" data-tol="${t}">±${t}%</button>`).join("")}</div></div>
-    ${!UI.sig ? `<p class="hint">A cluster scans as one rock's signature times the number of rocks, so 9,510 = 3 × Quantainium (3,170). Every exact fit is listed; when two fit, the location decides.</p>` :
+    ${!UI.sig ? `<p class="hint">A cluster scans as one rock's signature times the number of rocks, so 9,510 is 3 × Quantainium (3,170). Every exact fit is listed. When two fit, check where you are.</p>` :
       matches.length ? `${exact ? (matches.length > 1 ? `<div class="note-box warn" style="margin:8px 0">${matches.length} things fit this number exactly. Check where you are.</div>` : "") : `<div class="note-box" style="margin:8px 0">No exact fit. Closest within ±${UI.tol}%:</div>`}
         <div class="plist">${matches.slice(0, 8).map((m,i) => `<div class="prow ${i === 0 && exact ? "on" : ""}"><div class="prow-main" style="grid-template-columns:auto 1fr auto;cursor:default"><span class="tag ${m.exact ? "good" : ""}" style="font-size:13px;padding:5px 10px">${m.n}×</span>
           <div><div class="prow-name">${esc(m.r.name)} <span class="muted" style="font-size:12px">${SIG_KIND[m.r.kind]}</span> ${m.o ? Inv.badge(m.o.name, {unit: "SCU"}) : ""}</div><div class="prow-rw">${fmtNum(m.r.base)} × ${m.n} = ${fmtNum(m.v)}${m.exact ? " · exact" : ` · off by ${m.d.toFixed(2)}%`}${m.r.note ? ` · ${esc(m.r.note)}` : ""}</div></div>
@@ -378,7 +408,7 @@ function viewScanner(){
     <div class="tbl-wrap" style="max-height:520px;overflow:auto"><table class="tbl"><thead><tr><th>Ore</th>${Array.from({length:N}, (_,i) => `<th class="num">${i+1}×</th>`).join("")}</tr></thead><tbody>
       ${ores.map(o => `<tr class="${matches.some(m => m.o === o) ? "hl" : ""}"><td><button class="linkish" data-ore="${esc(o.name)}" data-goto="where">${esc(o.name)}</button></td>${Array.from({length:N}, (_,i) => `<td class="num ${matches.some(m => m.o === o && m.n === i + 1) ? "sig-hit" : ""}">${fmtNum(o.rs * (i+1))}</td>`).join("")}</tr>`).join("")}
     </tbody></table></div>
-    <p class="hint">Signatures from SCMiner (4.10.3); ROC, hand and salvage values from the community references sc-signature lists. Several ores sit 15 apart (Quantainium 3,170 and Stileron 3,185), so check the location too.</p>
+    <p class="hint">${DATA.game ? "Ship signatures from the game files" : "Ship signatures from SCMiner"}; ROC, hand and salvage values from the community references sc-signature lists. Several ores sit 15 apart (Quantainium 3,170 and Stileron 3,185), so check the location too.</p>
   </div></div>`;
   return h;
 }
@@ -387,19 +417,19 @@ const th = (key, label, ui, sk, dk, cls = "") => `<th class="sortable ${ui[sk] =
 function viewHeads(){
   let rows = HEADS.filter(hd => UI.headSize === "All" || String(hd.size) === UI.headSize);
   rows = sortRows(rows, UI.headSort, UI.headDir);
-  let h = UIx.head("Equipment · " + DATA.version, "Mining Heads");
+  let h = UIx.head("Regolith", "Mining heads");
   h += `<div class="toolbar"><div class="chips">${["All","1","2"].map(s => `<button class="chip ${UI.headSize === s ? "on" : ""}" data-headsize="${s}">${s === "All" ? "All sizes" : "Size " + s}</button>`).join("")}</div><span class="muted" style="font-size:12.5px">Prospector and Golem: Size 1 · MOLE: Size 2</span></div>
-  <div class="tbl-wrap"><table class="tbl"><thead><tr>${th("name","Head",UI,"headSort","headDir")}${th("maker","Maker",UI,"headSort","headDir")}${th("size","Size",UI,"headSort","headDir")}${th("power","Max power",UI,"headSort","headDir")}${th("res","Resistance",UI,"headSort","headDir")}${th("gz","Green zone",UI,"headSort","headDir")}${th("slots","Slots",UI,"headSort","headDir")}${th("solo","Solo crack (est.)",UI,"headSort","headDir")}${th("price","Price",UI,"headSort","headDir")}</tr></thead><tbody>
-    ${rows.map(hd => `<tr class="buy-row" data-buy="${esc(buyTerm(hd.name))}" title="Find where to buy ${esc(hd.name)}"><td><b>${esc(hd.name)}</b> <span class="buy-ic">⌖</span> ${Inv.badge(hd.name)}</td><td class="muted">${esc(hd.maker)}</td><td class="num">S${hd.size}</td><td class="num">${fmtNum(hd.power)} W</td><td class="num ${hd.res < 0 ? "pos" : hd.res > 0 ? "neg" : ""}">${pctFmt(hd.res)}</td><td class="num ${hd.gz > 0 ? "pos" : hd.gz < 0 ? "neg" : ""}">${pctFmt(hd.gz)}</td><td class="num">${hd.slots}</td><td class="num">${hd.solo ? "~" + fmtNum(hd.solo) + " kg" : "—"}</td><td class="num">${hd.price ? fmtNum(hd.price) : "Craft / stock"}</td></tr>`).join("")}
+  <div class="tbl-wrap"><table class="tbl"><thead><tr>${th("name","Head",UI,"headSort","headDir")}${th("maker","Maker",UI,"headSort","headDir")}${th("size","Size",UI,"headSort","headDir")}${th("power","Max power",UI,"headSort","headDir")}${th("res","Resistance",UI,"headSort","headDir")}${th("gz","Green zone",UI,"headSort","headDir")}${th("slots","Slots",UI,"headSort","headDir")}${th("solo","Solo max mass",UI,"headSort","headDir")}${th("price","Price",UI,"headSort","headDir")}</tr></thead><tbody>
+    ${rows.map(hd => `<tr class="buy-row" data-buy="${esc(buyTerm(hd.name))}" title="Find where to buy ${esc(hd.name)}"><td><b>${esc(hd.name)}</b> <span class="buy-ic">⌖</span> ${Inv.badge(hd.name)}</td><td class="muted">${esc(hd.maker)}</td><td class="num">S${hd.size}</td><td class="num">${fmtNum(hd.power)} W</td><td class="num ${hd.res < 0 ? "pos" : hd.res > 0 ? "neg" : ""}">${pctFmt(hd.res)}</td><td class="num ${hd.gz > 0 ? "pos" : hd.gz < 0 ? "neg" : ""}">${pctFmt(hd.gz)}</td><td class="num">${hd.slots}</td><td class="num">${hd.solo ? fmtNum(hd.solo) + " kg" : "—"}</td><td class="num">${hd.price ? fmtNum(hd.price) : "Craft / stock"}</td></tr>`).join("")}
   </tbody></table></div>
-  <p class="hint mt">For <b>resistance</b>, negative is better: the head lowers the rock's resistance. For <b>green zone</b>, positive is better: a wider optimal charge window. Solo crack estimates are SCMiner's, at low resistance. Click a column header to sort, or <b>click a head</b> to see where to buy it in the Item Finder.</p>`;
+  <p class="hint mt"><b>Resistance</b>: lower is better. <b>Green zone</b>: higher is better. Solo max mass: the heaviest rock the head cracks alone at 0% resistance. Click a header to sort, or <b>a head</b> to see where to buy it.</p>`;
   return h;
 }
 function viewModules(){
   const kinds = {All:MODS, Passive:MODS.filter(m => m.kind === "passive"), Active:MODS.filter(m => m.kind === "active")};
   const list = kinds[UI.modKind] || MODS;
   const cellPct = (v, goodWhenNeg) => `<td class="num ${v === 0 ? "muted" : (goodWhenNeg ? v < 0 : v > 0) ? "pos" : "neg"}">${v ? pctFmt(v) : "—"}</td>`;
-  let h = UIx.head("Equipment · " + DATA.version, "Modules & Gadgets");
+  let h = UIx.head("Regolith", "Modules & gadgets");
   h += `<div class="panel"><div class="panel-title">Laser modules (slot into a head)</div>
     <div class="toolbar"><div class="chips">${Object.keys(kinds).map(k => `<button class="chip ${UI.modKind === k ? "on" : ""}" data-modkind="${k}">${k}<span class="n">${kinds[k].length}</span></button>`).join("")}</div><span class="muted" style="font-size:12.5px">Active modules are consumables you trigger (Uses = charges). Passive modules stay on permanently. Green means better for that stat. Click any row to see where to buy it.</span></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Module</th><th>Maker</th><th>Type</th><th class="num" title="Laser power for breaking the rock">Power</th><th class="num" title="Laser power for pulling the ore in after the rock breaks">Extraction</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num" title="Width of the optimal charge window">Green zone</th><th class="num" title="How fast the charge moves through the window">Charge rate</th><th class="num" title="Share of inert material (worthless rock) collected">Inert material</th><th class="num">Uses</th><th class="num">Price</th></tr></thead><tbody>
@@ -420,8 +450,8 @@ function gadgetUse(g){
   return "Wider charge window";
 }
 function viewLoadouts(){
-  let h = UIx.head("Equipment · " + DATA.version, "Recommended Loadouts");
-  h += `<div class="note-box info" style="margin-top:0;margin-bottom:16px">About the <b>MOTH</b>: in 4.10.3 the Argo MOTH is a <b>salvage</b> ship (three Size 2 salvage turrets), so it doesn't take mining heads. For multi-crew mining use the <b>ARGO MOLE</b>, covered below.</div>`;
+  let h = UIx.head("Regolith", "Loadouts");
+  h += `<div class="note-box info" style="margin-top:0;margin-bottom:16px">About the <b>MOTH</b>: the Argo MOTH is a <b>salvage</b> ship (Size 2 salvage turrets), so it doesn't take mining heads. For multi-crew mining use the <b>ARGO MOLE</b>, covered below.</div>`;
   h += MN_LOADOUTS.map(L => `<div class="panel mt"><div class="panel-title">${esc(L.ship)}</div><p class="hint" style="margin-top:0">${esc(L.note)}</p>
     <div class="grid2">${L.builds.map(b => {
       const heads = b.head.split(/\s*\+\s*/).map(x => x.replace(/^\d×\s*/, ""));
@@ -466,7 +496,7 @@ function viewCrack(){
   const R = crackCalc(C), v = verdictFor(R.ratio);
   const headOpts = (size, cur, fixed) => HEADS.filter(h => fixed ? h.name === fixed : h.size === size && h.name !== "Pitman").map(h => `<option ${h.name === cur ? "selected" : ""}>${esc(h.name)}</option>`).join("");
   const modOpts = cur => `<option value="">— empty slot —</option><optgroup label="Passive">${MODS.filter(m => m.kind === "passive").map(m => `<option ${m.name === cur ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</optgroup><optgroup label="Active (consumable)">${MODS.filter(m => m.kind === "active").map(m => `<option ${m.name === cur ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</optgroup>`;
-  let h = UIx.head("Calculator · " + DATA.version, "Can I Crack It?");
+  let h = UIx.head("Regolith", "Can I crack it?");
   h += `<div class="grid2"><div>
     <div class="panel"><div class="panel-title">Rock (from your scan)</div>
       <div class="form-grid">
@@ -506,7 +536,7 @@ function viewCrack(){
       </tbody></table></div>
       ${suggestions(R)}
     </div>
-    <p class="hint mt">This is an estimate. Delivered power is each head's wattage plus its modules' power bonuses, reduced by the rock's effective resistance (the rock's resistance times the head, module and gadget modifiers). The threshold is mass × ${K_W_PER_KG} W/kg, calibrated to the solo crack limits in SCMiner's 4.10.3 head table, and the verdict bands follow SCMiner's calculator. Real fractures also depend on throttle and charge control.</p>
+    <p class="hint mt">An estimate: head and module power against the rock's resistance (after head, module and gadget modifiers). Threshold: mass × ${K_W_PER_KG} W/kg, from SCMiner's 5.0 calculator. Throttle and charge control matter too.</p>
   </div></div>`;
   return h;
 }
@@ -522,9 +552,9 @@ function suggestions(R){
 }
 
 function viewAbout(){
-  return UIx.head("Mining intel", "About the Data") + `<div class="two-col"><div class="panel"><div class="panel-title">Dataset</div>
+  return UIx.head("Regolith", "Data Source") + `<div class="two-col"><div class="panel"><div class="panel-title">Dataset</div>
     <div class="kv"><b>Game data</b><span>${DATA.game ? "Your game files · " + esc(DATA.version) : "Star Citizen Alpha " + DATA.version + " (SCMiner compile)"}</span><b>Compiled</b><span>${DATA.date}</span><b>Locations</b><span>${LOC.length} (Stanton, Pyro, Nyx)</span><b>Ores</b><span>${Object.keys(ORES).length}</span><b>Heads / modules / gadgets</b><span>${HEADS.length} / ${MODS.length} / ${GADGETS.length}</span></div>
-    <p class="hint mt">${DATA.game ? `Read from your own game files, so it follows each patch: where every ore spawns (each place's deposit presets and their rock compositions), ore scan signatures, and the heads, modules and gadgets with their mining stats. Names and the Lagrange percentages follow SCMiner's conventions, the ones most mining tools use. Prices, gravity, the hazard labels, the solo-crack estimates and the loadout advice are SCMiner's 4.10.3 compile (prices also live in the UEX app).` : `Built on SCMiner's 4.10.3 data. Mining values change between patches. If the game disagrees with a number here, trust the game. With the desktop app and your game files found, this reads the game's own data instead.`}</p></div>
+    <p class="hint mt">${DATA.game ? `${DATA.builtin ? `Read from the game files of ${esc(DATA.version)} and built into Ether Link, because your own game files couldn't be read: ` : "Read from your own game files, so it follows each patch: "}where each ore spawns, scan signatures, heads, modules and gadgets, gravity and hazards. Names and Lagrange percentages follow SCMiner, like most mining tools. Crack threshold: SCMiner's 5.0 calculator. Prices and loadout advice: SCMiner 4.10.3 (prices are also in the UEX app).` : `Built on SCMiner's 4.10.3 data. If the game disagrees, trust the game. The desktop app reads your game files instead.`}</p></div>
     <div class="panel"><div class="panel-title">Sources</div><ul style="margin:0;padding-left:18px;line-height:1.9">
       <li><a href="https://scminer.rocks/data/ore-by-location">SCMiner: Ore by location</a></li>
       <li><a href="https://scminer.rocks/data/where-to-mine/stileron">SCMiner: Where to mine</a></li>
@@ -591,18 +621,18 @@ App.register({
   id: "mining", name: "Regolith", tagline: "Mining ops", icon: "⛏", theme: "mining", rgb: "255,196,0",
   desc: "Where to mine every ore, scan signatures, heads, gadgets, loadouts and a crack calculator.",
   ui: UI, init,
-  nav: () => [["Intel"], ["where","◎","Where to Mine"], ["locations","⌖","Ore by Location", LOC.length], ["scanner","≋","Signature Scanner"],
-    ["Equipment"], ["heads","⛏","Mining Heads", HEADS.length], ["modules","⚙","Modules & Gadgets", MODS.length + GADGETS.length], ["loadouts","★","Loadouts"],
-    ["Tools"], ["crack","✸","Can I Crack It?"], ["About"], ["about","ⓘ","About the Data"]],
+  nav: () => [["Intel"], ["where","◎","Where to mine"], ["locations","⌖","Ore by location", LOC.length], ["scanner","≋","Signature scanner"],
+    ["Equipment"], ["heads","⛏","Mining heads"], ["modules","⚙","Modules & gadgets"], ["loadouts","★","Loadouts"],
+    ["Tools"], ["crack","✸","Can I crack it?"], ["About"], ["about","ⓘ","Data Source"]],
   onNav: key => { UI.view = key; persist(); },
   render: () => {
     if (gameState === "pending") return UIx.loading("Reading mining data from your game files…");
-    const note = App.desktop && !DATA.game ? `<div class="note-box warn" style="margin-bottom:12px">Showing SCMiner's built-in 4.10.3 data: your game files couldn't be read. Check Systems → Game folder.</div>` : "";
+    const note = App.desktop && (!DATA.game || DATA.builtin) ? `<div class="note-box warn" style="margin-bottom:12px">Showing the built-in ${DATA.builtin ? esc(shortPatch(DATA.version)) + " " : ""}data because your game files couldn't be read. Check the <a href="#" data-feature-go="systems" data-view="folder">game folder</a> in Systems.</div>` : "";
     return note + ({where:viewWhere, locations:viewLocations, scanner:viewScanner, heads:viewHeads, modules:viewModules, loadouts:viewLoadouts, crack:viewCrack, about:viewAbout}[UI.view] || viewWhere)(); },
   onClick, onChange, onInput,
   onKey: e => { if (e.key === "Enter" && e.target.dataset.siglog !== undefined){ logScan(Math.round(parseFloat(String(UI.sig).replace(/[^\d.]/g, "")))); App.render(); } },
   focusSearch: () => { if (!["locations","scanner"].includes(UI.view)) { UI.view = "locations"; App.render(); } setTimeout(() => $("#searchBox")?.focus(), 0); },
-  sideFoot: () => gameState === "pending" ? "READING<br>GAME FILES…" : DATA.game ? `GAME DATA<br>${esc(DATA.version)}` : `BUILT-IN SCMINER ${MN_VERSION}<br>${MN_DATE}`,
+  sideFoot: () => gameState === "pending" ? "READING<br>GAME FILES…" : DATA.game ? `${DATA.builtin ? "BUILT-IN DATA" : "GAME DATA"}<br>${esc(DATA.version)}` : `BUILT-IN SCMINER ${MN_VERSION}<br>${MN_DATE}`,
   hasOre: name => !!oreByName(name),
   addFit,
   showOre: name => { const o = oreByName(name); if (!o) return; App.switchTo("mining"); UI.ore = o.name; UI.oreSys = "All"; UI.view = "where"; persist(); App.render(); App.syncHistory(); App.main.scrollTop = 0; },

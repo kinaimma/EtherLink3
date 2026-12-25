@@ -24,7 +24,7 @@ const TEX = {hurston: "stanton1", arial: "stanton1a", aberdeen: "stanton1b", mag
   crusader: "stanton2", cellin: "stanton2a", daymar: "stanton2b", yela: "stanton2c", arccorp: "stanton3", lyria: "stanton3a", wala: "stanton3b",
   microtech: "stanton4", calliope: "stanton4a", clio: "stanton4b", euterpe: "stanton4c",
   "pyro i": "pyro1", monox: "pyro2", bloom: "pyro3", "pyro iv": "pyro4", "pyro v": "pyro5", terminus: "pyro6",
-  ignis: "pyro5a", vatra: "pyro5b", adir: "pyro5c", fairo: "pyro5d", fuego: "pyro5e", vuur: "pyro5f", delamar: "delamar"};
+  ignis: "pyro5a", vatra: "pyro5b", adir: "pyro5c", fairo: "pyro5d", fuego: "pyro5e", vuur: "pyro5f", delamar: "delamar", "nyx i": "nyx1"};
 export const bodyCode = name => TEX[String(name || "").toLowerCase()] || "";
 const hash = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 const rng = seed => () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822507) ^ Math.imul(seed ^ (seed >>> 13), 3266489909)) >>> 0) / 4294967296;
@@ -65,7 +65,8 @@ function iconKind(p, surface, gate){
   if (/^Asteroid/.test(p.type || "")) return "rock";
   if (p.type === "NavPoint") return "nav";
   if (/comm array/i.test(n)) return "comm";
-  if (surface) return p.type === "LandingZone" ? "city" : "outpost";
+  if (p.type === "Site") return "site";
+  if (surface) return p.type === "LandingZone" || p.type === "Settlement" ? "city" : "outpost";
   if (p.type === "LandingZone") return "city";
   return "station";
 }
@@ -76,6 +77,8 @@ function iconTex(kind, hex){
   g.shadowColor = col; g.shadowBlur = 7; g.translate(S / 2, S / 2);
   const poly = (pts, fill) => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); fill ? g.fill() : g.stroke(); };
   switch (kind){
+    case "site":      // a small named site (Nyx I): a ring with a dot
+      g.lineWidth = 5; g.beginPath(); g.arc(0, 0, 13, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.arc(0, 0, 5, 0, Math.PI * 2); g.fill(); break;
     case "outpost":   // map pin: a diamond with a lit core
       poly([[0, -20], [14, -4], [0, 20], [-14, -4]]); g.beginPath(); g.arc(0, -4, 4.5, 0, Math.PI * 2); g.fill(); break;
     case "city":      // skyline: three towers on a base line
@@ -284,15 +287,15 @@ export function createStarmap(host, opts = {}){
       else if (host_){ const d = g2t(p.pos[0] - host_.b.pos[0], p.pos[1] - host_.b.pos[1], p.pos[2] - host_.b.pos[2]);
         const dir = d.lengthSq() > 1e-9 ? d.normalize() : new THREE.Vector3(1, 0, 0); pos = host_.pos.clone().addScaledVector(dir, host_.r * 1.35 + .02); }
       else pos = g2t(...p.pos.map(v => v / U));
-      const it = {key: "p:" + i, kind: "place", idx: i, p, name: p.name, pos, surface, normal, host: host_, type: p.type, gate};
+      const it = {key: "p:" + i, kind: "place", idx: i, p, name: p.name, pos, surface, normal, host: host_, type: p.type, gate, small: p.type === "Site"};
       if (gate){ const dest = (p.name.match(/^(\w+)/) || [])[1]?.toLowerCase(), c = SYS_COL[dest] || 0xffffff;
         const neb = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTexture(rgba(c, 1), rgba(c, 0), 60, hash(p.name)), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .9}));
         neb.scale.setScalar(5.5); neb.position.copy(pos); world.add(neb); it.dest = dest; }
-      const hex = gate ? 0xffffff : surface ? 0xffd27a : 0x9fe8ff, kind = iconKind(p, surface, gate);
+      const hex = gate ? 0xffffff : it.small ? 0xb9c7d2 : surface ? 0xffd27a : 0x9fe8ff, kind = iconKind(p, surface, gate);
       const dot = new THREE.Sprite(new THREE.SpriteMaterial({map: iconTex(kind, hex), transparent: true, depthWrite: false}));
       dot.userData.sharedGeo = true;                         // three's sprites share one quad: never disposed
       dot.position.copy(pos); dot.userData.it = it; it.obj = dot; it.dot = true; it.icon = kind; it.hex = hex; world.add(dot); pickables.push(dot);
-      items.push(it); label(it, p.name, gate ? "gate" : surface ? "surf" : "orb");
+      items.push(it); label(it, p.name, gate ? "gate" : it.small ? "surf site" : surface ? "surf" : "orb");
     });
     let R0 = 10; for (const it of items) if (it.kind === "body" && !it.parent) R0 = Math.max(R0, it.pos.length());
     holoGrid(R0 * 1.12, tint);
@@ -309,30 +312,44 @@ export function createStarmap(host, opts = {}){
       const l = new THREE.Line(g, new THREE.LineDashedMaterial({color: 0x7dff9a, dashSize: .2, gapSize: .14, transparent: true, opacity: .9, depthWrite: false})); l.computeLineDistances();
       scene.add(l); youGroup.userData.line = l; youGroup.userData.qt = q; }
   }
-  /* fleet mates: small markers with their names (Fleet module) */
-  const mates = new THREE.Group(); scene.add(mates); let mateList = [], shipModels = !!opts.shipModels;
+  /* fleet mates (KinaImma 12-19 21:12: "more prominent… click them for their status… their ship models… even in
+     travel"): a marker per place (or per traveller), a name chip you can click, their ship as a hologram beside it; in
+     quantum the marker rides the line to the target, as far along as the distance they have left says */
+  const mates = new THREE.Group(); scene.add(mates); let mateList = [], shipModels = opts.shipModels !== false, mateK = new Map();
   const MATE_COL = {ok: 0x5fe3ff, warn: 0xffc04a, crit: 0xff5a4a, lost: 0x6c7a86};
+  const mateDots = [];
   function placeMates(){
-    mates.children.forEach(o => o.traverse(x => { if (x.material && !x.material.map) x.material.dispose?.(); }));
-    mates.clear(); labels.querySelectorAll(".sm-lbl.mate").forEach(e => e.remove());
-    const byItem = new Map();
+    mates.children.forEach(o => o.traverse(x => { if (!x.material) return; if (x.material.map && !x.material.map.userData?.cached) x.material.map.dispose(); x.material.dispose?.(); }));
+    mates.clear(); mateDots.length = 0; labels.querySelectorAll(".sm-lbl.mate").forEach(e => e.remove());
+    for (const it of items) it.mateAt = false;
+    const groups = new Map();
     for (const m of mateList){ if (m.sys !== sysKey) continue; const it = itemOf(m.sel); if (!it) continue;
-      if (!byItem.has(it)) byItem.set(it, []); byItem.get(it).push(m); }
+      const to = m.travel ? itemOf(m.travel.to) : null, key = to ? "t:" + m.id : it.key;     // travellers get a marker each
+      if (!groups.has(key)) groups.set(key, {it, to, ms: []}); groups.get(key).ms.push(m); }
     const rootOf = it => { let b = it.kind === "place" ? it.host : it; while (b && b.parent){ const P = items.find(x => x.kind === "body" && x.id === b.parent); if (!P) break; b = P; } return b || it; };
-    const perRoot = new Map();
-    for (const [it, ms] of byItem){
-      const root = rootOf(it), idx = perRoot.get(root) || 0; perRoot.set(root, idx + 1);
+    const perRoot = new Map(), esc = t => String(t).replace(/[<>&]/g, "");
+    for (const [, g] of groups){
+      const {it, to, ms} = g, root = rootOf(it), idx = to ? 0 : perRoot.get(root) || 0; if (!to) perRoot.set(root, idx + 1);
       const worst = ms.map(m => m.state).sort((a, b) => ["crit", "warn", "lost", "ok"].indexOf(a) - ["crit", "warn", "lost", "ok"].indexOf(b))[0] || "ok";
       const hex = MATE_COL[worst] ?? 0x5fe3ff;
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTexture(rgba(hex, .55), rgba(hex, 0), 0, 7), blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false, transparent: true}));
+      halo.renderOrder = 18; mates.add(halo);
       const dot = new THREE.Sprite(new THREE.SpriteMaterial({map: iconTex("mate", hex), depthTest: false, depthWrite: false, transparent: true}));
-      dot.renderOrder = 19; dot.userData.it = it; mates.add(dot);
-      const el = document.createElement("div"); el.className = "sm-lbl mate st-" + worst; el.textContent = ms.map(m => m.name).join(", "); labels.appendChild(el); dot.userData.el = el; dot.userData.dy = idx * 20;
-      // the ship they're flying, as a small hologram beside the marker (toggle)
-      const ship = ms.find(m => m.ship)?.ship;
-      if (shipModels && ship && opts.m3url){
+      dot.renderOrder = 19; dot.userData = {it, to, halo, ids: ms.map(m => m.id), dy: idx * 44, travel: ms[0].travel || null}; mates.add(dot); mateDots.push(dot);
+      // the name chip: who, then what they fly and where (or where they're headed); a click opens their status
+      const el = document.createElement("div"); el.className = "sm-lbl mate st-" + worst + (to ? " qt" : "");
+      const sub = to ? `→ ${esc(to.name)}` : esc(it.name), ship = ms.length === 1 && ms[0].shipName ? esc(ms[0].shipName) + " · " : "";
+      el.innerHTML = `<b>${ms.map(m => `<a data-mate="${esc(m.id)}">${esc(m.name)}</a>`).join(", ")}</b><span>${ship}${sub}<i data-k></i></span>`;
+      labels.appendChild(el); dot.userData.el = el;
+      if (!to) it.mateAt = true;
+      if (to){ const g2 = new THREE.BufferGeometry().setFromPoints([it.pos, to.pos]);
+        const l = new THREE.Line(g2, new THREE.LineDashedMaterial({color: hex, dashSize: .16, gapSize: .1, transparent: true, opacity: .8, depthTest: false, depthWrite: false})); l.computeLineDistances(); l.renderOrder = 17; mates.add(l); }
+      // the ship they're flying, as a hologram beside the marker (on by default; Show ships toggles it)
+      const shipId = ms.find(m => m.ship)?.ship;
+      if (shipModels && shipId && opts.m3url){
         const holo = new THREE.Group(); holo.renderOrder = 18; dot.userData.holo = holo; mates.add(holo);
-        loadHolo(opts.m3url(`mesh/holo.${ship}.m3d.gz`)).then(h => { if (!h || !holo.parent) return;
-          const e = new THREE.LineSegments(h.edges, new THREE.LineBasicMaterial({color: hex, transparent: true, opacity: .45, depthTest: false, depthWrite: false}));
+        loadHolo(opts.m3url(`mesh/holo.${shipId}.m3d.gz`)).then(h => { if (!h || !holo.parent) return;
+          const e = new THREE.LineSegments(h.edges, new THREE.LineBasicMaterial({color: hex, transparent: true, opacity: .6, depthTest: false, depthWrite: false}));
           const f = new THREE.Mesh(h.geo, new THREE.MeshBasicMaterial({color: new THREE.Color(hex).multiplyScalar(.35), transparent: true, opacity: .55, depthWrite: false}));
           e.userData.sharedGeo = f.userData.sharedGeo = true; e.renderOrder = f.renderOrder = 18; holo.add(f, e); dirtyNow(); });
       }
@@ -383,11 +400,14 @@ export function createStarmap(host, opts = {}){
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; down = null;
     const rc = new THREE.Raycaster(), rect = renderer.domElement.getBoundingClientRect();
     rc.setFromCamera(new THREE.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1), camera);
+    const mh = rc.intersectObjects(mateDots, false)[0];
+    if (mh){ opts.onMate?.(mh.object.userData.ids[0]); return; }
     const hit = rc.intersectObjects(pickables.filter(o => o.visible), false)[0];
     if (hit) opts.onPick?.(toSel(hit.object.userData.it));
   });
   renderer.domElement.addEventListener("dblclick", () => { if (sel) select(sel, true); });
-  labels.addEventListener("click", e => { const el = e.target.closest(".sm-lbl"); if (!el) return; const it = items.find(x => x.key === el.dataset.k); if (it) opts.onPick?.(toSel(it)); });
+  labels.addEventListener("click", e => { const ma = e.target.closest("[data-mate]"); if (ma){ opts.onMate?.(ma.dataset.mate); return; }
+    const el = e.target.closest(".sm-lbl"); if (!el) return; const it = items.find(x => x.key === el.dataset.k); if (it) opts.onPick?.(toSel(it)); });
   const toSel = it => it.kind === "body" ? {kind: "body", id: it.id} : it.kind === "place" ? {kind: "place", idx: it.idx} : {kind: "star"};
 
   const resize = () => { const w = host.clientWidth || 800, h = host.clientHeight || 500; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
@@ -399,6 +419,7 @@ export function createStarmap(host, opts = {}){
   const dirtyNow = () => { lastActive = performance.now(); };
   controls.addEventListener("change", dirtyNow);
   for (const ev of ["pointerdown", "pointermove", "wheel"]) renderer.domElement.addEventListener(ev, dirtyNow, {passive: true});
+  const lblQ = [];
   const stations = new Map();                                // place item -> its hologram model (made the first time it's near)
   (function loop(){
     if (!alive) return; requestAnimationFrame(loop);
@@ -419,9 +440,9 @@ export function createStarmap(host, opts = {}){
       const dist = camera.position.distanceTo(it.pos);
       let show = true;
       if (it.kind === "place"){
-        const px = (it.surface ? 15 : it.gate ? 24 : 18) / H * 2 * fov * dist; it.obj.scale.setScalar(px);
+        const px = (it.small ? 9 : it.surface ? 15 : it.gate ? 24 : 18) / H * 2 * fov * dist; it.obj.scale.setScalar(px);
         if (it.surface){ const hd = camera.position.distanceTo(it.host.pos);
-          show = hd < it.host.r * 9 && tmp.copy(camera.position).sub(it.pos).dot(it.normal) > 0; }
+          show = hd < it.host.r * (it.small ? 3.2 : 9) && tmp.copy(camera.position).sub(it.pos).dot(it.normal) > 0; }
         else if (!it.gate && it.host) show = camera.position.distanceTo(it.host.pos) < it.host.r * 30;
         it.obj.visible = show;
         // close in on a station, a relay, a gate or a cluster: its hologram model fades in around the icon
@@ -439,10 +460,21 @@ export function createStarmap(host, opts = {}){
       tmp.copy(it.pos).project(camera);
       let vis = show && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05;
       if (vis && it.kind === "body" && it.parent){ const P = items.find(x => x.kind === "body" && x.id === it.parent); vis = camera.position.distanceTo(P.pos) < 9 || sel && (sel.id === it.id); }
-      if (vis && it.kind === "place" && !it.gate && !it.el.classList.contains("on")){ vis = it.surface ? camera.position.distanceTo(it.host.pos) < it.host.r * 4.2 : camera.position.distanceTo(it.pos) < 1.4; }
+      if (vis && it.kind === "place" && !it.gate && !it.el.classList.contains("on")){ vis = it.surface ? camera.position.distanceTo(it.host.pos) < it.host.r * (it.small ? 1.6 : 4.2) : camera.position.distanceTo(it.pos) < 1.4; }
+      if (vis && (it.mateAt || (youEl && youGroup.userData.it === it))) vis = false;   // YOU or a fleet tag already names it
+      if (vis && it.kind === "place" && !it.gate && !it.el.classList.contains("on")){ lblQ.push({it, x: (tmp.x + 1) / 2 * W, y: (1 - tmp.y) / 2 * H}); continue; }
       if (vis){ it.el.style.transform = `translate(${((tmp.x + 1) / 2 * W).toFixed(1)}px,${((1 - tmp.y) / 2 * H).toFixed(1)}px)`; }
       if (it.el._v !== vis){ it.el.style.display = vis ? "" : "none"; it.el._v = vis; }
     }
+    /* place names that would overlap: the more important place keeps its name (city / settlement, then outposts and
+       stations, then small sites); the others show only their icon until there's room */
+    const rank = q => q.it.small ? 2 : q.it.icon === "city" ? 0 : 1, taken = [];
+    lblQ.sort((a, b) => rank(a) - rank(b));
+    for (const q of lblQ){ const el = q.it.el, w = el._w ||= (el.textContent.length * 6.4 + 16), x0 = q.x + 6, y0 = q.y - 9;
+      const hit = taken.some(r => x0 < r[2] && x0 + w > r[0] && y0 < r[3] && y0 + 18 > r[1]);
+      if (!hit){ taken.push([x0, y0, x0 + w, y0 + 18]); el.style.transform = `translate(${q.x.toFixed(1)}px,${q.y.toFixed(1)}px)`; }
+      if (el._v !== !hit){ el.style.display = hit ? "none" : ""; el._v = !hit; } }
+    lblQ.length = 0;
     const now = performance.now() / 1000;
     if (sweep){ const k = (now % 9) / 9, R = sweep.userData.R; sweep.scale.setScalar(Math.max(.01, k * R)); sweep.material.opacity = k < .05 ? k * 6 : .3 * (1 - k); }
     if (youGroup.visible){ const it = youGroup.userData.it, base = it.kind === "body" || it.kind === "star" ? it.r * 1.25 : 0;
@@ -453,14 +485,18 @@ export function createStarmap(host, opts = {}){
       if (youGroup.userData.line) youGroup.userData.line.material.dashOffset = -now * .6;
       const v = p.clone().project(camera), vis = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
       if (youEl){ youEl.style.display = vis ? "" : "none"; if (vis) youEl.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(1)}px,${((1 - v.y) / 2 * H).toFixed(1)}px)`; } }
-    for (const dot of mates.children){ if (!dot.isSprite) continue; const it = dot.userData.it, base = it.kind === "body" ? it.r * 1.25 : 0;
-      const p = tmp.copy(it.pos); if (base) p.y += base; p.y += .0001;
+    for (const dot of mateDots){ const {it, to, halo, holo, el} = dot.userData, base = it.kind === "body" && !to ? it.r * 1.25 : 0;
+      const p = tmp.copy(it.pos);
+      if (to){ const k = mateK.get(dot.userData.ids[0]); p.lerp(to.pos, k == null ? .5 : k); } else if (base) p.y += base;
+      p.y += .0001;
       const u = 1 / H * 2 * fov * camera.position.distanceTo(p);            // world size of one screen pixel there
-      dot.position.copy(p).add(new THREE.Vector3(u * 14, 0, 0)); dot.scale.setScalar(u * 22 * (1 + .08 * Math.sin(now * 3)));
-      const holo = dot.userData.holo;
-      if (holo){ holo.position.copy(dot.position).add(new THREE.Vector3(u * 34, u * 10, 0)); holo.scale.setScalar(u * 46); holo.rotation.y = now * .5; }
-      const v = dot.position.clone().project(camera), vis = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05, el = dot.userData.el;
+      dot.position.copy(p).add(new THREE.Vector3(to ? 0 : u * 16, 0, 0)); dot.scale.setScalar(u * 30 * (1 + .1 * Math.sin(now * 3)));
+      halo.position.copy(dot.position); halo.scale.setScalar(u * (70 + 18 * Math.sin(now * 2.2))); halo.material.opacity = .65 + .35 * Math.sin(now * 2.2);
+      if (holo){ holo.position.copy(dot.position).add(to ? new THREE.Vector3(0, u * 26, 0) : new THREE.Vector3(u * 44, u * 12, 0)); holo.scale.setScalar(u * 62);
+        if (to){ holo.lookAt(to.pos); } else holo.rotation.set(0, now * .5, 0); }
+      const v = dot.position.clone().project(camera), vis = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
       if (holo) holo.visible = vis;
+      if (to){ const k = mateK.get(dot.userData.ids[0]), ke = el.querySelector("[data-k]"); if (ke){ const t = k == null ? "" : ` · ${Math.round(k * 100)}%`; if (ke.textContent !== t) ke.textContent = t; } }
       el.style.display = vis ? "" : "none"; if (vis) el.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(1)}px,${((1 - v.y) / 2 * H + (dot.userData.dy || 0)).toFixed(1)}px)`; }
     if (selRing.visible){ selRing.lookAt(camera.position); const it = itemOf(sel); if (it?.dot) selRing.scale.setScalar(it.obj.scale.x * .55); }
     renderer.render(scene, camera);
@@ -473,7 +509,10 @@ export function createStarmap(host, opts = {}){
     /* p: {sys, sel, label, qt (sel of the quantum target)} or null */
     setPlayer(p){ const k = JSON.stringify(p || null); if (k === this._pk) return; this._pk = k; you = p; placeYou(); },
     /* fleet mates: [{sys, sel, name, state}] */
-    setFleet(list){ const k = JSON.stringify(list || []); if (k === this._fk) return; this._fk = k; mateList = list || []; placeMates(); dirtyNow(); },
+    // the markers are rebuilt when who / where changes; how far along a quantum trip they are only moves them
+    setFleet(list){ list = list || []; for (const m of list) mateK.set(m.id, m.travel?.k ?? null); dirtyNow();
+      const k = JSON.stringify(list.map(m => ({...m, travel: m.travel ? {...m.travel, k: undefined} : null}))); if (k === this._fk) return; this._fk = k; mateList = list; placeMates(); },
+    mateAt(id){ const d = mateDots.find(x => x.userData.ids.includes(id)); return d ? d.position.clone() : null; },
     /* fleet members' ships as small holograms beside their markers */
     setShipModels(on){ on = !!on; if (on === shipModels) return; shipModels = on; placeMates(); dirtyNow(); },
     flyToPlayer(){ const it = you && you.sys === sysKey && itemOf(you.sel); if (it) select(you.sel, true); return !!it; },
@@ -487,6 +526,8 @@ export function createStarmap(host, opts = {}){
     _debug(){ return {stations: [...stations].map(([it, m]) => { const w = new THREE.Vector3(); m.getWorldPosition(w); const v = w.clone().project(camera);
       let n = 0, op = []; m.traverse(o => { if (o.material){ n++; op.push(+o.material.opacity.toFixed(2)); } });
       return [it.name, m.visible, +m.scale.x.toFixed(4), +camera.position.distanceTo(it.pos).toFixed(2), !!m.parent, m.parent === world, [v.x, v.y, v.z].map(x => +x.toFixed(3)), n, op.slice(0, 4)]; })}; },
-    dispose(){ alive = false; ro.disconnect(); controls.dispose(); clear(); renderer.dispose(); renderer.domElement.remove(); labels.remove(); },
+    // the context itself is given back at once (stress test 12-20: left to the garbage collector, closed maps kept theirs
+    // until the browser dropped old contexts, the app's other views included)
+    dispose(){ alive = false; ro.disconnect(); controls.dispose(); clear(); renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); labels.remove(); },
   };
 }

@@ -52,7 +52,7 @@ function fromGame(doc){
 /* asked for in the background (the first ask after a patch builds it, which can take a while): boot doesn't wait.
    Until it answers, saved projects the baked list doesn't know are kept, not dropped. */
 let gamePending = false;
-/* "pending" while the game's list is being read (the page waits rather than showing the 4.10.3 list and then swapping),
+/* "pending" while the game's list is being read (the page waits rather than showing the built-in list and then swapping),
    "game" once it arrived, "baked" when the game files can't be read (the built-in list, labelled) */
 let gameState = "baked";
 async function loadGame(){
@@ -64,7 +64,8 @@ async function loadGame(){
     for (let i = 0; doc?.building && i < 40; i++){ await new Promise(r => setTimeout(r, 15000)); doc = await App.api("/api/gamedata?name=wikelo"); }
     if (!doc?.contracts?.length) return false;
     BUILTIN = fromGame(doc);
-    Object.assign(DATA, {version: (doc.build || "").trim() || "your game", date: "read from your game files", game: true});
+    const builtin = !/\s/.test(String(doc.build || "").trim());   // Ether Link's built-in copy, when the game files can't be read
+    Object.assign(DATA, {version: (doc.build || "").trim() || "your game", date: builtin ? "from the game files of that build" : "read from your game files", game: true, builtin});
     gameState = "game";
     return true;
   } catch(e){ return false; }   // no game files (or not built yet): the baked list stays
@@ -86,13 +87,24 @@ for (const k in RECIPES) RECIPES[k].list = parseMats(RECIPES[k].mats);
    ===================================================================== */
 let S = freshState();
 function freshState(){ return bindInv({active:[], completed:{}, custom:[]}); }
-let byId = {}, byName = {};
+let byId = Object.create(null), byName = Object.create(null);   // keyed by user-typed names: no prototype (stress test 12-20)
 function reindex(){
-  byId = {}; byName = {};
+  byId = Object.create(null); byName = Object.create(null);
   for (const p of allProjects()){ byId[p.id] = p; byName[p.name.toLowerCase()] = p; }
   if (!gamePending) S.active = S.active.filter(id => byId[id]);
 }
 function allProjects(){ return BUILTIN.concat(S.custom); }
+/* Custom projects: the save file refers to them by name, so names are unique (case-insensitive, as saved);
+   the id is only for this session and is kept when a project is renamed. Latin names keep their old
+   "custom-<slug>" id; a name with no latin letters ("日本語", "🔥") gets a hash, and a clash a suffix
+   (stress test 12-20: these all used to become "custom-" and delete removed every one). */
+const nameKey = n => cell(n).toLowerCase();
+function customId(name, taken){
+  let h = 0; for (const ch of nameKey(name)) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  const base = "custom-" + (slug(name) || "u" + h.toString(36));
+  let id = base; for (let i = 2; taken(id); i++) id = base + "-" + i;
+  return id;
+}
 /* Inventory lives in the shared store (inventory.js, tag "wikelo"), so Item Tracker, Shipyard and the rest
    see it too. S.inv is a read-only view of it: {item: {have, loc}} with loc listing every place. */
 const TAG = "wikelo";
@@ -100,7 +112,7 @@ let VIEW = null;
 Inv.onChange(() => { VIEW = null; if (App.cur?.id === "wikelo") queueRender(); });
 function invView(){
   if (VIEW) return VIEW;
-  VIEW = {};
+  VIEW = Object.create(null);
   for (const k of Inv.items()){ const st = Inv.stacks(k, TAG); if (!st.length) continue;
     VIEW[k] = {have: Inv.total(k, TAG), loc: [...new Set(st.map(x => x.loc).filter(Boolean))].join(", ")}; }
   return VIEW;
@@ -108,7 +120,7 @@ function invView(){
 function bindInv(o){ Object.defineProperty(o, "inv", {get: invView, set(){}, enumerable: true, configurable: true}); return o; }
 function inv(item){ return S.inv[item] || {have:0, loc:""}; }
 function have(item){ return Inv.total(item, TAG); }
-function setHave(item, v){ KEEP.add(item); Inv.setTotal(item, Math.max(0, +v || 0), TAG); changed(); }
+function setHave(item, v){ KEEP.add(item); Inv.setTotal(item, Math.min(1e9, Math.max(0, +v || 0)), TAG); changed(); }   // "1e400" is Infinity: clamp
 /* the "Stored at" column: every place it's kept, with amounts, plus anything in Item Tracker you could use */
 const placesUI = item => Inv.stacksUI(item, {for: TAG, unit: unitOf(item)});
 /* save-file inventory: "HUR-L2 ×10; Nyx Gateway ×20" (one place: just its name) */
@@ -213,13 +225,15 @@ function serialize(){
   L.push("");
   return L.join("\n");
 }
+const MAX_ROWS = 5000, MAX_IMPORT = 1 << 20;   // stress test 12-20: don't parse a random big file
 function parseSave(text){
-  const out = {active:[], completed:{}, inv:{}, custom:[], unknown:[]};
+  const out = {active:[], completed:{}, inv:Object.create(null), custom:[], unknown:[]};
   const activeNames = [], doneNames = [];
-  let sec = "", cur = null, m;
+  let sec = "", cur = null, m, rows = 0;
   for (const raw of String(text).split(/\r?\n/)){
     const line = raw.trim();
     if (!line || line.startsWith(">") || /^#\s/.test(line) || /^_none_$/i.test(line)) continue;
+    if (++rows > MAX_ROWS){ out.truncated = true; break; }   // a real save is a few hundred lines
     if ((m = line.match(/^##\s+(.+)$/))){ sec = m[1].toLowerCase(); cur = null; continue; }
     if (sec.startsWith("active")){
       if ((m = line.match(/^[-*]\s*(?:\[[ xX]\]\s*)?(.+)$/))) activeNames.push(m[1].trim());
@@ -244,7 +258,8 @@ function parseSave(text){
       else if (cur && (m = line.match(/^[-*]\s*(\d+(?:\.\d+)?\s*(?:x|SCU)?\s+.+)$/i))) cur.mats.push(...parseMats(m[1]));
     }
   }
-  out.custom = out.custom.filter(p => p.name).map(p => ({...p, id:"custom-" + slug(p.name), builtin:false}));
+  const ids = new Set();
+  out.custom = out.custom.filter(p => p.name).map(p => { const id = customId(p.name, x => ids.has(x)); ids.add(id); return {...p, id, builtin:false}; });
   const lookup = name => {
     const n = name.toLowerCase();
     return BUILTIN.find(p => p.name.toLowerCase() === n) || out.custom.find(p => p.name.toLowerCase() === n);
@@ -258,9 +273,17 @@ function applyParsed(parsed, mode){
     S = bindInv({active:parsed.active, completed:parsed.completed, custom:parsed.custom});
     Inv.replaceTagged(TAG, rowsOf(parsed.inv));
   } else {
-    for (const c of parsed.custom){ const i = S.custom.findIndex(x => x.id === c.id); if (i >= 0) S.custom[i] = c; else S.custom.push(c); }
-    for (const id of parsed.active) if (!S.active.includes(id)) S.active.push(id);
-    for (const [id,n] of Object.entries(parsed.completed)) S.completed[id] = Math.max(S.completed[id] || 0, n);
+    /* same name: replace that project (keeping its id); otherwise add it under an id nobody has */
+    const idMap = new Map(), used = new Set(S.custom.map(x => x.id));
+    for (const c of parsed.custom){
+      const i = S.custom.findIndex(x => nameKey(x.name) === nameKey(c.name));
+      const id = i >= 0 ? S.custom[i].id : used.has(c.id) ? customId(c.name, x => used.has(x)) : c.id;
+      idMap.set(c.id, id); used.add(id); c.id = id;
+      if (i >= 0) S.custom[i] = c; else S.custom.push(c);
+    }
+    const mapId = id => idMap.get(id) || id;
+    for (const id of parsed.active.map(mapId)) if (!S.active.includes(id)) S.active.push(id);
+    for (const [id,n] of Object.entries(parsed.completed)) S.completed[mapId(id)] = Math.max(S.completed[mapId(id)] || 0, n);
     for (const r of rowsOf(parsed.inv)){ for (const x of Inv.stacks(r.item, TAG)) Inv.remove(r.item, x.id); for (const st of r.stacks) Inv.add(r.item, st.loc, st.qty, {for: TAG}); }
   }
   reindex(); changed();
@@ -313,19 +336,20 @@ const UI = {view:"active", cat:"All", q:"", sort:"favors", rep:"all", onlyActive
 try { Object.assign(UI, JSON.parse(localStorage.getItem("wikeloTracker.ui") || "{}"), {open:new Set(), editCustom:null}); } catch(e){}
 function saveUI(){ try { const {open, editCustom, ...rest} = UI; localStorage.setItem("wikeloTracker.ui", JSON.stringify(rest)); } catch(e){} }
 const NAV = () => [
-  ["Operations"],
-  ["active","◉","Active Board", S.active.length],
-  ["browse","☰","Browse Projects", allProjects().length],
+  ["Projects"],
+  ["active","◉","Active board", S.active.length],
+  ["browse","☰","Browse projects", allProjects().length],
+  ["completed","✓","Completed", Object.values(S.completed).reduce((a,b) => a + b, 0)],
   ["Categories"],
   ...CATS.map(c => ["cat:" + c, CAT_ICON[c], c, allProjects().filter(p => p.cat === c).length]),
-  ["Logistics"],
+  ["Materials"],
   ["inventory","▦","Inventory", Object.keys(S.inv).length],
-  ["storage","◈","Storage Locations", new Set(Object.values(S.inv).map(r => r.loc).filter(Boolean)).size],
-  ["completed","✓","Completed", Object.values(S.completed).reduce((a,b) => a + b, 0)],
-  ["System"],
-  ["custom","✎","Custom Projects", S.custom.length],
-  ["transfer","⇅","Save · Export · Import"],
-  ["about","ⓘ","About the Data"],
+  ["storage","◈","Storage", new Set(Object.values(S.inv).map(r => r.loc).filter(Boolean)).size],
+  ["App"],
+  ["custom","✎","Custom projects", S.custom.length],
+  ["transfer","⇅","Save & import"],
+  ["About"],
+  ["about","ⓘ","Data Source"],
 ];
 function onNav(key){
   KEEP.clear();
@@ -357,7 +381,7 @@ const repOk = p => { if (UI.rep === "all") return true; const lim = UI.rep === "
 /* ---------- Active board ---------- */
 function viewActive(){
   const act = S.active.map(id => byId[id]).filter(Boolean);
-  if (!act.length) return head("Mission board", "Active Board") + `<div class="panel empty"><div class="big">◇</div><h3>No active projects</h3><p>Pick one or more Wikelo projects and every material you need shows up here in one list.</p><p class="mt"><button class="btn primary" data-nav-go="browse">Browse projects</button></p></div>`;
+  if (!act.length) return head("Wikelo Tracker", "Active board") + `<div class="panel empty"><div class="big">◇</div><h3>No active projects</h3><p>Pick one or more Wikelo projects and every material you need shows up here in one list.</p><p class="mt"><button class="btn primary" data-nav-go="browse">Browse projects</button></p></div>`;
   const rows = rollup();
   const doneCount = rows.filter(r => r.done).length;
   const fav = rows.find(r => r.item === "Wikelo Favor");
@@ -366,7 +390,7 @@ function viewActive(){
   const bitLeft = bit ? Math.max(0, bit.need - bit.have) : 0;
   const readyProjects = act.filter(p => projectProgress(p).ready === p.mats.length).length;
 
-  let html = head("Mission board", "Active Board", `<button class="btn" data-nav-go="browse">＋ Add projects</button>`);
+  let html = head("Wikelo Tracker", "Active board", `<button class="btn" data-nav-go="browse">＋ Add projects</button>`);
   html += `<div class="stats">
     <div class="stat"><div class="k">Active projects</div><div class="v">${act.length}</div></div>
     <div class="stat green"><div class="k">Materials ready</div><div class="v">${doneCount}<small> / ${rows.length}</small></div></div>
@@ -401,14 +425,14 @@ function viewActive(){
 
   html += `<div class="panel mt"><div class="panel-title">Materials manifest · all active projects</div>
     <div class="toolbar">
-      <div class="search"><input class="inp" placeholder="Filter materials, locations or projects…" value="${esc(UI.matQ)}" data-fkey="matq" data-input="matQ"></div>
+      <div class="search"><input class="inp" placeholder="Filter materials, locations or projects" value="${esc(UI.matQ)}" data-fkey="matq" data-input="matQ"></div>
       <div class="chips">
         ${[["needed","Still needed", rows.length - doneCount],["acquired","Acquired", doneCount],["all","All", rows.length]].map(([k,l,n]) => `<button class="chip ${UI.matFilter === k ? "on" : ""}" data-matfilter="${k}">${l}<span class="n">${n}</span></button>`).join("")}
       </div>
     </div>
     <div class="mat-head"><span></span><span>Material</span><span>Have / Need</span><span>Progress</span><span>Stored at</span></div>
     <div class="mats">${list.length ? list.map(matRow).join("") : `<div class="empty" style="padding:26px">${UI.matFilter === "needed" ? "Everything on the manifest is acquired. Hand it in to Wikelo!" : "Nothing matches."}</div>`}</div>
-    <p class="hint mt">Inventory is shared: one count per material across every project. Tick the box to mark the full amount acquired, or use − / + for partial counts. Pick where each material is stored from the list. Click a material's name to see where to get it.</p>
+    <p class="hint mt">One count per material, shared by every project. Tick for the full amount, or use − / +. Pick where it's stored. Click a name to see where to get it.</p>
   </div>`;
   return html;
 }
@@ -446,15 +470,15 @@ function viewBrowse(){
   };
   list.sort(sorters[UI.sort] || sorters.favors);
   const counts = {All: allProjects().length}; for (const c of CATS) counts[c] = allProjects().filter(p => p.cat === c).length;
-  const title = UI.cat === "All" ? "All Projects" : UI.cat;
-  let html = head("Wikelo Emporium catalogue · " + DATA.version, title, `<span class="muted mono" style="font-size:12px">${S.active.length} active</span>${S.active.length ? `<button class="btn primary" data-nav-go="active">View manifest →</button>` : ""}`);
+  const title = UI.cat === "All" ? "Browse projects" : UI.cat;
+  let html = head("Wikelo Tracker", title, `<span class="muted mono" style="font-size:12px">${S.active.length} active</span>${S.active.length ? `<button class="btn primary" data-nav-go="active">View manifest →</button>` : ""}`);
   html += `<div class="toolbar">
-    <div class="search"><input class="inp" placeholder="Search projects, rewards or materials…  ( / )" value="${esc(UI.q)}" data-fkey="search" data-input="q" id="searchBox"></div>
+    <div class="search"><input class="inp" placeholder="Search projects, rewards and materials  ( / )" value="${esc(UI.q)}" data-fkey="search" data-input="q" id="searchBox"></div>
     <select class="inp" data-change="sort" title="Sort">
       ${[["favors","Sort: favor cost"],["name","Sort: name"],["category","Sort: category"],["items","Sort: fewest items"]].map(([k,l]) => `<option value="${k}" ${UI.sort === k ? "selected" : ""}>${l}</option>`).join("")}
     </select>
     <select class="inp" data-change="rep" title="Hide contracts that need more Wikelo reputation than you have">
-      ${[["all","Any reputation"], ...(fxStanding() ? [["fx", `My rep from Factions: ${fxStanding().rank}`]] : []), ["0","My rep: new customer"],["1","My rep: Very Good Customer"],["2","My rep: Very Best Customer"]].map(([k,l]) => `<option value="${k}" ${String(UI.rep) === k ? "selected" : ""}>${l}</option>`).join("")}
+      ${[["all","Any reputation"], ...(fxStanding() ? [["fx", `My rep from Factions: ${fxStanding().rank}`]] : []), ["0","My rep: new customer"],["1","My rep: Very Good Customer"],["2","My rep: Very Best Customer"]].map(([k,l]) => `<option value="${k}" ${String(UI.rep) === k ? "selected" : ""}>${esc(l)}</option>`).join("")}
     </select>
     <button class="chip ${UI.onlyActive ? "on" : ""}" data-act="onlyActive">Active only</button>
   </div>${repHidden ? `<div class="hint" style="margin:-6px 0 12px">${repHidden} contract${repHidden === 1 ? "" : "s"} hidden because ${repHidden === 1 ? "it needs" : "they need"} more reputation than you've set.</div>` : ""}
@@ -494,8 +518,8 @@ function viewInventory(){
   const q = UI.matQ.toLowerCase();
   const list = names.filter(n => !q || n.toLowerCase().includes(q) || (S.inv[n]?.loc || "").toLowerCase().includes(q));
   const need = {}; for (const r of rollup()) need[r.item] = r.need;
-  let html = head("Logistics", "Inventory", `<button class="chip ${UI.invAll ? "on" : ""}" data-act="invAll">Show every known material</button>`);
-  html += `<div class="panel inv-mode"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter materials or locations…" value="${esc(UI.matQ)}" data-fkey="invq" data-input="matQ"></div></div>`;
+  let html = head("Wikelo Tracker", "Inventory", `<button class="chip ${UI.invAll ? "on" : ""}" data-act="invAll">Show every known material</button>`);
+  html += `<div class="panel inv-mode"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter materials or locations" value="${esc(UI.matQ)}" data-fkey="invq" data-input="matQ"></div></div>`;
   if (!list.length){
     html += `<div class="empty" style="padding:30px">${UI.invAll ? "Nothing matches." : "Nothing tracked yet. Turn on <b>Show every known material</b> to log materials you already own."}</div>`;
   } else {
@@ -508,14 +532,14 @@ function viewInventory(){
       </div>`;
     }).join("") + `</div>`;
   }
-  html += `<p class="hint mt">Track what you already own here, even for projects that aren't active yet. Locations list every city, station, planet and moon${Inv.LOCS.src === "uex" ? " (stations and cities from UEX, so new ones appear after a patch)" : ""}; temporary sites like Onyx facilities and ASD labs aren't included. Add a place more than once for stock split across several stations. Everything here also shows in <b>Item Tracker</b> (marked "for Wikelo"), and anything you log there can be set aside for a project.</p></div>`;
+  html += `<p class="hint mt">Track what you already own, even for projects that aren't active yet. Everything here also shows in Item Tracker. ${UIx.help(`Locations list every city, station, planet and moon${Inv.LOCS.src === "uex" ? " (stations and cities from UEX, so new ones appear after a patch)" : ""}. Temporary sites like Onyx facilities and ASD labs aren't included. Add a place more than once for stock split across several stations. Anything you log in Item Tracker can be set aside for a project.`)}</p></div>`;
   return html;
 }
 function viewStorage(){
   const groups = {};
   for (const [loc, rows] of Object.entries(Inv.byLocation(TAG))) groups[loc] = rows.map(([k, x]) => [k, {have: +x.qty || 0}]);
   const keys = Object.keys(groups).sort((a,b) => (a.startsWith("—") - b.startsWith("—")) || a.localeCompare(b));
-  let html = head("Logistics", "Storage Locations", `<button class="btn" data-nav-go="inventory">Edit inventory</button>`);
+  let html = head("Wikelo Tracker", "Storage", `<button class="btn" data-nav-go="inventory">Edit inventory</button>`);
   if (!keys.length) return html + `<div class="panel empty"><div class="big">◈</div><h3>No stored materials yet</h3><p>Pick a location in any material's "Stored at" list and it gets grouped here.</p></div>`;
   html += `<div class="lgrid">` + keys.map(loc => `<div class="panel lcard"><h4>${esc(loc)}</h4><ul>${groups[loc].sort((a,b) => a[0].localeCompare(b[0])).map(([k,r]) => `<li><span>${mat(k)}</span><span>${fmt(r.have)}${unitOf(k) ? " SCU" : ""}</span></li>`).join("")}</ul></div>`).join("") + `</div>`;
   return html;
@@ -524,8 +548,8 @@ function viewStorage(){
 /* ---------- Completed ---------- */
 function viewCompleted(){
   const done = Object.entries(S.completed).filter(([id,n]) => n > 0 && byId[id]).map(([id,n]) => [byId[id], n]).sort((a,b) => a[0].name.localeCompare(b[0].name));
-  let html = head("Service record", "Completed");
-  if (!done.length) return html + `<div class="panel empty"><div class="big">✓</div><h3>Nothing handed in yet</h3><p>Use <b>Mark complete</b> on the Active Board when Wikelo accepts a delivery.</p></div>`;
+  let html = head("Wikelo Tracker", "Completed");
+  if (!done.length) return html + `<div class="panel empty"><div class="big">✓</div><h3>Nothing handed in yet</h3><p>Use <b>Mark complete</b> on the Active board when Wikelo accepts a delivery.</p></div>`;
   html += `<div class="plist">` + done.map(([p,n]) => `<div class="prow"><div class="prow-main" style="cursor:default"><span class="tag done" style="justify-self:start">× ${n}</span><div><div class="prow-name">${esc(p.name)}</div><div class="prow-rw">→ ${esc(p.reward)}</div></div><div class="prow-tags">${catTag(p.cat)}<button class="btn sm ghost" data-act="uncomplete" data-id="${esc(p.id)}">Undo one</button>${isActive(p.id) ? "" : `<button class="btn sm" data-act="toggle" data-id="${esc(p.id)}">Activate again</button>`}</div></div></div>`).join("") + `</div>`;
   return html;
 }
@@ -534,7 +558,7 @@ function viewCompleted(){
 function viewCustom(){
   const e = UI.editCustom ? S.custom.find(p => p.id === UI.editCustom) : null;
   const matsText = e ? e.mats.map(m => m.unit ? `${fmt(m.q)} SCU ${m.item}` : `${fmt(m.q)}x ${m.item}`).join("\n") : "";
-  let html = head("System", "Custom Projects");
+  let html = head("Wikelo Tracker", "Custom projects");
   html += `<div class="two-col"><div class="panel"><div class="panel-title">${e ? "Edit project" : "Add a project"}</div>
     <p class="hint" style="margin-top:0">For when a patch adds or changes a Wikelo contract before this data is updated. Custom projects work like built-in ones and are kept in your save file.</p>
     <div class="form-grid">
@@ -556,7 +580,7 @@ function viewCustom(){
 /* ---------- Save / export / import ---------- */
 function viewTransfer(){
   const text = serialize();
-  let html = head("System", "Save · Export · Import");
+  let html = head("Wikelo Tracker", "Save & import");
   html += `<div class="two-col"><div class="panel"><div class="panel-title">Save file</div>
     <div class="kv">
       <b>Mode</b><span>${STORE.mode === "file" ? "Desktop app: saves automatically to a text file next to the program" : "Browser: saves automatically to this browser's local storage"}</span>
@@ -583,14 +607,15 @@ function viewTransfer(){
 /* ---------- About ---------- */
 function viewAbout(){
   const unverified = BUILTIN.filter(p => p.note && /Confirm in game/.test(p.note)).map(p => p.name);
-  let html = head("System", "About the Data");
+  let html = head("Wikelo Tracker", "Data Source");
   html += `<div class="two-col"><div class="panel"><div class="panel-title">Dataset</div>
-    <div class="kv"><b>Game data</b><span>${DATA.game ? "Your game files · " + esc(DATA.version) : "Star Citizen Alpha " + DATA.version}</span><b>Compiled</b><span>${DATA.date}</span><b>Projects</b><span>${BUILTIN.length} built-in · ${S.custom.length} custom</span></div>
-    <p class="hint mt">The list follows the Star Citizen Wiki's Wikelo contract tables. The 4.10.3 patch notes list no changes to Wikelo contracts, only a fix for an accept-contract bug. The fabricator recipes for both Metamaterial Tests come from 4.10.3-LIVE data.</p>
-    <p class="hint"><b>Double-check in game:</b> ${unverified.map(esc).join(", ")} appear in 4.10.2 guides but not in the wiki's current table. Wikelo's catalogue changes between patches, so if a contract card disagrees with this list, the card wins. Add or override projects under <b>Custom Projects</b>.</p>
+    <div class="kv"><b>Game data</b><span>${DATA.game ? (DATA.builtin ? "Built into Ether Link · " : "Your game files · ") + esc(DATA.version) : "Star Citizen Alpha " + DATA.version}</span><b>Compiled</b><span>${DATA.date}</span><b>Projects</b><span>${BUILTIN.length} built-in · ${S.custom.length} custom</span></div>
+    ${DATA.game ? `<p class="hint mt">Read from Wikelo's contract records in the game files. If a contract card in game disagrees with this list, the card wins. Add or override projects under <b>Custom projects</b>.</p>`
+      : `<p class="hint mt">The list follows the Star Citizen Wiki's Wikelo contract tables.</p>
+    <p class="hint"><b>Double-check in game:</b> ${unverified.map(esc).join(", ")} are in older guides but not the wiki's current table. If a contract card disagrees, the card wins. Add or change projects under <b>Custom projects</b>.</p>`}
     <p class="hint">Emporium stations: Dasi (near Hurston), Selo (near Yela), Kinga (near microTech). Deliveries go in the freight elevator of the station where you accepted the contract.</p>
   </div>
-  <div class="panel"><div class="panel-title">Sources</div><ul style="margin:0;padding-left:18px;line-height:1.9">${WK_SOURCES.map(([t,u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a></li>`).join("")}</ul>
+  <div class="panel"><div class="panel-title">Sources</div><ul style="margin:0;padding-left:18px;line-height:1.9">${(DATA.game ? WK_SOURCES.filter(([t]) => /^Star Citizen Wiki/.test(t)) : WK_SOURCES).map(([t,u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a></li>`).join("")}</ul>
   <p class="hint mt">This is a fan-made tracker. It isn't affiliated with Cloud Imperium Games or Roberts Space Industries.</p></div></div>`;
   return html;
 }
@@ -673,16 +698,14 @@ function saveCustom(){
   const mats = parseMats($("#cMats").value);
   if (!name) return toast("Give the project a name", true);
   if (!mats.length) return toast("Add at least one material", true);
-  const id = "custom-" + slug(name);
-  const editing = UI.editCustom;
-  if (BUILTIN.some(p => p.id === id)) { /* allow: custom ids are namespaced */ }
-  if (!editing && S.custom.some(p => p.id === id)) return toast("A custom project with that name already exists", true);
+  const i = UI.editCustom ? S.custom.findIndex(p => p.id === UI.editCustom) : -1;
+  const editing = i >= 0 ? UI.editCustom : null;     // the project may have been deleted in another window
+  /* custom names can match a built-in one (ids are namespaced), but not another custom project */
+  if (S.custom.some(p => p.id !== editing && nameKey(p.name) === nameKey(name))) return toast("A custom project with that name already exists", true);
+  const id = editing || customId(name, x => !!byId[x] || S.custom.some(p => p.id === x));
   const proj = {id, name, cat:$("#cCat").value, reward:$("#cReward").value.trim(), rep:$("#cRep").value.trim(), note:$("#cNote").value.trim(), mats, builtin:false};
-  if (editing){
-    const i = S.custom.findIndex(p => p.id === editing);
-    if (editing !== id){ S.active = S.active.map(x => x === editing ? id : x); if (S.completed[editing]){ S.completed[id] = S.completed[editing]; delete S.completed[editing]; } }
-    S.custom[i] = proj;
-  } else S.custom.push(proj);
+  if (editing) S.custom[i] = proj;
+  else S.custom.push(proj);
   UI.editCustom = null; reindex(); changed(); toast(editing ? "Project updated" : `Added ${name}`);
 }
 async function exportFile(){
@@ -704,13 +727,16 @@ async function exportFile(){
 async function doImport(mode){
   let text = $("#impText").value.trim();
   const f = $("#impFile").files?.[0];
-  if (!text && f) text = await f.text();
+  if (!text && f){ if (f.size > MAX_IMPORT) return toast("That file is too big to be a tracker save (over 1 MB)", true); text = await f.text(); }
   if (!text) return toast("Choose a file or paste some text first", true);
+  if (text.length > MAX_IMPORT) return toast("That's too much text to be a tracker save (over 1 MB)", true);
+  if (text.includes("\0")) return toast("That isn't a tracker save (it looks like a binary file)", true);
   const parsed = parseSave(text);
   const n = parsed.active.length + Object.keys(parsed.inv).length + parsed.custom.length + Object.keys(parsed.completed).length;
   if (!n) return toast("Couldn't find any tracker data in that text", true);
   modal(mode === "replace" ? "Replace with import?" : "Merge import?", `
     <div class="kv"><b>Active</b><span>${parsed.active.length} projects</span><b>Completed</b><span>${Object.keys(parsed.completed).length} projects</span><b>Inventory</b><span>${Object.keys(parsed.inv).length} materials</span><b>Custom</b><span>${parsed.custom.length} projects</span></div>
+    ${parsed.truncated ? `<div class="note-box">Only the first ${fmt(MAX_ROWS)} lines were read.</div>` : ""}
     ${parsed.unknown.length ? `<div class="note-box">Names not recognized, so they'll be skipped: ${parsed.unknown.map(esc).join(", ")}</div>` : ""}`,
     [{label:"Cancel", cls:"ghost"}, {label: mode === "replace" ? "Replace" : "Merge", cls: mode === "replace" ? "warn" : "primary", onClick: () => { applyParsed(parsed, mode); toast("Import complete"); }}]);
 }
@@ -745,12 +771,12 @@ App.register({
   render: () => {
     if (gameState === "pending" && UI.view !== "transfer") return UIx.loading("Reading Wikelo's contracts from your game files…");
     const V = {active:viewActive, browse:viewBrowse, inventory:viewInventory, storage:viewStorage, completed:viewCompleted, custom:viewCustom, transfer:viewTransfer, about:viewAbout}[UI.view] || viewActive;
-    const note = App.desktop && !DATA.game ? `<div class="note-box warn" style="margin-bottom:12px">Showing the built-in 4.10.3 list: your game files couldn't be read. Check Systems → Game folder.</div>` : "";
+    const note = App.desktop && (!DATA.game || DATA.builtin) ? `<div class="note-box warn" style="margin-bottom:12px">Showing the built-in ${DATA.builtin ? esc((String(DATA.version).match(/^(\d+\.\d+)/) || [])[1] || "") + " " : ""}list because your game files couldn't be read. Check the <a href="#" data-feature-go="systems" data-view="folder">game folder</a> in Systems.</div>` : "";
     return note + V(); },
   after: () => { Inv.loadLocations(); },
   onClick, onChange, onInput, onKey, focusSearch,
   badge: () => S.active.length ? S.active.length + " active" : "",
-  sideFoot: () => (gameState === "pending" ? "READING GAME FILES…" : DATA.game ? `DATA ${esc(DATA.version)} · GAME FILES` : `BUILT-IN ${esc(DATA.version)}`) + `<br>Press <kbd>/</kbd> to search`,
+  sideFoot: () => (gameState === "pending" ? "READING GAME FILES…" : DATA.game && !DATA.builtin ? `DATA ${esc(DATA.version)} · GAME FILES` : `BUILT-IN ${esc(DATA.version)}`) + `<br>Press <kbd>/</kbd> to search`,
 });
 
 })();

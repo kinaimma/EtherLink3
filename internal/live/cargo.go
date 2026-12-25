@@ -310,7 +310,7 @@ func (s *Source) Cargo(ships []string, step ...func(i, n int, ship string)) []by
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			defer func() { recover() }()
-			if _, ok := foldAnims[S]; ok {
+			if _, ok := s.foldSpec(S); ok {
 				s.livePose(S) // grids on the deployed hull
 			}
 			if g := s.cargoShip(S); len(g) > 0 {
@@ -334,17 +334,19 @@ var reCargoItemNot = regexp.MustCompile(`(?i)(^door_|template|_test|_dummy|_ai_|
 // carries grids. CargoItems stays as the list it reproduces and as overrides.
 func (s *Source) CargoItemsRule() []string {
 	var cands []string
-	s.mu.Lock()
-	for i, r := range s.DB.Records {
-		if s.DB.SName[r.Struct] != "EntityClassDefinition" {
-			continue
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock() // (stress test 12-20: a panic here must not leave s.mu locked)
+		for i, r := range s.DB.Records {
+			if s.DB.SName[r.Struct] != "EntityClassDefinition" {
+				continue
+			}
+			c := recID(s.DB.RecordName(i))
+			if reCargoItem.MatchString(c) && !reCargoItemNot.MatchString(c) && !strings.Contains(strings.ToLower(s.DB.RecordFile(i)), "/spaceships/") {
+				cands = append(cands, c)
+			}
 		}
-		c := recID(s.DB.RecordName(i))
-		if reCargoItem.MatchString(c) && !reCargoItemNot.MatchString(c) && !strings.Contains(strings.ToLower(s.DB.RecordFile(i)), "/spaceships/") {
-			cands = append(cands, c)
-		}
-	}
-	s.mu.Unlock()
+	}()
 	sort.Strings(cands)
 	seen := map[string]bool{}
 	var out []string

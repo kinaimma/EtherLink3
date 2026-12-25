@@ -36,7 +36,7 @@ body.chassis .ch-appbar::after{content:"";position:absolute;left:0;right:0;botto
 .ab-ic{width:30px;height:30px;display:grid;place-items:center;color:var(--appc);border:1px solid rgba(var(--app-rgb),.45);background:rgba(var(--app-rgb),.1);font-size:15px;text-shadow:0 0 10px var(--appc);box-shadow:inset 0 0 10px rgba(var(--app-rgb),.2)}
 .ab-nm{display:flex;flex-direction:column;line-height:1.05}
 .ab-nm b{font-size:17px;letter-spacing:.18em;text-transform:uppercase;color:#fff;font-weight:700}
-.ab-nm small{font-size:10px;letter-spacing:.26em;text-transform:uppercase;color:rgba(var(--app-rgb),.85);margin-top:3px}
+.ab-nm small{font-size:12px;letter-spacing:.01em;color:#a9bccc;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42vw}
 .ab-sep{width:1px;height:24px;background:rgba(var(--app-rgb),.3);margin:0 4px}
 .ab-view{font-size:13px;letter-spacing:.2em;text-transform:uppercase;color:var(--dim)}
 .ab-view:empty+.ab-back{margin-left:-6px}
@@ -182,6 +182,7 @@ body.chassis .ch-task :is(.save-status,.ver,.afk-chip){font-family:var(--font);f
 body.chassis .toast{bottom:calc(var(--task) + var(--player) + 16px)}
 
 /* ---------------- Interlink runs as an app too: same button, same taskbar ---------------- */
+body.chassis.dk-on .player{visibility:visible}   /* Interlink in Ether Link OS: the radio bar stays under it (its space is already kept) */
 body.chassis .dk{bottom:calc(var(--task) + var(--player));transition:filter .35s,transform .35s}
 body.chassis .dk .dk-head{padding-left:88px}
 body.chassis.dk-on :is(.topbar,.drawer,.newsbar){visibility:visible}
@@ -196,3 +197,6 @@ body.chassis .dk-foot [data-h="rate"]+.dk-sep{display:none}
 /* the cache build screen: no taskbar under it ("Continue in background" is the way out; switching apps behind it
    left the screen up in the other app's colours) */
 body.chassis.cv-open .ch-task{display:none}
+/* (12-25) narrow windows: the taskbar keeps Home, the open apps and Friends; the link text and session clock go first */
+@media (max-width:999px){ .tk-link,.tk-tray>.tk-sep,.tk-tray>span:has(.tk-sess){display:none} }
+@media (max-width:760px){ .tk .tk-nm{display:none} }

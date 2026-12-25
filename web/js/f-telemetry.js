@@ -7,7 +7,7 @@
    Hydration and nutrition drain rates are measured from the stream itself (the API sends the gauges, not the effects):
    a drain well above this session's normal rate is flagged as hyper-hydrating / hyper-metabolic. */
 (() => {
-const TABS = ["foot", "flight", "ground", "mfd", "fleet"];
+const TABS = ["custom", "foot", "flight", "ground", "mfd", "party", "fleet"];
 const UI = {view: "deck", rawQ: ""};
 const T = {state: null, timer: null, actions: null, actionsErr: "", gl: null, glAt: 0, build: null, buildAsked: false, preview: false};
 const H = {thirst: [], hunger: [], hr: [], rates: {thirst: [], hunger: []}, rateAt: {thirst: 0, hunger: 0}, maxSpeed: 0, lastFrame: null};
@@ -17,29 +17,42 @@ function init(){
   cfg = App.sec("telemetry");
   cfg.addr = cfg.addr || "127.0.0.1:2942";
   cfg.cleared = cfg.cleared || 0;
-  if (cfg.autoConnect && App.desktop) App.api("/api/telemetry/config", {json: {enabled: true, addr: cfg.addr}}).then(s => T.state = s).catch(() => {});
+  if (cfg.autoConnect === undefined) cfg.autoConnect = true;   // on out of the box (KinaImma 12-18): connects as soon as the game serves telemetry
+  if (cfg.autoConnect && App.desktop) App.api("/api/telemetry/config", {json: {enabled: true, addr: cfg.addr, passphrase: cfg.passphrase || ""}}).then(s => T.state = s).catch(() => {});
   setInterval(() => { if (App.cur?.id !== "telemetry") poll(true); }, 5000);
 }
 async function poll(bg){
   if (!App.desktop) return;
   if (T.busy) return;                      // never stack requests if one is slow
   T.busy = true;
-  try { T.state = await App.api("/api/telemetry/state"); } catch(e){ return; } finally { T.busy = false; }
+  try { T.state = await App.api("/api/telemetry/state", {timeout: 5000}); T.okAt = Date.now(); T.fails = 0; } catch(e){ pollFailed(); return; } finally { T.busy = false; }
   track(T.state?.frame);
   if (!bg && Date.now() - T.glAt > 2000){ T.glAt = Date.now(); App.api("/api/gamelog").then(r => { T.gl = r; }).catch(() => {}); }
+  if (!bg && Date.now() - (T.setupAt || 0) > 10000){ T.setupAt = Date.now(); fetchSetup(); }
+  if (!bg && UI.view === "raw" && App.cur?.id === "telemetry" && Date.now() - (T.ttAt || 0) > 900){ T.ttAt = Date.now(); fetchTests(); }
   if (bg || document.hidden) return;
-  if (App.cur?.id === "telemetry" && (UI.view === "raw" || UI.view === "setup")){   // setup too: Connect showed "connecting" until reopened
-    const s = T.state || {}, key = [s.frames, s.status, s.enabled, Math.floor(Date.now() / 1000)].join("|");
+  if (App.cur?.id === "telemetry" && (UI.view === "raw" || UI.view === "setup" || UI.view === "tsetup")){   // setup too: Connect showed "connecting" until reopened
+    const s = T.state || {}, key = [s.frames, s.status, s.enabled, teleStatus().kind, UI.view === "raw" ? Math.floor(Date.now() / 1000) : ""].join("|");
     if (key === T.lastKey) return; T.lastKey = key;
+    if (UI.view === "raw" && rawLive()) return;
     const ae = document.activeElement;
     if (ae && App.main.contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName) && ae.dataset.fkey !== "rawq") return;
     App.render(true);
   }
 }
-/* the API poll: fast while the game streams (the deck shows hits as they land), slow otherwise */
-const pollEvery = () => cfg.lowFx ? 1000 : T.state?.status === "live" ? 150 : 1000;
+/* Ether Link itself didn't answer (stress test 12-20: the last answer, "live", stayed on screen): after 3 misses or 3 s the
+   frame shows as stale, after 15 s it's dropped */
+function pollFailed(){
+  T.fails = (T.fails || 0) + 1;
+  const s = T.state, quiet = Date.now() - (T.okAt || 0); if (!s) return;
+  if (quiet > 15000 && s.frame) T.state = {...s, status: "error", error: "Ether Link isn't answering", frame: null};
+  else if ((T.fails >= 3 || quiet > 3000) && s.status === "live") T.state = {...s, status: "stale"};
+}
+/* the API poll: fast while the game streams (the deck shows hits as they land), slow otherwise, and once a second while the
+   window is hidden or minimized (nothing is drawn then; the fleet still gets your status) */
+const pollEvery = () => cfg.lowFx || document.hidden ? 1000 : T.state?.status === "live" ? 150 : 1000;
 function startPolling(){
-  stopPolling(); poll();
+  stopPolling(); poll(); if (!T.setup) fetchSetup();
   const again = () => { T.timer = setTimeout(() => { poll(); again(); }, pollEvery()); }; again();
   if (App.desktop) App.api("/api/gamelog", {json: {enabled: true, user: "telemetry"}}).catch(() => {});
   if (App.desktop && !T.buildAsked){ T.buildAsked = true; App.api("/api/game/build").then(r => { T.build = r; }).catch(() => {}); }
@@ -72,9 +85,17 @@ function closeDeck(){
   if (history.state?.prev) return history.back();
   App.switchTo(App.byId.shipyard ? "shipyard" : "home");   // Interlink Portable: its home screen
 }
-async function setEnabled(on){
-  cfg.autoConnect = on; App.saveSettings();
-  try { T.state = await App.api("/api/telemetry/config", {json: {enabled: on, addr: cfg.addr}}); } catch(e){ App.toast(e.message, true); }
+/* Connect / Disconnect (keepAuto: a new passphrase or address, which leaves "connect at start" as it is). One call at a
+   time: clicks while one is out are sent once it's back, the last one winning (stress test 12-20) */
+async function setEnabled(on, keepAuto){
+  if (!keepAuto){ cfg.autoConnect = on; App.saveSettings(); }
+  T.want = on; T.cfgSeq = (T.cfgSeq || 0) + 1;
+  if (T.cfgBusy) return;
+  T.cfgBusy = true;
+  try {
+    for (let sent = 0; sent !== T.cfgSeq; ){ sent = T.cfgSeq;
+      try { T.state = await App.api("/api/telemetry/config", {json: {enabled: T.want, addr: cfg.addr, passphrase: cfg.passphrase || ""}}); } catch(e){ App.toast(e.message, true); } }
+  } finally { T.cfgBusy = false; }
   App.render();
 }
 
@@ -202,59 +223,233 @@ function flatten(v, prefix, out){
   else out.push([prefix, v]);
   return out;
 }
-function viewRaw(){
-  hideDeck();
+/* Raw data: drawn once, then only its live parts are swapped (rawLive), so buttons don't flash under the mouse and the
+   tables keep their scroll (12-19 fix: the whole page used to be redrawn every second). */
+function rawRows(){
   const f = T.state?.frame;
-  let h = UIx.head("Interlink · telemetry", "Raw Data");
-  if (!f) return h + UIx.empty("⌁", T.state?.enabled ? "Waiting for the game" : "Not connected", "Raw fields appear once the game streams telemetry.");
+  if (!f) return {n: 0, html: ""};
   const q = UI.rawQ.toLowerCase();
   const rows = flatten(f, "", []).filter(([k]) => !q || k.toLowerCase().includes(q)).sort((a,b) => a[0].localeCompare(b[0]));
-  h += `<div class="panel"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter fields, e.g. fuel" value="${esc(UI.rawQ)}" data-fkey="rawq" data-input="rawQ"></div><span class="muted mono" style="font-size:12px">${rows.length} fields · fields at their default value (0 / false / empty) aren't sent</span></div>
-    <div class="tbl-wrap" style="max-height:62vh;overflow:auto"><table class="tbl"><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>${rows.map(([k,v]) => `<tr><td class="mono" style="font-size:12px">${esc(k)}</td><td class="mono" style="font-size:12px;color:var(--acc2)">${esc(typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(3)) : String(v))}</td></tr>`).join("")}</tbody></table></div></div>`;
-  return h;
+  return {n: rows.length, html: rows.map(([k,v]) => `<tr><td class="mono" style="font-size:12px">${esc(k)}</td><td class="mono" style="font-size:12px;color:var(--acc2)">${esc(typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(3)) : String(v))}</td></tr>`).join("")};
+}
+function rawFields(){
+  if (!T.state?.frame) return UIx.empty("⌁", T.state?.enabled ? "Waiting for the game" : "Not connected", "Raw fields appear once the game streams telemetry.");
+  const r = rawRows();
+  return `<div class="panel"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter fields, e.g. fuel" value="${esc(UI.rawQ)}" data-fkey="rawq" data-input="rawQ"></div><span class="muted mono" style="font-size:12px"><span id="rawN">${r.n}</span> fields · fields at their default value (0 / false / empty) aren't sent</span></div>
+    <div class="tbl-wrap" style="max-height:62vh;overflow:auto" data-keepscroll="rawtbl"><table class="tbl"><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody id="rawBody">${r.html}</tbody></table></div></div>`;
+}
+function viewRaw(){
+  hideDeck();
+  return UIx.head("Interlink", "Raw data") + testsPanel() + `<div id="rawFields" data-live="${T.state?.frame ? 1 : 0}">${rawFields()}</div>`;
+}
+/* Test tools (test build, 12-19): the lights test through the game's telemetry API, a telemetry recording to a file,
+   and the game's list of actions. Only v_lights can be sent from here (teletools.go). */
+function fetchTests(){ return App.api("/api/telemetry/test").then(r => { T.tt = r; if (App.cur?.id === "telemetry" && UI.view === "raw") rawLive(); }).catch(() => {}); }
+const clock = ms => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+const mmss = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+const onOff = v => v === true ? "On" : v === false ? "Off" : "—";
+function ttBtns(busy){
+  return `<button class="btn sm" data-act="ttnow" ${busy ? "disabled" : ""}>Toggle lights now</button><button class="btn ghost sm" data-act="ttlater" ${busy ? "disabled" : ""}>Toggle lights in 5 seconds</button>`;
+}
+function ttTests(tests){
+  if (!tests.length) return "";
+  const answer = x => x.pending ? `<span class="muted">${x.delayMs ? "Waiting…" : "Sending…"}</span>`
+    : x.error ? `<span class="tt-bad">${esc(x.error)}</span>`
+    : `<span class="${x.status === "OK" ? "tt-ok" : "tt-bad"}">${esc(x.status)}</span>${x.message ? ` <span class="muted">${esc(x.message)}</span>` : ""} <span class="muted">· ${x.ms} ms</span>`;
+  const rows = tests.map(x => `<tr><td class="mono">${clock(x.at)}</td><td>${x.delayMs ? "After " + x.delayMs / 1000 + " s" : "Now"}</td>
+    <td>${x.pending ? "" : `${esc(x.front)}${x.gameFront ? ` <span class="tt-ok">(the game)</span>` : ""}`}</td><td>${answer(x)}</td>
+    <td>${x.pending ? "" : `${onOff(x.before)} → <b class="${x.before !== x.after ? "tt-ok" : ""}">${onOff(x.after)}</b>`}</td></tr>`).join("");
+  return `<div class="tbl-wrap mt"><table class="tbl tt-tbl"><thead><tr><th>Time</th><th>Sent</th><th>Active window</th><th>Game's answer</th><th>Lights</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function ttRecBtn(rec){ return rec.on ? `<button class="btn warn sm" data-act="recstop">Stop recording</button>` : `<button class="btn sm" data-act="recstart">Start recording</button>`; }
+function ttRecLine(rec){
+  return (rec.file ? `<div class="mono muted" style="font-size:12px;margin-top:8px">${rec.on ? `<span class="tt-rec">● REC</span> ${mmss(rec.secs || 0)} · ` : rec.ended === "limit" ? "Stopped at the limit · " : "Saved · "}${(rec.lines || 0).toLocaleString()} changes · ${esc(rec.file)}</div>` : "")
+    + (rec.folder ? `<div class="mono muted" style="font-size:11px;margin-top:6px;word-break:break-all">${esc(rec.folder)}</div>` : "")
+    + (T.recErr ? `<div class="note-box bad">${esc(T.recErr)}</div>` : "");
+}
+function ttActs(){
+  const acts = T.actions?.actions || [], cats = {};
+  acts.forEach(a => { const c = a.category || "Other"; (cats[c] ||= []).push(a); });
+  return `<div class="toolbar"><button class="btn ghost sm" data-act="actions">${T.actions ? "Refresh the list" : "List the actions"}</button>${T.actions ? `<span class="muted mono" style="font-size:12px">${acts.length} actions</span>` : ""}</div>
+    ${T.actionsErr ? `<div class="note-box bad">${esc(T.actionsErr)}</div>` : ""}
+    ${T.actions ? `<div class="tbl-wrap mt" style="max-height:190px;overflow:auto" data-keepscroll="ttacts"><table class="tbl tt-tbl"><thead><tr><th>Action</th><th>Category</th><th>Hold</th></tr></thead><tbody>${Object.keys(cats).sort().flatMap(c => cats[c].sort((a, b) => a.action_name.localeCompare(b.action_name)).map(a => `<tr><td class="mono">${esc(a.action_name)}</td><td>${esc(c)}</td><td>${a.holdable ? "Yes" : ""}</td></tr>`)).join("") || `<tr><td class="muted" colspan="3">The game returned no actions.</td></tr>`}</tbody></table></div>` : ""}`;
+}
+/* the live parts: [element id, html]; each is replaced only when its html changed */
+function rawParts(){
+  const tt = T.tt || {}, tests = tt.tests || [], busy = tests.some(x => x.pending);
+  return [["ttBtns", ttBtns(busy)], ["ttTests", ttTests(tests)], ["ttRecBtn", ttRecBtn(tt.record || {})], ["ttRecLine", ttRecLine(tt.record || {})], ["ttActs", ttActs()]];
+}
+function rawLive(){
+  const box = document.getElementById("rawFields");
+  if (!box) return false;
+  if (box.dataset.live !== (T.state?.frame ? "1" : "0")) return false;   // connected or disconnected: draw the page again
+  for (const [id, html] of rawParts()){ const el = document.getElementById(id); if (el && el.dataset.h !== html){ el.innerHTML = html; el.dataset.h = html; } }
+  if (T.state?.frame){
+    const r = rawRows(), body = document.getElementById("rawBody");
+    if (body && body.dataset.h !== r.html){ body.innerHTML = r.html; body.dataset.h = r.html; }
+    const n = document.getElementById("rawN"); if (n && n.textContent !== String(r.n)) n.textContent = r.n;
+  }
+  return true;
+}
+function testsPanel(){
+  const p = Object.fromEntries(rawParts()), part = (id, cls = "") => `<div id="${id}"${cls} data-h="${esc(p[id])}">${p[id]}</div>`;
+  return `<div class="tt-grid">
+  <div class="panel"><div class="panel-title">Lights test <span class="chip static">Test</span></div>
+    <p class="hint">Switches your ship's lights through telemetry, to check game actions work. Sit in a ship first. ${UIx.help("In the game, Options › Comms, FOIP, VR & Head Tracking › Game Telemetry Actions must be set to Yes. Only the lights can be switched from here.")}</p>
+    <div class="toolbar">${part("ttBtns", ' class="tt-inl"')}${UIx.help("Click the second button, then click into the game: it checks it works with the game in front.")}</div>
+    ${part("ttTests")}</div>
+  <div class="panel"><div class="panel-title">Telemetry recording <span class="chip static">Test</span></div>
+    <p class="hint">Saves the telemetry stream to a file on this PC, for debugging. ${UIx.help("Stops by itself after 30 minutes or 50 MB. Each recording is a new file in the telemetry-recordings folder of Ether Link's data folder. Nothing is sent anywhere.")}</p>
+    ${part("ttRecBtn")}${part("ttRecLine")}</div>
+  <div class="panel"><div class="panel-title">Game actions</div>
+    <p class="hint">The actions your game build takes through telemetry. Reading the list sends nothing.</p>
+    ${part("ttActs")}</div>
+  </div>`;
 }
 /* what Ether Link itself costs while the deck is open, to rule it in or out when the game stutters */
 function diag(){
   const s = T.state || {};
   const row = (k, v) => `<tr><td class="muted">${k}</td><td class="mono">${v}</td></tr>`;
-  return `<div class="panel-title mt">Ether Link load</div><table class="tbl"><tbody>
+  return `<table class="tbl"><tbody>
     ${row("Stream from the game", s.status === "live" ? `${s.rate || "…"} updates/s · ${big((s.bytes || 0) / 1024)} KB so far` : esc(s.status || "off"))}
-    ${row("Interlink", `values updated in place ${cfg.lowFx ? "once a second" : "about 8 times a second"} (nothing is redrawn) · paused while minimised`)}
-    ${row("Game.log reader", T.gl?.enabled ? "on · checks for new lines every 0.5 s" : "off")}
-  </tbody></table>
-  <p class="hint">The app never touches the game process: telemetry is the game's own local API and Game.log is read-only. A redraw time under ~5 ms is negligible. If the game still stutters with the app closed, it isn't Ether Link.</p>`;
+    ${row("Interlink", `${cfg.lowFx ? "once a second" : "about 8 times a second"} · paused while minimized`)}
+    ${row("Game.log reader", T.gl?.enabled ? "on · every 0.5 s" : "off")}
+  </tbody></table>`;
 }
+function fetchSetup(){ return App.api("/api/telemetry/setup").then(r => { T.setup = r; }).catch(() => {}); }
+/* One answer to "why isn't Interlink showing my data?", used by Settings, Telemetry setup and the deck's notice (12-18). */
+function teleStatus(){
+  const s = T.state || {}, su = T.setup, cur = su?.current;
+  if (s.status === "live") return {kind: "live", title: "Telemetry connected", text: ""};
+  if (s.enabled && s.errorCode === "auth") return {kind: "setup", title: "Telemetry passphrase doesn't match",
+    text: "Copy it from Options › Comms, FOIP, VR & Head Tracking › Game Telemetry Passphrase in the game, and paste it in Interlink › Settings."};
+  if (s.enabled && s.errorCode === "nopass") return {kind: "setup", title: "Game Telemetry is off in the game",
+    text: "Turn on Game Telemetry in Options › Comms, FOIP, VR & Head Tracking."};
+  if (su?.found && cur && !cur.done) return {kind: "setup", title: "Telemetry setup is not completed",
+    text: "Interlink is showing demo data. Turn on Game Telemetry in the game's options to connect it."};
+  if (s.enabled) return {kind: "waiting", title: "Telemetry is set up but not connected",
+    text: "Start Star Citizen and load in."};
+  if (su?.found) return {kind: "off", title: "Telemetry is set up but not connected", text: "Press Connect to start reading telemetry."};
+  return {kind: "off", title: "Telemetry is not connected", text: "Interlink is showing demo data until Star Citizen is connected."};
+}
+/* for other apps (Fleet, Item Finder, Radio, Star Map): the live frame, and where you are from the game itself (5.0) */
+function liveFrame(){ const s = T.state || {}; return (s.status === "live" || s.status === "stale") && s.frame ? s.frame : null; }
+/* where you are, from a frame's actor.state.location. display_name is in the player's game language; id is the game's
+   own record name. The system is matched on either, so a translated game still reads "Stanton", "Pyro" or "Nyx". */
+const SYSTEMS = ["Stanton", "Pyro", "Nyx"];
+function whereOf(fr){
+  const gs = fr?.game?.state;
+  if (gs && gs !== "GAME_STATE_IN_GAME") return null;   // main menu or loading: the last location isn't where you are
+  const loc = fr?.actor?.state?.location, hier = (loc?.hierarchy || []).filter(x => x && (x.display_name || x.id));
+  if (!hier.length) return null;
+  const path = hier.map(x => x.display_name || x.id), ids = hier.map(x => x.id || "");
+  const known = SYSTEMS.find(n => [hier[0].display_name, hier[0].id].some(v => new RegExp(n, "i").test(v || "")));
+  return {system: known || path[0].replace(/\s+system$/i, ""), knownSystem: !!known, path: [known || path[0], ...path.slice(1)], ids,
+    armistice: !!loc.armistice_zone, jurisdiction: loc.jurisdiction?.display_name || ""};
+}
+function liveWhere(){ return whereOf(liveFrame()); }
+/* the status box: Settings and Telemetry setup (full), the deck (a strip) */
+function statusBox(page){
+  const st = teleStatus(), s = T.state || {};
+  // players who are set up can close it; it still shows whenever something needs attention (and during the tutorial)
+  if (st.kind === "live" && cfg.hideLiveBox && !window.Tour?.active) return "";
+  const btns = st.kind === "live" ? `<button class="btn ghost sm" data-act="disconnect">Disconnect</button><button class="fa tl-x" data-act="hidebox" title="Close. Turn it back on in Settings.">✕</button>`
+    : (page !== "tsetup" ? `<button class="btn ${st.kind === "setup" ? "primary" : "ghost"} sm" data-nav-go="tsetup">Telemetry setup</button>` : "")
+      + (st.kind === "off" ? `<button class="btn primary sm" data-act="connect" ${App.desktop ? "" : "disabled"}>Connect</button>` : "")
+      + (st.kind === "waiting" ? `<button class="btn ghost sm" data-act="disconnect">Stop</button>` : "");
+  return `<div class="tl-box k-${st.kind}"><i></i><div><b>${esc(st.title)}</b>${st.text ? `<span>${esc(st.text)}</span>` : st.kind === "live" && s.rate ? `<span>${s.rate} updates per second</span>` : ""}</div><div class="tl-box-b">${btns}</div></div>`;
+}
+/* the telemetry passphrase (Star Citizen 5.0): found in the game's files, or typed here. Kept on this PC only. */
+function passRow(){
+  const s = T.state || {}, src = cfg.passphrase ? "manual" : s.passSource;
+  const where = {manual: "Using the passphrase you entered", profile: "Found in your game profile", usercfg: "Found in USER.cfg"}[src] || "Not found yet";
+  return `<div class="field mt"><label>Telemetry passphrase ${UIx.help("Ether Link reads it from your game profile, so you usually don't need it. If it doesn't match, copy it in game (Options › Comms, FOIP, VR &amp; Head Tracking › Game Telemetry Passphrase) and paste it here. It stays on this PC.")}</label>
+    <div class="muted" style="font-size:13px;margin:0 0 6px">${esc(where)}</div>
+    <div style="display:flex;gap:8px"><input class="inp" type="password" autocomplete="off" style="flex:1" placeholder="Paste the passphrase from the game" value="${esc(cfg.passphrase || "")}" data-pass data-fkey="pass">
+      ${cfg.passphrase ? `<button class="btn ghost sm" data-act="passclear">Clear</button>` : ""}</div></div>`;
+}
+/* which of Interlink's tabs show, in your order (also changed by dragging tabs and ✕ in Interlink's edit mode) */
+const TAB_NAMES = [["custom", "Custom"], ["foot", "On foot"], ["flight", "Flight"], ["ground", "Ground"], ["mfd", "MFD"], ["party", "Party"], ["fleet", "Fleet"]];
+function tabsPanel(){
+  const o = cfg.tabs?.order || [], all = TAB_NAMES.map(t => t[0]), hid = cfg.tabs?.hidden || [];
+  const order = [...o.filter(k => all.includes(k)), ...all.filter(k => !o.includes(k))], name = Object.fromEntries(TAB_NAMES);
+  const shown = order.filter(k => !hid.includes(k)).length;
+  return `<div class="panel mt"><div class="panel-title">Tabs ${UIx.help("To change the order, press ✎ in Interlink and drag the tabs. ✕ on a tab hides it too.")}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 22px">${order.map(k => `<label class="opt"><span class="chk"><input type="checkbox" data-tabvis="${k}" ${hid.includes(k) ? "" : "checked"} ${!hid.includes(k) && shown <= 1 ? "disabled" : ""}><span></span></span>${name[k]}</label>`).join("")}</div>
+    ${o.length || hid.length ? `<div class="toolbar" style="margin:8px 0 0"><button class="btn ghost sm" data-act="tabsreset">Reset tabs</button></div>` : ""}</div>`;
+}
+/* which chip draws the holograms: the graphics card's name, or a warning when the 3D views fell back to the CPU */
+function gpuRow(){
+  const g = App.gpu();
+  return g.software ? `<div class="note-box bad" style="margin:8px 0"><b>3D views are drawn on the CPU</b> (${esc(g.name)}), so holograms are slow. ${App.settings.app?.gpu === "off" ? "Turn on hardware acceleration in Systems › Settings & Files and restart." : "Update your graphics driver, then restart Ether Link."}</div>`
+    : `<div class="kv" style="margin:8px 0"><b>3D views</b><span class="mono" style="color:var(--ok,#5fe39a)">● ${esc(g.name)}</span></div>`;
+}
+/* ⚙ Settings */
 function viewSetup(){
   hideDeck();
-  let h = UIx.head("Interlink · telemetry", "Setup");
-  h += `<div class="grid2"><div class="panel"><div class="panel-title">Star Citizen 4.10.3 (LIVE): read-only</div>
-    <ol class="hint" style="margin-top:0;padding-left:18px;line-height:1.9">
-      <li>Open a Command Prompt and run:<br>${UIx.copy("setx GRPC_CLIENT_SERVER_ENABLED true")}</li>
-      <li><b>Fully quit the RSI Launcher</b>, including its tray icon, then start it again. The game picks up the setting from the launcher.</li>
-      <li>Launch the game and spawn in, then press <b>Connect</b>.</li></ol>
-    <div class="panel-title mt">Star Citizen 5.0 (PTU)</div>
-    <p class="hint" style="margin-top:0">Telemetry is <b>off by default</b> in the 5.0 PTU (checked on build 5.0.203, Dec 3). Add this line to <code>USER.cfg</code> in your PTU folder (next to <code>Bin64</code>) and restart the game:<br>${UIx.copy("server.game.telemetry.enabled = 1")}<br>
-      5.0 sends more than 4.10: where you are (planet, station, jurisdiction, armistice), quantum travel (destination, spool, ETA), the contract you track and its objective, CrimeStat, and the game's FPS and ping. The deck uses all of it.<br>
-      The game can also take a list of allowlisted actions. Those need a second line, <code>server.game.telemetry.trigger.actions.enabled = 1</code>; this app only reads the list for now.</p>
-    <button class="btn sm" data-act="actions">List 5.0 actions</button>
+  let h = UIx.head("Interlink", "Settings");
+  h += statusBox("setup");
+  h += `<div class="grid2"><div class="panel"><div class="panel-title">General</div>
+    <label class="opt"><span class="chk"><input type="checkbox" data-auto ${cfg.autoConnect ? "checked" : ""}><span></span></span>Connect to telemetry when Ether Link starts</label>
+    <label class="opt"><span class="chk"><input type="checkbox" data-demo ${cfg.demo !== false ? "checked" : ""}><span></span></span>Show demo data when telemetry isn't connected ${UIx.help("Demo data is labeled DEMO and is never shared with a fleet.")}</label>
+    <label class="opt"><span class="chk"><input type="checkbox" data-shipsw ${cfg.actions !== false ? "checked" : ""}><span></span></span>Let Interlink switch ship systems ${UIx.help("Power, NAV/SCM, gear, lights, flight assists, doors and flight ready, on the Flight tab. Sent as the game's own actions, not key presses. Needs Game Telemetry Actions set to Yes in game.")}</label>
+    <label class="opt"><span class="chk"><input type="checkbox" data-noflash ${cfg.noFlash ? "checked" : ""}><span></span></span>Don't flash warnings</label>
+    <label class="opt"><span class="chk"><input type="checkbox" data-lowfx ${cfg.lowFx ? "checked" : ""}><span></span></span>Low-impact mode ${UIx.help("Updates once per second and turns off glow and animation. Recommended for slower PCs.")}</label>
+    <label class="opt"><span class="chk"><input type="checkbox" data-pspin ${cfg.partySpin ? "checked" : ""}><span></span></span>Spin the holograms on Party cards ${UIx.help("Each card's ship or player turns slowly. Uses more of your graphics card than the still pictures.")}</label>
+    <label class="opt"><span class="chk"><input type="checkbox" data-livebox ${cfg.hideLiveBox ? "" : "checked"}><span></span></span>Show the telemetry status box when connected ${UIx.help("When telemetry isn't connected, the box always shows so you can see what's wrong.")}</label>
+    ${passRow()}</div>
+  <div class="panel"><div class="panel-title">Advanced</div>
+    <div class="field"><label>Telemetry address</label><input class="inp" value="${esc(cfg.addr)}" data-addr data-fkey="addr" placeholder="127.0.0.1:2942"></div>
+    ${diag()}
+    ${gpuRow()}
+    <div class="toolbar" style="margin:10px 0 0"><button class="btn ghost sm" data-nav-go="raw">Raw data</button><button class="btn ghost sm" data-act="actions">List 5.0 actions</button></div>
     ${T.actionsErr ? `<div class="note-box bad">${esc(T.actionsErr)}</div>` : ""}
     ${T.actions ? `<div class="tbl-wrap mt" style="max-height:260px;overflow:auto"><table class="tbl"><tbody>${(T.actions.actions || []).map(a => `<tr>${Object.values(a).map(v => `<td class="mono" style="font-size:12px">${esc(String(v))}</td>`).join("")}</tr>`).join("") || `<tr><td class="muted">No actions returned.</td></tr>`}</tbody></table></div>` : ""}
-  </div>
-  <div class="panel"><div class="panel-title">Connection</div>
-    <div class="field"><label>Telemetry address</label><input class="inp" value="${esc(cfg.addr)}" data-addr data-fkey="addr" placeholder="127.0.0.1:2942"></div>
-    <div class="toolbar" style="margin:0 0 10px"><button class="btn primary sm" data-act="${T.state?.enabled ? "disconnect" : "connect"}" ${App.desktop ? "" : "disabled"}>${T.state?.enabled ? "Disconnect" : "Connect"}</button><span class="muted mono" style="font-size:12px">${esc(T.state?.status || "off")}${T.state?.frames ? " · " + fmtNum(T.state.frames) + " frames" : ""}</span><button class="btn ghost sm" data-nav-go="deck">Back to the deck</button></div>
-    <label class="opt"><span class="chk"><input type="checkbox" data-auto ${cfg.autoConnect ? "checked" : ""}><span></span></span>Connect automatically when the app starts</label>
-    <label class="opt"><span class="chk"><input type="checkbox" data-demo ${cfg.demo !== false ? "checked" : ""}><span></span></span>Demo on the deck while the game isn't sending (labelled DEMO, never shared with a fleet)</label>
-    <label class="opt"><span class="chk"><input type="checkbox" data-noflash ${cfg.noFlash ? "checked" : ""}><span></span></span>Don't flash critical values (keep them red, without blinking)</label>
-    <label class="opt"><span class="chk"><input type="checkbox" data-lowfx ${cfg.lowFx ? "checked" : ""}><span></span></span>Low-impact mode: update once a second, no glow, animation or blinking</label>
-    ${diag()}
-    <p class="hint">The game serves telemetry only to programs on the same PC (<code>127.0.0.1:2942</code>), about 14–20 updates per second. It contains no mods or memory reading, just the game's own local API. Session details (location, zones, contracts, server) come from the game's own <code>Game.log</code>, read-only.</p>
-    <p class="hint"><b>Stacking screens:</b> the pop-out button on Interlink opens the tab you're on (Fleet included) in its own window. Open as many as you like and arrange them across monitors.</p>
-    <p class="hint"><b>Alerts:</b> critical values flash red and warnings turn amber; the strip along the bottom of the deck names the worst ones and lights the ten warning lamps. Thresholds: health, shields, hull 25 % · oxygen 20 % · hydration, nutrition 15 % · fuel 10 % · radiation 0.5 rad/s · pulse 175 · G-force 80 % of the limit · low altitude with the gear up · any MAJOR warning light.</p>
-    <p class="hint"><b>Hyper-hydrating / hyper-metabolic:</b> the API sends the hydration and nutrition gauges but not the effects, so the deck measures how fast they drop. A drain well above your normal rate this session (1.8× or more) is flagged.</p>
-    <p class="hint">Field reference: <a href="https://github.com/SpartanWolf723/sc-telemetry-api">sc-telemetry-api</a> · idea credit: <a href="https://github.com/Sokren/sc-telemetry-deck">sc-telemetry-deck</a></p>
   </div></div>`;
+  h += tabsPanel();
   return h;
+}
+/* Telemetry setup: the steps for the player's game version, with ✓ where Ether Link can see they're done */
+function viewTeleSetup(){
+  hideDeck();
+  const su = T.setup || {}, ucfg = su.current;          // the install Ether Link uses
+  const tick = c => c ? (c.done ? `<span class="tl-done">✓ Done</span>` : `<span class="tl-todo">Not done</span>`) : "";
+  let h = UIx.head("Interlink", "Telemetry setup");
+  h += statusBox("tsetup");
+  h += `<div class="panel tl-steps"><div class="panel-title">Turn on telemetry</div>
+      <ol class="tl-ol">
+        <li>In the game, open <b>Options › Comms, FOIP, VR &amp; Head Tracking</b> and set <b>Game Telemetry</b> to <b>Yes</b>. ${tick(ucfg)} ${UIx.help(`Or add this line to USER.cfg in your game folder${ucfg ? ` (${esc(ucfg.path)})` : ""}: server.game.telemetry.enabled = 1`)}</li>
+        <li>Ether Link reads the telemetry passphrase from your game profile. ${ucfg ? (ucfg.hasPass ? `<span class="tl-done">✓ Found</span>` : `<span class="tl-todo">Not found yet</span>`) : ""} ${UIx.help("If Interlink says the passphrase doesn't match, copy Game Telemetry Passphrase from the same list into Interlink › Settings.")}</li>
+        <li>For the switches on Interlink's Flight tab and for Phone link: set <b>Game Telemetry Actions</b> to <b>Yes</b>.</li></ol></div>
+  <p class="hint">Ether Link only reads telemetry and doesn't change any game files.</p>`;
+  return h;
+}
+/* Help (? in Interlink's header): what used to be paragraphs on the setup page, as short reference. */
+function viewHelp(){
+  hideDeck();
+  const row = (k, v) => `<div class="tl-hrow"><b>${k}</b><span>${v}</span></div>`;
+  return UIx.head("Interlink", "Help") + `<div class="grid2">
+    <div class="panel"><div class="panel-title">The tabs</div>
+      ${row("Custom", "Your own tab, built from panels on any tab")}
+      ${row("On foot", "Health, vitals, suit and surroundings")}
+      ${row("Flight", "Your ship: speed, fuel, quantum, weapons")}
+      ${row("Ground", "Ground vehicles")}
+      ${row("MFD", "Ship screens: shields, power, systems")}
+      ${row("Party", "Status of everyone in your fleet")}
+      ${row("Fleet", "Host or join a fleet with friends")}
+      ${row("Auto", "Switches tabs to match your seat")}
+      ${row("You ▾", "View a crewmate's readouts")}
+      ${row("⧉", "Open the tab in its own window")}
+      ${row("✎", "Edit layout: move, resize, hide or add panels, and arrange tabs")}</div>
+    <div class="panel"><div class="panel-title">Warnings</div>
+      <p class="hint" style="margin-top:0">Danger flashes red, caution shows amber. The bottom bar shows the worst one.</p>
+      ${row("Health, shields, hull", "25 %")}${row("Oxygen", "20 %")}${row("Hydration, nutrition", "15 %")}${row("Fuel", "10 %")}
+      ${row("Radiation", "0.5 rad/s")}${row("Pulse", "175")}${row("G-force", "80 % of your limit")}${row("Altitude", "low with gear up")}
+      ${row("Fast drain", "Hydration or nutrition dropping 1.8× faster than normal")}
+      <div class="panel-title mt">Read-only</div>
+      <p class="hint" style="margin-top:0">Interlink only reads Star Citizen's telemetry and Game.log. It doesn't use mods or read game memory.</p>
+      <p class="hint">Thanks: <a href="https://github.com/SpartanWolf723/sc-telemetry-api">sc-telemetry-api</a> · <a href="https://github.com/Sokren/sc-telemetry-deck">sc-telemetry-deck</a></p></div>
+  </div>`;
 }
 
 function onClick(e){
@@ -264,21 +459,32 @@ function onClick(e){
   const act = a.dataset.act;
   if (act === "connect") setEnabled(true);
   if (act === "disconnect") setEnabled(false);
+  if (act === "hidebox"){ cfg.hideLiveBox = true; App.saveSettings(); App.render(); }
+  if (act === "tabsreset"){ delete cfg.tabs; App.saveSettings(); App.render(); }
+  if (act === "passclear"){ cfg.passphrase = ""; App.saveSettings(); setEnabled(!!T.state?.enabled, true); }
+  if (act === "ttnow" || act === "ttlater") App.api("/api/telemetry/test", {json: {name: "v_lights", delayMs: act === "ttlater" ? 5000 : 0}}).then(r => { T.tt = r; App.render(); }).catch(err => { App.toast(err.message, true); });
+  if (act === "recstart" || act === "recstop"){ T.recErr = ""; App.api("/api/telemetry/record", {json: {on: act === "recstart"}}).then(r => { T.tt = {...(T.tt || {}), record: r}; App.render(); }).catch(err => { T.recErr = err.message; App.render(); }); }
   if (act === "actions"){ T.actionsErr = ""; T.actions = null; App.api("/api/telemetry/actions").then(r => { T.actions = r; App.render(); }).catch(err => { T.actionsErr = err.message; App.render(); }); }
 }
 function onChange(e){
   const t = e.target;
-  if (t.dataset.addr !== undefined){ cfg.addr = t.value.trim() || "127.0.0.1:2942"; App.saveSettings(); if (T.state?.enabled) setEnabled(true); }
+  if (t.dataset.addr !== undefined){ cfg.addr = t.value.trim() || "127.0.0.1:2942"; App.saveSettings(); if (T.state?.enabled) setEnabled(true, true); }
   if (t.dataset.auto !== undefined){ cfg.autoConnect = t.checked; App.saveSettings(); }
+  if (t.dataset.tabvis !== undefined){ const T = (cfg.tabs ||= {}), k = t.dataset.tabvis;
+    T.hidden = t.checked ? (T.hidden || []).filter(x => x !== k) : [...new Set([...(T.hidden || []), k])]; App.saveSettings(); App.render(); }
+  if (t.dataset.livebox !== undefined){ cfg.hideLiveBox = !t.checked; App.saveSettings(); App.render(); }
+  if (t.dataset.pass !== undefined){ cfg.passphrase = t.value.trim(); App.saveSettings(); setEnabled(true, true); }
   if (t.dataset.noflash !== undefined){ cfg.noFlash = t.checked; App.saveSettings(); }
+  if (t.dataset.shipsw !== undefined){ cfg.actions = t.checked; App.saveSettings(); }
   if (t.dataset.demo !== undefined){ cfg.demo = t.checked; App.saveSettings(); }
+  if (t.dataset.pspin !== undefined){ cfg.partySpin = t.checked; App.saveSettings(); }
   if (t.dataset.lowfx !== undefined){ cfg.lowFx = t.checked; App.saveSettings(); App.render(); }
 }
 function onInput(e){ if (e.target.dataset.input === "rawQ"){ UI.rawQ = e.target.value; App.queueRender(); } }
 /* views are "deck", "deck:<tab>", "raw" or "setup"; a pop-out window opens on "deck:<tab>" */
 function onNav(key){
   const m = String(key).match(/^deck(?::(\w+))?$/);
-  if (m){ UI.view = "deck"; if (m[1] && TABS.includes(m[1])){ UI.tabNext = m[1]; cfg.tab = m[1]; if (m[1] !== "fleet" && m[1] !== "mfd") cfg.autoTab = false; } }
+  if (m){ UI.view = "deck"; if (m[1] && TABS.includes(m[1])){ UI.tabNext = m[1]; cfg.tab = m[1]; if (!["fleet", "mfd", "party", "custom"].includes(m[1])) cfg.autoTab = false; } }
   else if (key === "live" || /^deck:/.test(key)){ UI.view = "deck"; }
   else UI.view = key;
 }
@@ -287,10 +493,13 @@ App.register({
   id: "telemetry", name: "Interlink", tagline: "Ship, crew & fleet", icon: "⌁", theme: "fleet", rgb: "95,227,255",
   desc: "Your link to your ship, your character and your wing: live status from the game's local telemetry API on one full-screen terminal (on foot, flight, ground, MFD) plus Fleet, shared with friends. Demo when the game isn't running.",
   ui: UI, init,
-  nav: () => [["Interlink"], ["deck", "◫", "Interlink"], ["raw", "≡", "Raw Data"], ["setup", "⚙", "Setup Guide"]],
+  nav: () => [["Interlink"], ...(App.desktop && window.FN ? [["fnav", "◎", "FrontierNav"]] : []), ["deck", "◫", "Interlink"], ["setup", "⚙", "Settings"], ["tsetup", "⌁", "Telemetry setup"], ["help", "?", "Help"], ["raw", "≡", "Raw data"]],
   current: () => UI.view,
+  // (12-24) on any page but the deck: a plain way back, at the top of the menu. homeView: the taskbar's Interlink button goes here too
+  navTop: k => k !== "deck" ? `<button class="nav-back" data-nav="deck"><span class="ic">◂</span>Back to Interlink</button>` : "",
+  homeView: "deck",
   onNav,
-  render: () => ({deck: viewDeck, raw: viewRaw, setup: viewSetup}[UI.view] || viewDeck)(),
+  render: () => ({deck: viewDeck, raw: viewRaw, setup: viewSetup, tsetup: viewTeleSetup, help: viewHelp, fnav: () => { hideDeck(); return window.FN.page(); }}[UI.view] || viewDeck)(),
   enter: startPolling, leave: () => { hideDeck(); stopPolling(); },
   onClick, onChange, onInput,
   badge: () => T.state?.status === "live" ? "live" : "",
@@ -298,6 +507,9 @@ App.register({
   showDeck, hideDeck, closeDeck,
   deckRefresh: () => { if (document.body.classList.contains("dk-on")) Deck.show(deckCtx()); },
   openSetup: () => { if (App.cur?.id !== "telemetry") App.switchTo("telemetry"); App.nav("setup"); },
+  openTeleSetup: () => { if (App.cur?.id !== "telemetry") App.switchTo("telemetry"); App.nav("tsetup"); },
+  teleStatus, liveFrame, liveWhere, whereOf, connect: () => setEnabled(true),
+  openHelp: () => { if (App.cur?.id !== "telemetry") App.switchTo("telemetry"); App.nav("help"); },
   state: () => T.state,
 });
 })();

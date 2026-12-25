@@ -200,21 +200,21 @@ const fightLabel = () => ({burst: "with no reloads", "10s": "over a 10 second fi
 function viewRank(){
   if (!App.desktop) return UIx.head("Armory", "FPS weapon rankings") + UIx.empty("⦿", "Needs the desktop app", "The rankings load game data through SCEtherLink.exe.");
   load();
-  let h = UIx.head("Armory", "FPS weapon rankings", `<a class="btn ghost sm" href="${CSG}">Citizen Starter Guide ↗</a>`);
+  let h = UIx.head("Armory", "FPS weapon rankings");
   if (A.err) return h + UIx.empty("⚠", "Couldn't load weapon data", esc(A.err), `<button class="btn" data-act="retry">Try again</button>`);
   if (!A.list) return h + UIx.loading(`Loading FPS weapons from the Star Citizen Wiki${A.pages ? ` (page ${A.page} of ${A.pages})` : ""}…`);
   const types = [...new Set(fpsBase().map(w => w.wType).filter(Boolean))].sort();
   if (UI.type !== "All" && !types.includes(UI.type)) UI.type = "All";
   const nSpecial = A.list.filter(w => w.special).length;
   h += `<div class="panel ar-ctl">
-    <div class="ar-c"><label>Range to target</label><div class="ar-range"><input type="range" min="0" max="2500" step="25" value="${UI.range}" data-range><b><span id="arRangeV">${fmtNum(UI.range)}</span> m</b></div></div>
-    <div class="ar-c"><label>Fight length</label><div class="seg">${[["burst","Burst"],["10s","10 s fight"],["sustained","Sustained"]].map(([v, l]) => `<button class="${UI.fight === v ? "on" : ""}" data-fight="${v}" ${UI.metric === "alpha" ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
-    <div class="ar-c"><label>Rank by</label><div class="seg">${[["dps","DPS"],["alpha","Alpha"]].map(([v, l]) => `<button class="${UI.metric === v ? "on" : ""}" data-metric="${v}">${l}</button>`).join("")}</div></div>
+    <div class="ar-c"><label>Range to target ${UIx.help("Damage drops with range using the game's falloff values. A weapon does no damage beyond its reach.")}</label><div class="ar-range"><input type="range" min="0" max="2500" step="25" value="${UI.range}" data-range><b><span id="arRangeV">${fmtNum(UI.range)}</span> m</b></div></div>
+    <div class="ar-c"><label>Fight length ${UIx.help("Burst: firing without reloading. 10 s fight: 10 seconds of firing, including reloads. Sustained: continuous firing, including reloads. The reload time is set in Settings.")}</label><div class="seg">${[["burst","Burst"],["10s","10 s fight"],["sustained","Sustained"]].map(([v, l]) => `<button class="${UI.fight === v ? "on" : ""}" data-fight="${v}" ${UI.metric === "alpha" ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
+    <div class="ar-c"><label>Rank by ${UIx.help("DPS: damage per second. Alpha: damage from one trigger pull, with every pellet counted.")}</label><div class="seg">${[["dps","DPS"],["alpha","Alpha"]].map(([v, l]) => `<button class="${UI.metric === v ? "on" : ""}" data-metric="${v}">${l}</button>`).join("")}</div></div>
     <div class="ar-c"><label>Weapon type</label><select class="inp" data-type><option value="All">All weapons</option>${types.map(t => `<option ${UI.type === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
-    <div class="ar-c grow"><label>Search</label><input class="inp" placeholder="Name, maker or type…  ( / )" value="${esc(UI.q)}" data-q data-fkey="arq"></div>
+    <div class="ar-c grow"><label>Search</label><input class="inp" placeholder="Search weapons  ( / )" value="${esc(UI.q)}" data-q data-fkey="arq"></div>
     <div class="ar-c"><label>Chart shows</label>${topSel()}</div>
-    <label class="opt-chk ar-c"><input type="checkbox" data-buy ${UI.buy ? "checked" : ""}> Buyable only</label>
-    <label class="opt-chk ar-c" title="Rocket and missile launchers, grenade launchers and tools like the fire extinguisher"><input type="checkbox" data-special ${UI.special ? "checked" : ""}> Launchers &amp; tools${nSpecial ? ` <span class="muted">(${nSpecial})</span>` : ""}</label></div>`;
+    <label class="opt-chk ar-c"><input type="checkbox" data-buy ${UI.buy ? "checked" : ""}> Sold in shops</label>
+    <label class="opt-chk ar-c"><input type="checkbox" data-special ${UI.special ? "checked" : ""}> Launchers &amp; tools${nSpecial ? ` <span class="muted">(${nSpecial})</span>` : ""} ${UIx.help("Rocket and missile launchers, grenade launchers and tools like the fire extinguisher.")}</label></div>`;
   const rows = shown(), top = rows.filter(w => w._s > 0).slice(0, UI.top || Infinity), max = top[0]?._s || 0;
   const legend = Object.keys(DT_COLORS).filter(t => fpsBase().some(w => w.byType[t])).map(t => `<span><i style="background:${DT_COLORS[t][1]}"></i>${t}</span>`).join("");
   h += `<div class="panel"><div class="ar-title">${UI.metric === "alpha" ? "Highest alpha (one trigger pull)" : "Highest DPS"} at ${fmtNum(UI.range)} m${UI.metric === "dps" ? ", " + fightLabel() : ""}</div>
@@ -229,16 +229,22 @@ function viewRank(){
       <td>${esc(w.mfr)}</td><td class="muted">${esc(w.wType)}</td><td class="num">${w.size != null ? "S" + w.size : "—"}</td><td>${esc(w._mode || w.mode || "—")}</td>
       <td class="num">${k(w._alpha ?? w.alpha)}</td><td class="num ar-s">${w._s > 0 ? k(w._s) : `<span class="muted" title="Out of reach">—</span>`}</td><td class="num"${w._approx ? ' title="From the in-game description: the game data only gives one step of this gun\'s firing sequence"' : ""}>${w._approx ? "≈" : ""}${fmtNum(Math.round(w._rpm || w.rpm))}</td><td class="num">${w.mag ? fmtNum(w.mag) : "—"}</td><td class="num">${w.reach ? fmtNum(w.reach) : "—"}</td>
       <td class="num">${w.prices.length ? fmtNum(Math.min(...w.prices)) : w.loots ? `<span class="tag fav">Loot</span>` : w.crafts ? `<span class="tag">Craft</span>` : `<span class="tag bad">—</span>`}</td></tr>`).join("")}</tbody></table></div>`;
-  h += `<p class="hint">Click any weapon to see where to buy it in Item Finder. Alpha is one trigger pull with every pellet counted; DPS is alpha × rate of fire. A gun with more than one fire or ammo mode is ranked by whichever does more at this range (the Mode column says which). Damage drops with range using the game's falloff values (per pellet for shotguns) and is zero beyond the weapon's reach. Developer copies in the game data (test and reference guns) aren't ranked. The 10 s fight and Sustained include a ${fmtNum(cfg.reload, 2)} s reload (change it under Settings). Method after <a href="${CSG}">Citizen Starter Guide's FPS DPS calculator</a>; numbers come from the Star Citizen Wiki's game data, so they may differ slightly from theirs.${UI.special ? "" : " Launchers and tools are hidden; tick “Launchers & tools” to include them."}</p>`;
+  h += `<p class="hint">Click a weapon to see where to buy it in Item Finder.</p>`;
   return h;
 }
 function viewSettings(){
   return UIx.head("Armory", "Settings") + `<div class="grid2"><div class="panel"><div class="panel-title">Fight model</div>
-    <div class="field"><label>Reload time (seconds)</label><input class="inp" type="number" min="0" max="15" step="0.05" value="${esc(cfg.reload)}" data-reload style="width:120px"></div>
-    <p class="hint">The game data doesn't include reload times. 4.95 s is Citizen Starter Guide's in-game measurement of the reload animation, used for the 10 s fight and Sustained rankings.</p>
-    <button class="btn ghost" data-act="refresh">Reload weapon data</button></div>
-    <div class="panel"><div class="panel-title">About the numbers</div>
-    <p class="hint" style="margin-top:0">Weapon stats come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>, which is generated from the game files each patch. Finishes (paints) of the same gun share one row, and so do special editions with their own name when their damage, fire rate, magazine and reach are identical (the P8AR Akuma is listed under the P8-AR). Climate effects on energy weapons and crafted-quality bonuses aren't in the data, so they aren't modelled here. <a href="${CSG}">Citizen Starter Guide</a> covers those.</p></div></div>`;
+    <div class="field"><label>Reload time (seconds) ${UIx.help("Reload times aren't in the game data. The default, 4.95 s, is Citizen Starter Guide's in-game measurement of the reload animation. Used for the 10 s fight and Sustained rankings.")}</label><input class="inp" type="number" min="0" max="15" step="0.05" value="${esc(cfg.reload)}" data-reload style="width:120px"></div></div></div>`;
+}
+function viewAbout(){
+  return UIx.head("Armory", "Data Source") + `<div class="grid2"><div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Weapon stats come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>, (built from the game files each patch). 3D models come from your game files. Fresh Wiki data now: <a href="#" data-feature-go="systems" data-view="settings">Systems › Settings &amp; Files</a> › Clear web cache.</p>
+    <p class="hint">FPS damage follows <a href="${CSG}">Citizen Starter Guide's FPS DPS calculator</a>: DPS is alpha × rate of fire. The numbers come from the Wiki's game data, so they may differ slightly from theirs.</p></div>
+    <div class="panel"><div class="panel-title">How weapons are listed</div>
+    <p class="hint" style="margin-top:0">Paints of the same gun share one row. Special editions share a row when their damage, fire rate, magazine and reach are identical (the P8AR Akuma is listed under the P8-AR).</p>
+    <p class="hint">A gun with more than one fire or ammo mode is ranked by whichever does more at the chosen range. The Mode column says which.</p>
+    <p class="hint">Test and reference copies in the game data aren't ranked. Ammo ∞ means an energy weapon that draws on the ship's power.</p>
+    <p class="hint">Climate effects on energy weapons and crafted-quality bonuses aren't in the game data, so they aren't included.</p></div></div>`;
 }
 
 const topSel = () => `<select class="inp" data-top>${[[15,"Top 15"],[25,"Top 25"],[50,"Top 50"],[0,"Everything"]].map(([v, l]) => `<option value="${v}" ${+UI.top === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
@@ -320,15 +326,15 @@ function viewShip(){
   const types = [...new Set(base.filter(w => !UI.sSize || w.size === UI.sSize).map(w => w.wType).filter(Boolean))].sort();
   h += `<div class="ar-sizes">${sizes.map(z => `<button class="ar-size ${UI.sSize === z ? "on" : ""}" data-ssize="${z}">S${z}<span>${counts[z]}</span></button>`).join("")}<button class="ar-size ${!UI.sSize ? "on" : ""}" data-ssize="0">All sizes<span>${base.length}</span></button></div>`;
   h += `<div class="panel ar-ctl">
-    <div class="ar-c"><label>Range to target</label><div class="ar-range"><input type="range" min="0" max="8000" step="100" value="${UI.sRange}" data-srange><b><span id="arSRangeV">${fmtNum(UI.sRange)}</span> m</b></div></div>
-    <div class="ar-c"><label>Fight length</label><div class="seg">${[["burst","Burst"],["sust","Sustained 60 s"]].map(([v, l]) => `<button class="${UI.sFight === v ? "on" : ""}" data-sfight="${v}" ${UI.sMetric === "alpha" ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
-    <div class="ar-c"><label>Rank by</label><div class="seg">${[["dps","DPS"],["alpha","Alpha"]].map(([v, l]) => `<button class="${UI.sMetric === v ? "on" : ""}" data-smetric="${v}">${l}</button>`).join("")}</div></div>
+    <div class="ar-c"><label>Range to target ${UIx.help("Weapons with less range than this distance are greyed out.")}</label><div class="ar-range"><input type="range" min="0" max="8000" step="100" value="${UI.sRange}" data-srange><b><span id="arSRangeV">${fmtNum(UI.sRange)}</span> m</b></div></div>
+    <div class="ar-c"><label>Fight length ${UIx.help("Burst: holding the trigger from cold. Sustained 60 s: the game's 60-second figure, including overheating and ammo.")}</label><div class="seg">${[["burst","Burst"],["sust","Sustained 60 s"]].map(([v, l]) => `<button class="${UI.sFight === v ? "on" : ""}" data-sfight="${v}" ${UI.sMetric === "alpha" ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
+    <div class="ar-c"><label>Rank by ${UIx.help("DPS: damage per second. Alpha: damage from one trigger pull.")}</label><div class="seg">${[["dps","DPS"],["alpha","Alpha"]].map(([v, l]) => `<button class="${UI.sMetric === v ? "on" : ""}" data-smetric="${v}">${l}</button>`).join("")}</div></div>
     <div class="ar-c"><label>Damage</label><div class="seg">${["All","Physical","Energy","Distortion"].map(v => `<button class="${UI.sDmg === v ? "on" : ""}" data-sdmg="${v}">${v}</button>`).join("")}</div></div>
     <div class="ar-c"><label>Weapon type</label><select class="inp" data-stype><option value="All">All types</option>${types.map(t => `<option ${UI.sType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
-    <div class="ar-c grow"><label>Search</label><input class="inp" placeholder="Name or maker…  ( / )" value="${esc(UI.sQ)}" data-sq data-fkey="arsq"></div>
+    <div class="ar-c grow"><label>Search</label><input class="inp" placeholder="Search ship weapons  ( / )" value="${esc(UI.sQ)}" data-sq data-fkey="arsq"></div>
     <div class="ar-c"><label>Chart shows</label>${topSel()}</div>
-    <label class="opt-chk ar-c"><input type="checkbox" data-sbuy ${UI.sBuy ? "checked" : ""}> Buyable only</label>
-    <label class="opt-chk ar-c" title="Weapons the game only lets you fit to one vehicle, like the Nova tank's Slayer cannon"><input type="checkbox" data-slocked ${UI.sLocked ? "checked" : ""}> Vehicle-locked${nLocked ? ` <span class="muted">(${nLocked})</span>` : ""}</label></div>`;
+    <label class="opt-chk ar-c"><input type="checkbox" data-sbuy ${UI.sBuy ? "checked" : ""}> Sold in shops</label>
+    <label class="opt-chk ar-c"><input type="checkbox" data-slocked ${UI.sLocked ? "checked" : ""}> Vehicle-locked${nLocked ? ` <span class="muted">(${nLocked})</span>` : ""} ${UIx.help("Weapons that only fit one vehicle, like the Nova tank's Slayer cannon.")}</label></div>`;
   const rows = shipShown(), top = rows.filter(w => w._s > 0).slice(0, UI.top || Infinity), max = top[0]?._s || 0;
   const legend = Object.keys(DT_COLORS).filter(t => base.some(w => w.byType[t])).map(t => `<span><i style="background:${DT_COLORS[t][1]}"></i>${t}</span>`).join("");
   const what = UI.sMetric === "alpha" ? "Highest alpha" : UI.sFight === "sust" ? "Highest sustained DPS (60 s, heat and ammo included)" : "Highest burst DPS";
@@ -343,7 +349,7 @@ function viewShip(){
       <td class="num ${UI.sMetric === "alpha" ? "ar-s" : ""}">${k(w.alpha)}</td><td class="num ${UI.sMetric === "dps" && UI.sFight === "burst" ? "ar-s" : ""}">${k(w.burst)}</td><td class="num ${UI.sMetric === "dps" && UI.sFight === "sust" ? "ar-s" : ""}">${k(w.sust)}</td>
       <td class="num">${w.rpm ? fmtNum(w.rpm) : "—"}</td><td class="num">${w.range ? fmtNum(w.range) : "—"}</td><td class="num">${w.speed ? fmtNum(w.speed) : "—"}</td><td class="num">${w.ammo ? fmtNum(w.ammo) : "∞"}</td>
       <td class="num">${w.prices.length ? fmtNum(Math.min(...w.prices)) : w.loots ? `<span class="tag fav">Loot</span>` : w.crafts ? `<span class="tag">Craft</span>` : `<span class="tag bad">—</span>`}</td></tr>`).join("")}</tbody></table></div>
-    <p class="hint">Click any weapon to see where to buy it in Item Finder. Burst DPS assumes the trigger is held from cold; Sustained is the game data's 60-second figure, which includes overheating and ammo. Weapons whose range is shorter than the target distance are greyed out. Ammo ∞ means an energy weapon drawing on the ship's power.${UI.sLocked ? "" : " Weapons locked to one vehicle (like the Nova tank's Slayer) are hidden; tick “Vehicle-locked” to include them."}</p>`;
+    <p class="hint">Click a weapon to see where to buy it in Item Finder.</p>`;
   return h;
 }
 
@@ -400,11 +406,11 @@ function fitNow(){
   return f;
 }
 function viewViewer(){
-  if (!App.desktop) return UIx.head("Armory", "Weapon viewer") + UIx.empty("⦿", "Needs the desktop app", "The 3D models come from SCEtherLink.exe.");
-  let h = UIx.head("Armory", "Weapon viewer");
+  if (!App.desktop) return UIx.head("Armory", "FPS weapon viewer") + UIx.empty("⦿", "Needs the desktop app", "The 3D models come from SCEtherLink.exe.");
+  let h = UIx.head("Armory", "FPS weapon viewer");
   const ix = fpsIdx(); if (!ix) return h + UIx.loading("Loading the weapon models…");
   const groups = gunGroups();
-  if (!groups.length) return h + UIx.empty("⦿", "No weapon models yet", "These are built from your game files: set the game folder in Systems → Game folder.");
+  if (!groups.length) return h + UIx.empty("⦿", "No weapon models yet", (GameCache.st?.game ? "Models are built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
   if (!UI.vGun || !fpsByCls()[UI.vGun]) UI.vGun = (groups.find(g => /^Gallant/.test(g.base)) || groups[0]).items[0].cls;
   const q = UI.vQ.trim().toLowerCase();
   const list = groups.filter(g => !q || g.base.toLowerCase().includes(q) || g.items.some(i => i.name.toLowerCase().includes(q)));
@@ -427,7 +433,7 @@ function viewViewer(){
     + (doc ? `<button class="btn ghost sm av-c" data-act="vhome">Reset view</button>${Object.keys(fit).length ? `<button class="btn ghost sm av-c" data-act="vclear">Strip attachments</button>` : ""}` : "");
   const nm = doc ? cleanName(doc.name) : cur?.items.find(i => i.cls === UI.vGun)?.name || "";
   h += `<div class="av-wrap">
-    <div class="panel av-list"><input class="inp" placeholder="Search weapons…  ( / )" value="${esc(UI.vQ)}" data-vq data-fkey="avq"><div class="av-scroll" data-keepscroll="avlist">${listH}</div></div>
+    <div class="panel av-list"><input class="inp" placeholder="Search weapons  ( / )" value="${esc(UI.vQ)}" data-vq data-fkey="avq"><div class="av-scroll" data-keepscroll="avlist">${listH}</div></div>
     <div class="av-main">
       <div class="av-title"><h2>${esc(nm)}</h2>${doc ? `<span class="tag">S${doc.size}</span>` : ""}<button class="btn ghost sm" data-find="${esc(nm)}">Where to buy ↗</button></div>
       <div class="av-stage" id="avStage">${AV.err && AV.errFor === UI.vGun ? `<div class="note-box bad">${esc(AV.err)}</div>` : ""}<span class="of-3dbusy ${(AV.viewer && AV.viewerFor === UI.vGun) || (AV.err && AV.errFor === UI.vGun) ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
@@ -480,7 +486,7 @@ function viewShipViewer(){
   if (SH.err) return h + UIx.empty("⚠", "Couldn't load ship weapons", esc(SH.err), `<button class="btn" data-act="retryShip">Try again</button>`);
   const guns = shipGuns();
   if (!guns) return h + UIx.loading("Loading the ship weapon models…");
-  if (!guns.length) return h + UIx.empty("⦿", "No ship weapon models yet", "These are built from your game files: set the game folder in Systems → Game folder.");
+  if (!guns.length) return h + UIx.empty("⦿", "No ship weapon models yet", (GameCache.st?.game ? "Models are built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
   if (!UI.wGun || !guns.some(g => g.cls === UI.wGun)) UI.wGun = (guns.find(g => g.size === 3) || guns[0]).cls;
   const q = (UI.wQ || "").trim().toLowerCase();
   const list = guns.filter(g => !q || [g.name, g.mfr, g.wType].some(x => String(x).toLowerCase().includes(q)));
@@ -491,7 +497,7 @@ function viewShipViewer(){
   const cur = guns.find(g => g.cls === UI.wGun);
   const st = (l, v) => v ? `<div class="av-st"><span class="lbl">${l}</span><b>${v}</b></div>` : "";
   h += `<div class="av-wrap">
-    <div class="panel av-list"><input class="inp" placeholder="Search ship weapons…  ( / )" value="${esc(UI.wQ || "")}" data-wq data-fkey="awq"><div class="av-scroll" data-keepscroll="awlist">${listH}</div></div>
+    <div class="panel av-list"><input class="inp" placeholder="Search ship weapons  ( / )" value="${esc(UI.wQ || "")}" data-wq data-fkey="awq"><div class="av-scroll" data-keepscroll="awlist">${listH}</div></div>
     <div class="av-main">
       <div class="av-title"><h2>${esc(cur.name)}</h2><span class="tag">S${cur.size}</span>${cur.mfr ? `<span class="muted">${esc(cur.mfr)}</span>` : ""}<button class="btn ghost sm" data-find="${esc(cur.name)}">Where to buy ↗</button></div>
       <div class="av-stage" id="svStage">${SV.err && SV.errFor === UI.wGun ? `<div class="note-box bad">${esc(SV.err)}</div>` : ""}<span class="of-3dbusy ${(SV.viewer && SV.viewerFor === UI.wGun) || (SV.err && SV.errFor === UI.wGun) ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
@@ -562,7 +568,7 @@ function viewCompViewer(){
   let h = UIx.head("Armory", "Component viewer");
   const all = compList();
   if (!all) return h + UIx.loading("Loading the component models…");
-  if (!all.length) return h + UIx.empty("⦿", "No component models yet", "These are built from your game files: set the game folder in Systems → Game folder.");
+  if (!all.length) return h + UIx.empty("⦿", "No component models yet", (GameCache.st?.game ? "Models are built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
   UI.cKind = UI.cKind || "powr";
   if (!UI.cGun || !all.some(c => c.cls === UI.cGun)) UI.cGun = (all.find(c => c.kind === UI.cKind) || all[0]).cls;
   const q = (UI.cQ || "").trim().toLowerCase();
@@ -575,7 +581,7 @@ function viewCompViewer(){
     || `<p class="muted" style="padding:10px">Nothing matches “${esc(UI.cQ || "")}”.</p>`;
   const cur = all.find(c => c.cls === UI.cGun);
   h += `<div class="seg mb" style="margin-bottom:12px">${tabs}</div><div class="av-wrap">
-    <div class="panel av-list"><input class="inp" placeholder="Search components…  ( / )" value="${esc(UI.cQ || "")}" data-cq data-fkey="acq"><div class="av-scroll" data-keepscroll="aclist">${listH}</div></div>
+    <div class="panel av-list"><input class="inp" placeholder="Search components  ( / )" value="${esc(UI.cQ || "")}" data-cq data-fkey="acq"><div class="av-scroll" data-keepscroll="aclist">${listH}</div></div>
     <div class="av-main">
       <div class="av-title"><h2>${esc(cur.name)}</h2><span class="tag">S${cur.size}</span><span class="muted">${esc(CKIND[cur.kind][1].replace(/s$/, ""))}</span><button class="btn ghost sm" data-find="${esc(cur.name)}">Where to buy ↗</button></div>
       <div class="av-stage" id="cvStage">${CV.err && CV.errFor === UI.cGun ? `<div class="note-box bad">${esc(CV.err)}</div>` : ""}<span class="of-3dbusy ${(CV.viewer && CV.viewerFor === UI.cGun) || (CV.err && CV.errFor === UI.cGun) ? "" : "on"}"><span class="spin"></span></span><div class="of-3dhelp">Drag to turn · scroll to zoom · right-drag to move</div></div>
@@ -634,7 +640,7 @@ function onClick(e){
   if (a.dataset.act === "whome") return SV.viewer?.home();
   if (a.dataset.act === "chome") return CV.viewer?.home();
   if (a.dataset.act === "vclear"){ cfg.vfit[UI.vGun] = {}; persist(); return App.render(); }
-  if (a.dataset.act === "retry" || a.dataset.act === "refresh"){ A.list = null; A.err = ""; load(true); App.toast("Reloading weapon data…"); }
+  if (a.dataset.act === "retry" || a.dataset.act === "refresh"){ A.list = null; A.err = ""; load(true); App.toast("Refreshing weapon data…"); }
   if (a.dataset.act === "retryShip" || a.dataset.act === "refresh"){ SH.list = null; SH.err = ""; if (UI.view === "ship") loadShip(true); }
 }
 function onInput(e){
@@ -668,8 +674,8 @@ App.register({
   id: "armory", name: "Armory", tagline: "Weapon rankings", icon: "⦿", theme: "armory", rgb: "181,232,83",
   desc: "Top FPS and ship weapons by DPS and alpha, by size, range and fight length; click one to see where to buy it.",
   ui: UI, init,
-  nav: () => [["Rankings"], ["rank","⦿","FPS weapons", A.list ? fpsBase().length : ""], ["ship","✛","Ship weapons", SH.list ? shipBase().length : ""], ["3D"], ["viewer","◈","FPS weapons"], ["sviewer","✛","Ship weapons"], ["cviewer","⚙","Components"], ["App"], ["settings","⚙","Settings"]],
-  render: () => { if (UI.view !== "viewer") dropViewer(); if (UI.view !== "sviewer") dropShipViewer(); if (UI.view !== "cviewer") dropCompViewer(); return ({rank: viewRank, ship: viewShip, viewer: viewViewer, sviewer: viewShipViewer, cviewer: viewCompViewer, settings: viewSettings}[UI.view] || viewRank)(); },
+  nav: () => [["Rankings"], ["rank","⦿","FPS weapon rankings"], ["ship","✛","Ship weapon rankings"], ["3D"], ["viewer","◈","FPS weapon viewer"], ["sviewer","✛","Ship weapon viewer"], ["cviewer","⚙","Component viewer"], ["App"], ["settings","⚙","Settings"], ["About"], ["about","ⓘ","Data Source"]],
+  render: () => { if (UI.view !== "viewer") dropViewer(); if (UI.view !== "sviewer") dropShipViewer(); if (UI.view !== "cviewer") dropCompViewer(); return ({rank: viewRank, ship: viewShip, viewer: viewViewer, sviewer: viewShipViewer, cviewer: viewCompViewer, settings: viewSettings, about: viewAbout}[UI.view] || viewRank)(); },
   onClick, onInput, onChange,
   focusSearch: () => document.querySelector("[data-q],[data-sq],[data-vq],[data-wq],[data-cq]")?.focus(),
   sideFoot: () => "DATA · SC WIKI",

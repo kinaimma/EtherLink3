@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -68,6 +69,10 @@ func (c *gameCfg) path(kind string) (string, error) {
 	}
 	return filepath.Join(ch, filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))), nil
 }
+
+// gameCfgMu: one save at a time across both gameCfg values (Systems and the phone link), so two saves can't both pass
+// the "changed since it was read" check and the second silently overwrite the first (stress test 12-20)
+var gameCfgMu sync.Mutex
 
 func (c *gameCfg) backupDir() string { return filepath.Join(c.cache, "gamecfg-backups") }
 
@@ -129,49 +134,96 @@ func (c *gameCfg) post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Star Citizen is running. Close the game first: it writes these files when it exits and would undo the change", 409)
 		return
 	}
+	gameCfgMu.Lock()
+	if !c.save(w, p, &req) {
+		gameCfgMu.Unlock()
+		return
+	}
+	gameCfgMu.Unlock()
+	c.get(w, r)
+}
+
+// save: the backup and the write of one POST, with gameCfgMu held. false: it already answered with the error.
+func (c *gameCfg) save(w http.ResponseWriter, p string, req *gameCfgSave) bool {
+	channel := filepath.Base(c.channelDir())
+	changed := func() bool {
+		st, err := os.Stat(p)
+		return err == nil && req.Mtime != st.ModTime().UnixMilli()
+	}
 	if req.Restore != "" {
 		name := filepath.Base(req.Restore)
-		if !strings.HasPrefix(name, req.Kind+"-") {
-			http.Error(w, "that backup is for another file", 400)
-			return
+		// a backup of this file from this channel only: a PTU attributes.xml put into LIVE mixes two game versions
+		if !strings.HasPrefix(name, req.Kind+"-"+channel+"-") {
+			if strings.HasPrefix(name, req.Kind+"-") {
+				http.Error(w, "that backup is from another game channel", 400)
+			} else {
+				http.Error(w, "that backup is for another file", 400)
+			}
+			return false
+		}
+		if req.Mtime != 0 && changed() { // the page sends the mtime it read (older pages don't: not checked then)
+			http.Error(w, "the file changed since it was loaded (the game may have saved it). Reload and try again", 409)
+			return false
 		}
 		b, err := os.ReadFile(filepath.Join(c.backupDir(), name))
 		if err != nil {
 			http.Error(w, "backup not found", 404)
-			return
+			return false
 		}
 		req.Text = string(b)
-	} else if st, err := os.Stat(p); err == nil && req.Mtime != st.ModTime().UnixMilli() {
+	} else if changed() {
 		http.Error(w, "the file changed since it was loaded (the game may have saved it). Reload and make the change again", 409)
-		return
+		return false
 	}
 	if strings.HasSuffix(p, ".xml") {
 		if err := wellFormed(req.Text); err != nil {
 			http.Error(w, "not saved, the XML isn't valid: "+err.Error(), 400)
-			return
+			return false
 		}
 	}
 	if old, err := os.ReadFile(p); err == nil {
 		if err := os.MkdirAll(c.backupDir(), 0o755); err != nil {
 			http.Error(w, err.Error(), 500)
-			return
+			return false
 		}
-		bk := filepath.Join(c.backupDir(), fmt.Sprintf("%s-%s-%s%s", req.Kind, filepath.Base(c.channelDir()), time.Now().Format("20060102-150405"), filepath.Ext(p)))
-		if err := os.WriteFile(bk, old, 0o644); err != nil {
+		if err := c.writeBackup(req.Kind, channel, filepath.Ext(p), old); err != nil {
 			http.Error(w, "couldn't make a backup, nothing was changed: "+err.Error(), 500)
-			return
+			return false
 		}
 		c.pruneBackups(req.Kind, 30)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		http.Error(w, err.Error(), 500)
-		return
+		return false
 	}
 	if err := writeAtomic(p, []byte(req.Text)); err != nil {
 		http.Error(w, err.Error(), 500)
-		return
+		return false
 	}
-	c.get(w, r)
+	return true
+}
+
+// writeBackup: a new backup file, never over an older one (two saves in the same second each keep theirs)
+func (c *gameCfg) writeBackup(kind, channel, ext string, data []byte) error {
+	base := fmt.Sprintf("%s-%s-%s", kind, channel, time.Now().Format("20060102-150405"))
+	for i := 1; ; i++ {
+		name := base + ext
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d%s", base, i, ext)
+		}
+		f, err := os.OpenFile(filepath.Join(c.backupDir(), name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if os.IsExist(err) && i < 100 {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(data)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
 }
 
 func wellFormed(s string) error {

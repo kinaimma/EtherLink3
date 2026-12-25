@@ -1,0 +1,64 @@
+# Release: push a tag and GitHub builds the exes and publishes them.
+#   v3.1.0-rc2  →  "Ether Link 3.1.0 RC2", marked pre-release, app version 3.1.0-RC2
+#   v3.1.0      →  "Ether Link 3.1.0", a normal release, app version 3.1.0
+# Release notes come from release-notes/<tag>.md when that file exists.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build again (must already exist), e.g. v3.1.0-rc2"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Version from the tag
+        id: v
+        run: |
+          t="${TAG#v}"
+          case "$t" in
+            *-rc*|*-RC*) base="${t%%-*}"; n="${t##*-}"; n="${n#rc}"; n="${n#RC}"
+                         ver="$base-RC$n"; name="Ether Link $base RC$n"; pre=true ;;
+            *)           ver="$t"; name="Ether Link $t"; pre=false ;;
+          esac
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"; echo "name=$name" >> "$GITHUB_OUTPUT"; echo "pre=$pre" >> "$GITHUB_OUTPUT"
+          echo "$name (app version $ver, pre-release: $pre)"
+
+      - name: Build
+        run: bash tools/release/build.sh "${{ steps.v.outputs.ver }}" out
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="release-notes/$TAG.md"
+          [ -f "$notes" ] || { printf '%s\n\nWindows may warn on first run (the exe is not signed): More info › Run anyway.\n' "${{ steps.v.outputs.name }}" > /tmp/notes.md; notes=/tmp/notes.md; }
+          pre=""; [ "${{ steps.v.outputs.pre }}" = true ] && pre="--prerelease"
+          files="out/SCEtherLink.exe out/InterlinkPortable.exe out/xyz.kinaimma.etherlink.streamDeckPlugin out/SHA256SUMS.txt"
+          if gh release view "$TAG" >/dev/null 2>&1; then   # a rebuild of the same tag replaces its files
+            gh release upload "$TAG" $files --clobber
+          else
+            gh release create "$TAG" --title "${{ steps.v.outputs.name }}" --notes-file "$notes" $pre --verify-tag $files
+          fi

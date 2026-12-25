@@ -13,6 +13,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +24,7 @@ import (
 // 127.0.0.1:2942 (sc.game.telemetry.v1.GameTelemetryService). This is a small
 // standard-library gRPC client plus a schema-driven protobuf decoder, so no
 // generated code or third-party packages are needed. The schema comes from
-// sc_telemetry_v1.proto (tools/proto2json.py).
+// CIG's official api.proto + types.proto in tools/proto (tools/proto2json.py).
 
 //go:embed telemetry_schema.json
 var telemetrySchemaJSON []byte
@@ -73,7 +74,21 @@ type telemetry struct {
 	rateAt    time.Time
 	rateN     int64
 	cancel    context.CancelFunc
+	gen       uint64 // bumped by setEnabled: a stream goroutine from before writes nothing more (stress test 12-20)
 	client    *http.Client
+
+	// the passphrase (5.0+, telepass.go): typed in Interlink › Settings, else found in the game's files
+	manualPass string
+	passFor    func() []passCandidate // the current install's candidates; set in main
+	pass       string                 // the one in use; never logged, never in the state
+	passSrc    string                 // manual | usercfg | profile | ""
+	passTry    int                    // which candidate; moves on after UNAUTHENTICATED
+	errCode    string                 // auth | locked | nopass | refused | "" (plain-language hints in the page)
+
+	// ActorContract.details comes once per revision; later frames only carry the revision. Keep the last details and
+	// put them back into each frame, so every reader (Interlink, fleet, phone) sees the tracked contract all along.
+	contractRev     uint64
+	contractDetails any
 
 	// the game's triggerable actions (5.0+), asked once per telemetry connection (telemetry_actions.go)
 	acts     []gameAction
@@ -105,6 +120,7 @@ func (t *telemetry) setEnabled(on bool, addr string) {
 		t.cancel()
 		t.cancel = nil
 	}
+	t.gen++
 	t.enabled = on
 	if !on {
 		t.status, t.errMsg = "off", ""
@@ -114,19 +130,46 @@ func (t *telemetry) setEnabled(on bool, addr string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	t.status, t.errMsg = "connecting", ""
-	go t.run(ctx, t.addr)
+	go t.run(ctx, t.addr, t.gen)
 }
 
-func (t *telemetry) run(ctx context.Context, addr string) {
+// pickPass chooses the passphrase for the next attempt: the typed one, else the passTry-th found in the game files.
+func (t *telemetry) pickPass() {
+	t.mu.Lock()
+	manual, try, fn := t.manualPass, t.passTry, t.passFor
+	t.mu.Unlock()
+	pass, src := "", ""
+	if manual != "" {
+		pass, src = manual, "manual"
+	} else if fn != nil {
+		if c := fn(); len(c) > 0 {
+			k := try % len(c)
+			pass, src = c[k].pass, c[k].src
+		}
+	}
+	t.mu.Lock()
+	t.pass, t.passSrc = pass, src
+	t.mu.Unlock()
+}
+
+func (t *telemetry) run(ctx context.Context, addr string, gen uint64) {
 	for ctx.Err() == nil {
-		err := t.stream(ctx, addr)
+		t.pickPass()
+		err := t.stream(ctx, addr, gen)
 		if ctx.Err() != nil {
 			return
 		}
 		t.mu.Lock()
+		if t.gen != gen { // turned off or restarted meanwhile: the new run owns the state
+			t.mu.Unlock()
+			return
+		}
 		t.status = "error"
 		if err != nil {
-			t.errMsg = friendlyTeleErr(err)
+			t.errMsg, t.errCode = teleErrInfo(err)
+			if t.errCode == "auth" {
+				t.passTry++ // regenerated in the game, or another profile's: try the next one found
+			}
 		}
 		t.mu.Unlock()
 		select {
@@ -135,17 +178,41 @@ func (t *telemetry) run(ctx context.Context, addr string) {
 		case <-time.After(4 * time.Second):
 		}
 		t.mu.Lock()
-		t.status = "connecting"
+		if t.gen == gen {
+			t.status = "connecting"
+		}
 		t.mu.Unlock()
 	}
 }
 
-func friendlyTeleErr(err error) string {
+func friendlyTeleErr(err error) string { m, _ := teleErrInfo(err); return m }
+
+// grpcStatusErr is a gRPC status the game answered with (codes: 8 RESOURCE_EXHAUSTED, 14 UNAVAILABLE, 16 UNAUTHENTICATED).
+type grpcStatusErr struct {
+	code int
+	msg  string
+}
+
+func (e *grpcStatusErr) Error() string { return fmt.Sprintf("gRPC status %d %s", e.code, e.msg) }
+
+// teleErrInfo: a plain message and a short code for the page (CIG docs/telemetry-service.md › Passphrase).
+func teleErrInfo(err error) (string, string) {
+	var ge *grpcStatusErr
+	if errors.As(err, &ge) {
+		switch ge.code {
+		case 16:
+			return "Wrong or missing telemetry passphrase. Ether Link reads it from your game profile; if it doesn't match, copy it from Options › Comms, FOIP, VR & Head Tracking › Game Telemetry Passphrase and paste it in Interlink › Settings.", "auth"
+		case 8:
+			return "Too many wrong passphrases. Trying again in a moment.", "locked"
+		case 14:
+			return "The game has no telemetry passphrase yet. Turn on Game Telemetry in Options › Comms, FOIP, VR & Head Tracking.", "nopass"
+		}
+	}
 	s := err.Error()
 	if strings.Contains(s, "refused") || strings.Contains(s, "connectex") {
-		return "Nothing is listening on the telemetry port. Is the game running with telemetry enabled?"
+		return "Nothing is listening on the telemetry port. Is the game running with telemetry enabled?", "refused"
 	}
-	return s
+	return s, ""
 }
 
 func grpcFrame(msg []byte) []byte {
@@ -160,6 +227,12 @@ func (t *telemetry) newRequest(ctx context.Context, addr, method string, msg []b
 	req.Header.Set("Content-Type", "application/grpc")
 	req.Header.Set("TE", "trailers")
 	req.Header.Set("User-Agent", "sc-ether-link/"+appVersion)
+	t.mu.Lock()
+	pass := t.pass
+	t.mu.Unlock()
+	if pass != "" {
+		req.Header.Set("Authorization", "Bearer "+pass) // gRPC metadata `authorization: Bearer <passphrase>` (5.0+)
+	}
 	return req
 }
 
@@ -173,12 +246,13 @@ func grpcError(resp *http.Response) error {
 		if msg == "" {
 			msg = resp.Header.Get("Grpc-Message")
 		}
-		return fmt.Errorf("gRPC status %s %s", st, msg)
+		code, _ := strconv.Atoi(st)
+		return &grpcStatusErr{code: code, msg: msg}
 	}
 	return nil
 }
 
-func (t *telemetry) stream(ctx context.Context, addr string) error {
+func (t *telemetry) stream(ctx context.Context, addr string, gen uint64) error {
 	resp, err := t.client.Do(t.newRequest(ctx, addr, "TelemetryStream", nil))
 	if err != nil {
 		return err
@@ -191,9 +265,13 @@ func (t *telemetry) stream(ctx context.Context, addr string) error {
 		return err
 	}
 	t.mu.Lock()
+	if t.gen != gen {
+		t.mu.Unlock()
+		return errors.New("telemetry was restarted")
+	}
 	t.status = "waiting"
 	t.connected = time.Now()
-	t.errMsg = ""
+	t.errMsg, t.errCode = "", ""
 	t.mu.Unlock()
 
 	br := bufio.NewReaderSize(resp.Body, 64<<10)
@@ -239,6 +317,11 @@ func (t *telemetry) stream(ctx context.Context, addr string) error {
 		}
 		now := time.Now()
 		t.mu.Lock()
+		if t.gen != gen { // turned off (or restarted) while this frame was read: it must not reappear
+			t.mu.Unlock()
+			return errors.New("telemetry was restarted")
+		}
+		t.fillContract(frame) // under the lock: a stream from before a restart may still be finishing
 		t.frame = frame
 		t.frames++
 		t.bytes += int64(n) + 5
@@ -261,13 +344,52 @@ func (t *telemetry) stream(ctx context.Context, addr string) error {
 	}
 }
 
+// fillContract keeps actor.state.tracked_contract.details across frames of the same revision (CIG docs: "Sent once per
+// revision … Otherwise unset: keep the last details received"). The current stream goroutine calls it, with t.mu held.
+func (t *telemetry) fillContract(frame map[string]any) {
+	actor, _ := frame["actor"].(map[string]any)
+	st, _ := actor["state"].(map[string]any)
+	tc, _ := st["tracked_contract"].(map[string]any)
+	if tc == nil {
+		if st != nil { // no tracked contract any more
+			t.contractRev, t.contractDetails = 0, nil
+		}
+		return
+	}
+	rev := uintOf(tc["revision"]) // absent = 0 (proto3 default)
+	if d, ok := tc["details"]; ok && d != nil {
+		t.contractRev, t.contractDetails = rev, d
+		return
+	}
+	if t.contractDetails != nil && rev == t.contractRev {
+		tc["details"] = t.contractDetails
+	}
+}
+
+func uintOf(v any) uint64 {
+	switch x := v.(type) {
+	case uint32:
+		return uint64(x)
+	case uint64:
+		return x
+	case int32:
+		return uint64(x)
+	case int64:
+		return uint64(x)
+	case float64:
+		return uint64(x)
+	}
+	return 0
+}
+
 func (t *telemetry) handleState(w http.ResponseWriter, r *http.Request) {
 	// Snapshot under the lock, encode outside it: the stream goroutine replaces
 	// t.frame wholesale and never mutates a published frame, so it is safe to
 	// marshal after unlocking, and a slow client can't hold up the reader.
 	t.mu.Lock()
 	st := map[string]any{
-		"enabled": t.enabled, "status": t.status, "error": t.errMsg, "addr": t.addr,
+		"enabled": t.enabled, "status": t.status, "error": t.errMsg, "errorCode": t.errCode, "addr": t.addr,
+		"passSource": t.passSrc, "manualPass": t.manualPass != "",
 		"frames": t.frames, "frame": t.frame, "events": append([]teleEvent(nil), t.events...),
 		"bytes": t.bytes, "rate": math.Round(t.rate*10) / 10,
 	}
@@ -285,8 +407,9 @@ func (t *telemetry) handleState(w http.ResponseWriter, r *http.Request) {
 func (t *telemetry) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var req struct {
-			Enabled bool   `json:"enabled"`
-			Addr    string `json:"addr"`
+			Enabled    bool    `json:"enabled"`
+			Addr       string  `json:"addr"`
+			Passphrase *string `json:"passphrase"` // typed in Interlink › Settings; "" clears it (then the game's files are used)
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&req); err != nil {
 			http.Error(w, "bad request", 400)
@@ -294,21 +417,63 @@ func (t *telemetry) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		addr := strings.TrimSpace(req.Addr)
 		if addr != "" && !validAddr(addr) {
-			http.Error(w, "address must look like 127.0.0.1:2942", 400)
+			http.Error(w, "address must be on this PC, like 127.0.0.1:2942", 400)
 			return
+		}
+		if req.Passphrase != nil {
+			p, ok := cleanPassphrase(*req.Passphrase)
+			if !ok {
+				http.Error(w, "the passphrase must be up to 128 printable characters", 400)
+				return
+			}
+			t.mu.Lock()
+			t.manualPass, t.passTry = p, 0
+			t.mu.Unlock()
 		}
 		t.setEnabled(req.Enabled, addr)
 	}
 	t.handleState(w, r)
 }
 
+// validAddr: host:port on this PC only. The game's passphrase is sent to it (Bearer), so another host could collect it
+// (stress test 12-20).
 func validAddr(a string) bool {
-	host, port, ok := strings.Cut(a, ":")
-	if !ok || host == "" {
+	host, port, err := net.SplitHostPort(a)
+	if err != nil || host == "" {
 		return false
 	}
 	p, err := strconv.Atoi(port)
-	return err == nil && p > 0 && p < 65536 && !strings.ContainsAny(host, "/ ")
+	if err != nil || p <= 0 || p >= 65536 {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	// this PC, or another PC at home or on the player's Tailscale (the game on a second machine), by address or by
+	// name; never an internet address, since the game's passphrase is sent to it (stress test 12-20; names and
+	// Tailscale: regression check 12-20)
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return localAddr(ip)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if !localAddr(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+func localAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || tailnet.Contains(ip)
 }
 
 // handleActions calls ListTriggerableActions (5.0+): the raw list, for the

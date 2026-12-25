@@ -107,7 +107,7 @@ const Boot = (() => {
       // a feedback delay for pings and alien tones
       echo = ctx.createDelay(1); echo.delayTime.value = 0.23; const fb = ctx.createGain(); fb.gain.value = 0.38; const wet = ctx.createGain(); wet.gain.value = 0.5;
       echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master);
-      ctx.resume?.();
+      ctx.resume?.()?.catch?.(() => {});   // closed before it could start (a quick skip): not an error
     } catch(e){ return null; }
     const ok = () => ctx && ctx.state === "running";
     const env = (g, t, vol, atk, dur) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + atk); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); };
@@ -196,6 +196,8 @@ const Boot = (() => {
 
   /* ---------- the sequence ---------- */
   const hx = h => "#" + h;
+  // boot.js runs before core.js (and its esc): its own escape for text from the cache build
+  const hesc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   // a ship of this maker: its 3/4 picture from the game cache (drawn by the cache build from the current game files,
   // like Shipyard's), any of the maker's ships that has one. Before the first cache build there are none: no hologram
   // then, rather than the pictures that shipped with the app (2.4.1's renders, some broken). Resolves to null.
@@ -225,10 +227,17 @@ const Boot = (() => {
           .sort(() => Math.random() - 0.5).slice(0, 9);
         got = await tryBatch(mine);
       }
-      if (got) remember(got);
-      return got;
+      if (got){ remember(got); return got; }
+      // no pictures yet (the first cache build, or a new Ether Link redrawing them all): the hologram straight from one
+      // of the maker's cached models (KinaImma 12-20: "it never showed ships")
+      const list = await shipList;
+      const mine = (Array.isArray(list) ? list : []).filter(x => PFX[String(x.id || "").split("_")[0].toUpperCase()] === m.id).sort(() => Math.random() - 0.5);
+      if (!mine.length) return null;
+      const v = await import("/js/m3d/viewer.js").catch(() => null); if (!v?.holoBig) return null;
+      for (const s of mine.slice(0, 4)){ const src = await v.holoBig("ship", s.id).catch(() => null); if (src) return {id: s.id, name: s.name || s.id, src, mdl: true}; }
+      return null;
     })();
-    return Promise.race([pick, new Promise(res => setTimeout(() => res(null), 3400))]);
+    return Promise.race([pick, new Promise(res => setTimeout(() => res(null), 4200))]);
   }
   function post(m){
     const scr = `${screen.width}×${screen.height}${devicePixelRatio !== 1 ? " @" + (+devicePixelRatio.toFixed(2)) + "x" : ""}`;
@@ -277,20 +286,21 @@ const Boot = (() => {
       document.body.appendChild(el);
       let done = false, cacheChecked = false;
       const timers = [];
-      const at = (ms, fn) => timers.push(setTimeout(() => { if (!done) fn(); }, reduce ? Math.min(ms, 400) : ms));
+      // (KinaImma 12-24: shorter) the whole sequence runs at 0.3× its first timings: about 1.3 s, then the 0.45 s exit
+      const Q = 0.3, at = (ms, fn) => timers.push(setTimeout(() => { if (!done) fn(); }, reduce ? Math.min(ms * Q, 400) : ms * Q));
       const finish = fast => {
         if (done) return;
         // Ether Link 3: before the app opens, the ship cache build takes over this screen when it's needed
         if (!cacheChecked){ cacheChecked = true; done = true; timers.forEach(clearTimeout);
           removeEventListener("keydown", skip, true); el.removeEventListener("pointerdown", skip);
           el.querySelector(".b-skip")?.remove();
-          cacheView(el, m, snd).then(() => { done = false; finish(fast); }); return; }
+          cacheView(el, m, snd).then(hurried => { done = false; finish(fast || !!hurried); }); return; }
         done = true; timers.forEach(clearTimeout);
         el.classList.add("out"); if (fast) el.classList.add("fast");
         removeEventListener("keydown", skip, true); el.removeEventListener("pointerdown", skip);
         document.body.classList.add("el-intro"); setTimeout(() => document.body.classList.remove("el-intro"), 1600);
         dispatchEvent(new CustomEvent("el-booted", {detail: m}));
-        setTimeout(() => { el.remove(); snd?.close(); resolve(m); }, fast ? 240 : 820);
+        setTimeout(() => { el.remove(); snd?.close(); resolve(m); }, fast ? 240 : 460);
       };
       const skip = e => { e?.preventDefault?.(); finish(true); };
       addEventListener("keydown", skip, true); el.addEventListener("pointerdown", skip);
@@ -302,8 +312,10 @@ const Boot = (() => {
       let shipReady = null;
       pickShip(m).then(s => { if (!s || done) { if (!s) el.classList.add("no-holo"); return; }
         holo.querySelector("img").src = s.src;
-        holo.querySelector(".b-hship").style.setProperty("--ship", `url("${s.src}")`);
-        holo.querySelector(".b-hcap").innerHTML = `<b>${s.name.toUpperCase()}</b><span>${s.id}</span>`;
+        holo.querySelector(".b-hship").style.setProperty("--ship", `url("${s.src}")`); holo.querySelector(".b-hship").classList.toggle("mdl", !!s.mdl);
+        // as text: the name and id come from ships.json and localStorage (stress test 12-20)
+        const cap = holo.querySelector(".b-hcap"), b = document.createElement("b"), sp = document.createElement("span");
+        b.textContent = String(s.name || "").toUpperCase(); sp.textContent = String(s.id || ""); cap.replaceChildren(b, sp);
         shipReady = s; if (el.classList.contains("s-holo")) { el.classList.add("holo-on"); snd?.holo(); } });
 
       const slow = m.fx === "luxury" || m.fx === "cloak" ? 1.12 : m.fx === "chrome" ? 0.9 : 1;
@@ -361,13 +373,13 @@ const Boot = (() => {
     const sets = d.sets || [];
     v.innerHTML = `<button class="cv-bg" type="button">Continue in background <b>›</b></button>
       <div class="cv-title"><span>ETHERLINK OS V3.0</span><b>BUILDING GAME CACHE</b></div>
-      <div class="cv-sub">Reading your game files (${(d.game || "").toUpperCase()}) and building every ship, weapon, outfit and picture once.</div>
+      <div class="cv-sub">Reading your game files (${hesc(String(d.game || "").toUpperCase())}) and building every ship, weapon, outfit and picture once.</div>
       <div class="cv-why"></div>
       <div class="cv-grid">
         <div class="cv-bars">
           <div class="cv-th"><i></i><span>/gamecache · sets</span><em class="cv-count"></em></div>
           <div class="cv-all"><div class="cv-lab"><span>OVERALL</span><b>0%</b></div><div class="cv-bar big"><i></i></div><div class="cv-eta">Estimating time…</div></div>
-          <div class="cv-list">${sets.map(s => `<div class="cv-set" data-set="${s.id}"><div class="cv-lab"><span>${s.label}</span><b></b></div><div class="cv-bar"><i></i></div><div class="cv-ws"></div></div>`).join("")}</div>
+          <div class="cv-list">${sets.map(s => `<div class="cv-set" data-set="${hesc(s.id)}"><div class="cv-lab"><span>${hesc(s.label)}</span><b></b></div><div class="cv-bar"><i></i></div><div class="cv-ws"></div></div>`).join("")}</div>
           <div class="cv-more">▼ more below</div>
           <div class="cv-cur"></div>
         </div>
@@ -423,17 +435,26 @@ const Boot = (() => {
       if (!GC.active()) complete();
     };
     if (backlog) push(GC.localLines.slice());
-    let closing = false, resolveView;
+    let closing = false, resolveView, ended = false;
+    const tm = [];
+    // the message flashes, fades, then the boot screen gets its colour back, then the app opens. A click or a key
+    // goes straight to the app (KinaImma 12-20: the 4 s of this used to ignore both)
+    const end = hurried => { if (ended) return; ended = true; tm.forEach(clearTimeout);
+      removeEventListener("keydown", hurry, true); host.removeEventListener("pointerdown", hurry, true);
+      host.classList.remove("caching"); v.remove(); if (!bootEl) host.remove(); resolveView(!!hurried); };
+    const hurry = e => { if (e.target?.closest?.(".cv-bg")) return; e.preventDefault?.(); end(true); };
     const close = (ok) => { if (closing) return; closing = true; off(); removeEventListener("resize", more); cvOpen = false; document.body.classList.remove("cv-open");
       if (ok) v.classList.add("complete");
-      // the message flashes, fades, then the boot screen gets its colour back, then the app opens
-      setTimeout(() => { v.classList.add("out");
-        setTimeout(() => { host.classList.remove("caching");
-          setTimeout(() => { v.remove(); if (!bootEl) host.remove(); resolveView(); }, ok ? 1100 : 300); }, ok ? 700 : 150); }, ok ? 2200 : 50); };
+      addEventListener("keydown", hurry, true); host.addEventListener("pointerdown", hurry, true);
+      tm.push(setTimeout(() => { v.classList.add("out");
+        tm.push(setTimeout(() => { host.classList.remove("caching");
+          tm.push(setTimeout(() => end(false), ok ? 1100 : 300)); }, ok ? 700 : 150)); }, ok ? 2200 : 50));
+      // whatever happens to the timers (a throttled window), the app still opens
+      tm.push(setTimeout(() => end(false), 9000)); };
     const complete = () => close(true);
     const off = GC.on(draw);
     v.querySelector(".cv-bg").addEventListener("click", () => { GC.bg = true; GC.watch(); GC.pill(); close(false); });
-    return new Promise(res => { resolveView = res; draw(d); GC.watch(() => cvOpen); if (!GC.active()) complete(); });
+    return new Promise(res => { let r = false; resolveView = f => { if (!r){ r = true; res(f); } }; draw(d); GC.watch(() => cvOpen); if (!GC.active()) complete(); });
   }
 
   // Play once per window when the app opens.

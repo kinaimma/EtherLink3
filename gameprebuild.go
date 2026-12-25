@@ -162,6 +162,9 @@ func (p *prebuild) set(id string) *buildSet {
 // start runs the cache build unless it's running or not needed. The first time, the cache is checked first: every
 // file its record lists must be on disk, or the set it belongs to is built again (only what's missing).
 func (p *prebuild) start() {
+	if p.g.cacheBusy() != "" { // an import, export, clear or rebuild has the cache (lockCache): it starts afterwards
+		return
+	}
 	p.vmu.Lock()                             // a second caller waits for it (nothing builds while the record is being checked)
 	if !p.verified && p.g.cache.writable() { // once per run of the app, once the cache folder is open
 		p.verify()
@@ -170,6 +173,11 @@ func (p *prebuild) start() {
 	p.vmu.Unlock()
 	if !interlinkMayBuild(p.g.cache.root) {
 		return // Interlink Portable: only once the player chose to build from the game folder
+	}
+	p.g.exclMu.Lock() // checked and set together with lockCache's check: never a build beside an import
+	defer p.g.exclMu.Unlock()
+	if p.g.cacheBusy() != "" {
+		return
 	}
 	p.mu.Lock()
 	if p.running || !p.needServer() {
@@ -200,15 +208,15 @@ func (p *prebuild) state(s *buildSet, st string) {
 	p.mu.Unlock()
 }
 
-// waitGame pauses the build while Star Citizen is the window in front.
+// waitGame pauses the build while Star Citizen is the window in front, and for 30 s after (buildgentle.go).
 func (p *prebuild) waitGame() {
 	said := false
-	for foregroundIsGame() {
+	for gameFrontRecently() {
 		if !said {
 			p.logf("pause  Star Citizen is in front: waiting")
 			said = true
 		}
-		time.Sleep(5 * time.Second)
+		time.Sleep(2 * time.Second)
 	}
 	if said {
 		p.logf("resume")
@@ -216,6 +224,9 @@ func (p *prebuild) waitGame() {
 }
 
 func (p *prebuild) run() {
+	buildBusy.Store(true)
+	defer buildBusy.Store(false)
+	defer lowThread()()
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("cache build: %v", r)
@@ -295,6 +306,7 @@ func (p *prebuild) run() {
 		p.cur = "cargo grids"
 		p.mu.Unlock()
 		g.buildCargo(func(i, n int, ship string) { // one ship at a time, so the stage visibly moves
+			p.waitGame()
 			p.progress(s, i, n)
 			p.mu.Lock()
 			p.cur = "cargo grids · " + ship
@@ -346,7 +358,7 @@ func (p *prebuild) run() {
 	if s := p.set("gamedata"); !g.cache.built("gamedata") {
 		p.state(s, "running")
 		p.logf("==== [gamedata] %s", s.Label)
-		names := []string{"keybinds", "wikelo", "mining", "factions", "loot"}
+		names := []string{"keybinds", "wikelo", "mining", "factions", "loot", "places"}
 		ok := true
 		for i, name := range names {
 			p.progress(s, i, len(names))
@@ -526,6 +538,10 @@ func (p *prebuild) handle(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, map[string]any{"error": err.Error()})
 				return
 			}
+			if cur := p.g.cacheBusy(); cur != "" {
+				writeJSON(w, map[string]any{"error": "The game cache is busy (" + cacheBusyText[cur] + "): try again once that's done"})
+				return
+			}
 			if p.g.cache.servingOlder() { // an older patch's ships were shown meanwhile: back to this build's folder
 				p.g.mu.Lock()
 				inst := p.g.inst
@@ -535,14 +551,18 @@ func (p *prebuild) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			go p.start()
 		case "rebuild": // Systems → Game folder: start the cache over (the page reloads into the boot screen)
-			if p.busy() {
-				writeJSON(w, map[string]any{"error": "The game cache is being built: rebuild it once that's done"})
+			if err := p.g.lockCache("rebuild", "rebuild it once that's done"); err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
 				return
 			}
-			p.g.mu.Lock()
-			p.g.closeLocked()
-			p.g.mu.Unlock()
-			if err := p.g.cache.clear(); err != nil {
+			err := func() error {
+				defer p.g.unlockCache() // a panic in clear mustn't leave the cache busy until restart
+				p.g.mu.Lock()
+				p.g.closeLocked()
+				p.g.mu.Unlock()
+				return p.g.cache.clear()
+			}()
+			if err != nil {
 				writeJSON(w, map[string]any{"error": "Some files couldn't be deleted: " + err.Error()})
 				return
 			}
@@ -589,7 +609,6 @@ func (p *prebuild) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	key, enabled := p.g.cacheKey(), p.g.enabled()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	first := p.seq - len(p.lines) + 1 // number of lines[0]
 	var lines []string
 	if since < p.seq {
@@ -598,6 +617,7 @@ func (p *prebuild) handle(w http.ResponseWriter, r *http.Request) {
 		if len(lines) > 400 { // the page shows the newest few hundred
 			lines = lines[len(lines)-400:]
 		}
+		lines = append([]string(nil), lines...)
 	}
 	// overall: over the sets this run builds (a rebuild of ships and pictures starts at 0 %, not at the 60 % the
 	// sets already cached would give it)
@@ -631,9 +651,15 @@ func (p *prebuild) handle(w http.ResponseWriter, r *http.Request) {
 		p.todo = nil // all built: the next rebuild takes its own list
 	}
 	eta := p.eta(overall)
+	sets := make([]buildSet, len(p.sets)) // copies: encoded after the lock is let go (stress test 12-20: a slow page held it)
+	for i, s := range p.sets {
+		sets[i] = *s
+	}
+	running, cur, seq := p.running, p.cur, p.seq
+	p.mu.Unlock()
 	why, whySet := p.g.cache.reasons()
-	writeJSON(w, map[string]any{"need": need, "running": p.running, "sets": p.sets, "built": built, "overall": overall, "eta": eta,
-		"current": p.cur, "seq": p.seq, "lines": lines, "pics": pics, "enabled": enabled, "game": key, "has": has,
+	writeJSON(w, map[string]any{"need": need, "running": running, "sets": sets, "built": built, "overall": overall, "eta": eta,
+		"current": cur, "seq": seq, "lines": lines, "pics": pics, "enabled": enabled, "game": key, "has": has,
 		"fallback": p.g.cache.fallback(), "fallbackWhy": p.g.fallbackWhy(), "older": p.g.cache.servingOlder(), "ask": !interlinkMayBuild(p.g.cache.root),
 		"why": why, "whySet": whySet})
 }

@@ -9,6 +9,7 @@ const D = {base:false, baseErr:"", loading:false, err:"", stale:"", loadedAt:0, 
            com:[], byId:{}, byCode:{}, prices:[], term:{}, status:{}, systems:{}, rank:{}, agg:{}, hist:{}, shown:{}, rects:null, anim:true,
            mk:{list:[], at:0, loading:false, err:"", cats:{}, more:null, moreFor:null, moreLoading:false}};
 let cfg, timer = null, tickT = null;
+const MAN = {busy: false, at: 0}, MAN_GAP = 45000;   // manual Refresh: in flight, last click
 
 function init(){
   cfg = App.sec("uex");
@@ -167,7 +168,7 @@ function notReady(){
 
 /* ---------------- Market Watch ---------------- */
 function viewWatch(){
-  const nr = notReady(); if (nr) return head("Market Watch") + nr;
+  const nr = notReady(); if (nr) return head("Market watch") + nr;
   const all = Object.values(D.agg).filter(a => a.price > 0);
   const rows = watchList(UI.tab), cnt = tabCounts();
   const withChg = all.filter(a => a.chgLabel);
@@ -175,12 +176,12 @@ function viewWatch(){
   const demand = all.filter(a => a.sn).sort((x, y) => y.demand - x.demand)[0];
   const terms = new Set(D.prices.map(p => p.id_terminal)).size;
   const tape = all.slice().sort((x, y) => y.heat - x.heat).slice(0, 30);
-  const tapeHtml = tape.map(a => `<span class="tk" data-go="${a.id}"><b>${esc(a.code)}</b> ${k(a.price)} <i class="${dir(a.chg)}">${arrow(a.chg)} ${(Math.abs(a.chg) * 100).toFixed(2)}%</i></span>`).join("");
-  let h = head("Market Watch", `<span class="live"><i></i>LIVE</span><span class="cd" title="Next update"><svg viewBox="0 0 36 36"><circle class="bg" cx="18" cy="18" r="15"/><circle class="fg" cx="18" cy="18" r="15" pathLength="100"/></svg><span id="uexCd">${mmss(D.nextAt - Date.now())}</span></span><button class="btn ghost sm" data-act="refresh">↻ Refresh</button>`);
+  const tapeHtml = tape.map(a => `<span class="tk" data-go="${esc(a.id)}"><b>${esc(a.code)}</b> ${k(a.price)} <i class="${dir(a.chg)}">${arrow(a.chg)} ${(Math.abs(a.chg) * 100).toFixed(2)}%</i></span>`).join("");
+  let h = head("Market watch", `<span class="live"><i></i>LIVE</span><span class="cd" title="Next update"><svg viewBox="0 0 36 36"><circle class="bg" cx="18" cy="18" r="15"/><circle class="fg" cx="18" cy="18" r="15" pathLength="100"/></svg><span id="uexCd">${mmss(D.nextAt - Date.now())}</span></span><button class="btn ghost sm" data-act="refresh" ${MAN.busy ? "disabled" : ""}>↻ Refresh</button>`);
   if (D.err) h += `<div class="note-box bad">Couldn't refresh prices: ${esc(D.err)}</div>`;
   if (D.stale) h += `<div class="note-box">${esc(D.stale)}</div>`;
   h += `<div class="tape"><div class="tape-track">${tapeHtml}${tapeHtml}</div></div>`;
-  const card = (lbl, a, val, sub) => `<button class="mw-card" ${a ? `data-go="${a.id}"` : ""}><div class="lbl">${lbl}</div><div class="v">${a ? esc(a.name) : "—"}</div><div class="s">${val}</div><div class="muted" style="font-size:11.5px">${sub}</div></button>`;
+  const card = (lbl, a, val, sub) => `<button class="mw-card" ${a ? `data-go="${esc(a.id)}"` : ""}><div class="lbl">${lbl}</div><div class="v">${a ? esc(a.name) : "—"}</div><div class="s">${val}</div><div class="muted" style="font-size:11.5px">${sub}</div></button>`;
   h += `<div class="mw-cards">
     ${card("Top gainer", gain, gain ? `<span class="chg up">↑ ${(gain.chg * 100).toFixed(2)}%</span> ${k(gain.price)} aUEC` : "", gain ? esc(gain.chgLabel) : "")}
     ${card("Top loser", loss, loss ? `<span class="chg dn">↓ ${(Math.abs(loss.chg) * 100).toFixed(2)}%</span> ${k(loss.price)} aUEC` : "", loss ? esc(loss.chgLabel) : "")}
@@ -188,16 +189,16 @@ function viewWatch(){
     <div class="mw-card static"><div class="lbl">Tracking</div><div class="v">${all.length} commodities</div><div class="s">${terms} terminals</div><div class="muted" style="font-size:11.5px">updated ${D.loadedAt ? timeAgo(D.loadedAt) : "—"}</div></div></div>`;
   const tabs = [["hot","🔥 Hot"],["minerals","Minerals"],["gases","Gases"],["trade","Trade goods"],["all","All"],["fav","★ Watchlist"]];
   h += `<div class="panel mw"><div class="mw-bar"><div class="mw-tabs">${tabs.map(([id, l]) => `<button class="mw-tab ${UI.tab === id ? "on" : ""}" data-tab="${id}">${l}<span class="n">${cnt[id]}</span></button>`).join("")}</div>
-    <div class="sp"></div><input class="inp" style="width:190px" placeholder="Filter…  ( / )" value="${esc(UI.q)}" data-q data-fkey="uexq">
+    <div class="sp"></div><input class="inp" style="width:190px" placeholder="Filter  ( / )" value="${esc(UI.q)}" data-q data-fkey="uexq">
     <div class="seg"><button class="${UI.layout === "list" ? "on" : ""}" data-layout="list" title="List">≡</button><button class="${UI.layout === "grid" ? "on" : ""}" data-layout="grid" title="Heat map">▦</button></div></div>`;
   if (!rows.length) h += `<div class="empty" style="padding:30px"><p class="muted">${UI.tab === "fav" ? "Click ☆ on commodities to keep them here." : "Nothing matches."}</p></div>`;
   else if (UI.layout === "grid"){
     h += `<div class="heat ${D.anim ? "anim" : ""}">${rows.map((a, i) => { const t = Math.min(1, Math.abs(a.chg) / 0.08); const rgb = a.chg >= 0 ? "40,214,140" : "255,84,96";
-      return `<button class="hm" data-go="${a.id}" data-code="${esc(a.code)}" style="--i:${i};background:rgba(${rgb},${(0.06 + t * 0.42).toFixed(3)});border-color:rgba(${rgb},${(0.2 + t * 0.6).toFixed(2)})"><b>${esc(a.code)}</b><span class="nm">${esc(a.name)}</span><span class="pr" data-num="${a.price}">${k(a.price)}</span><span class="chg ${dir(a.chg)}">${arrow(a.chg)} ${(Math.abs(a.chg) * 100).toFixed(1)}%</span></button>`; }).join("")}</div>`;
+      return `<button class="hm" data-go="${esc(a.id)}" data-code="${esc(a.code)}" style="--i:${i};background:rgba(${rgb},${(0.06 + t * 0.42).toFixed(3)});border-color:rgba(${rgb},${(0.2 + t * 0.6).toFixed(2)})"><b>${esc(a.code)}</b><span class="nm">${esc(a.name)}</span><span class="pr" data-num="${a.price}">${k(a.price)}</span><span class="chg ${dir(a.chg)}">${arrow(a.chg)} ${(Math.abs(a.chg) * 100).toFixed(1)}%</span></button>`; }).join("")}</div>`;
   } else {
     h += `<div class="mw-list ${D.anim ? "anim" : ""}">${rows.map((a, i) => {
       const best = a.side === "sell" ? a.bestSell : a.bestBuy, d = dir(a.chg);
-      return `<div class="mw-row" data-go="${a.id}" data-code="${esc(a.code)}" style="--i:${i}">
+      return `<div class="mw-row" data-go="${esc(a.id)}" data-code="${esc(a.code)}" style="--i:${i}">
         ${star(a.code)}
         <div class="mw-nm"><div class="n">${esc(a.name)} <span class="code">${esc(a.code)}</span>${D.byId[a.id]?.is_illegal ? ` <span class="tag bad">illegal</span>` : ""}</div>
           <div class="s">${a.side === "sell" ? "Best sell" : "Buy only · best"} <b>${k(a.side === "sell" ? best?.price_sell : best?.price_buy)}</b> at ${esc(best ? termName(best) : "—")}</div></div>
@@ -207,7 +208,7 @@ function viewWatch(){
         <div class="mw-scu"><b>${k(a.side === "sell" ? a.demand : a.stock)}</b><div class="u">SCU ${a.side === "sell" ? "demand" : "stock"}</div></div>
       </div>`; }).join("")}</div>`;
   }
-  h += `</div><p class="hint">Prices are reported by the UEX community and refresh every ${cfg.refreshMin} minutes. UEX itself updates hourly. Changes are measured against UEX's 15-day average until the app has collected a day of its own price history; after that they are 24-hour changes. Click a commodity to see where to sell or buy it.</p>`;
+  h += `</div><p class="hint">Click a commodity to see where to sell or buy it. ${UIx.help(`Prices are reported by the UEX community and refresh every ${cfg.refreshMin} minutes. UEX itself updates hourly. Changes are compared with UEX's 15-day average until the app has a day of its own price history, then they are 24-hour changes.`)}</p>`;
   return h;
 }
 
@@ -217,15 +218,15 @@ function picker(side){
   const list = Object.values(D.agg).filter(a => side === "sell" ? a.sn : a.bn)
     .filter(a => !q || a.name.toLowerCase().includes(q) || a.code.toLowerCase().includes(q))
     .sort((x, y) => q ? x.name.localeCompare(y.name) : y.heat - x.heat).slice(0, q ? 40 : 24);
-  return `<div class="pick-grid">${list.map(a => `<button class="pick ${UI.cid === a.id ? "on" : ""}" data-cid="${a.id}"><b>${esc(a.code)}</b><span>${esc(a.name)}</span><i>${k(side === "sell" ? a.bestSell?.price_sell : a.bestBuy?.price_buy)}</i></button>`).join("") || `<p class="muted">No commodity matches “${esc(UI.pick)}”.</p>`}</div>`;
+  return `<div class="pick-grid">${list.map(a => `<button class="pick ${UI.cid === a.id ? "on" : ""}" data-cid="${esc(a.id)}"><b>${esc(a.code)}</b><span>${esc(a.name)}</span><i>${k(side === "sell" ? a.bestSell?.price_sell : a.bestBuy?.price_buy)}</i></button>`).join("") || `<p class="muted">No commodity matches “${esc(UI.pick)}”.</p>`}</div>`;
 }
 function viewTrade(side){
-  const title = side === "sell" ? "Where to Sell" : "Where to Buy";
+  const title = side === "sell" ? "Where to sell" : "Where to buy";
   const nr = notReady(); if (nr) return head(title) + nr;
   const seg = `<div class="seg big"><button class="${side === "sell" ? "on" : ""}" data-nav-go="sell">▲ Sell</button><button class="${side === "buy" ? "on" : ""}" data-nav-go="buy">▼ Buy</button></div>`;
   let h = head(title, seg);
   const c = D.byId[UI.cid], a = c && D.agg[c.id];
-  h += `<div class="panel"><div class="trade-top"><input class="inp" style="flex:1;min-width:220px" placeholder="Find a commodity: name or code (e.g. Laranite, QUAN)…  ( / )" value="${esc(UI.pick)}" data-pick data-fkey="uexpick">
+  h += `<div class="panel"><div class="trade-top"><input class="inp" style="flex:1;min-width:220px" placeholder="Search commodities  ( / )" value="${esc(UI.pick)}" data-pick data-fkey="uexpick">
     ${c ? `<span class="cur-com">${esc(c.name)} <span class="code">${esc(c.code)}</span><button class="x-btn" data-act="clearCom" title="Pick another">✕</button></span>` : ""}</div>
     ${!c || UI.pick ? picker(side) : ""}</div>`;
   if (!c) return h + `<p class="hint">Pick a commodity to compare every terminal that ${side === "sell" ? "buys it from you" : "sells it"}.</p>`;
@@ -263,11 +264,11 @@ function viewTrade(side){
       return `<tr class="${i === 0 ? "hl" : ""}"><td class="num big">${fmtNum(price)}</td><td class="muted mono" style="font-size:11px">${i ? (diff * 100).toFixed(1) + "%" : "best"}</td>
         <td><b>${esc(termName(p))}</b>${t?.is_player_owned ? ` <span class="tag">player</span>` : ""}</td><td>${UIx.sys(sysName(t))}</td><td class="muted">${esc(placeName(t))}</td>
         <td class="num mono">${vol ? fmtNum(vol) + " SCU" : "—"}</td><td>${statusTag(side, side === "sell" ? p.status_sell : p.status_buy)}</td>
-        <td class="num mono">${t?.max_container_size ? t.max_container_size : p.container_sizes ? esc(String(p.container_sizes).split(",").pop()) : "—"}</td>
+        <td class="num mono">${t?.max_container_size ? esc(t.max_container_size) : p.container_sizes ? esc(String(p.container_sizes).split(",").pop()) : "—"}</td>
         ${scu ? `<td class="num">${fmtNum(n * price)}${vol && vol < scu ? `<div class="muted" style="font-size:11px">only ${fmtNum(vol)} SCU</div>` : ""}</td>` : ""}
         ${side === "buy" && bestSellAll ? `<td class="num ${bestSellAll - price > 0 ? "up" : "dn"}">${fmtNum(bestSellAll - price)}</td>` : ""}
         <td class="muted mono" style="font-size:11.5px">${esc(ago(p.date_modified))}</td></tr>`; }).join("")}</tbody></table></div>
-    <p class="hint">${side === "buy" ? "Margin compares each price with the best sell price anywhere. " : ""}Inventory levels and demand are community reports and change as players trade. Check the terminal before committing a big haul.</p>`;
+    <p class="hint">Stock and demand are community reports. Check the terminal before a big haul.${side === "buy" ? " " + UIx.help("Margin compares each price with the best sell price anywhere.") : ""}</p>`;
   return h;
 }
 
@@ -285,10 +286,13 @@ async function loadMarket(force){
   D.mk.loading = false; if (here()) App.render();
 }
 async function loadMore(l){
-  D.mk.moreFor = l.id; D.mk.more = null; D.mk.moreLoading = true; App.render();
-  try { D.mk.more = (await uex("/marketplace_listings", {id_item: l.id_item, operation: l.operation})).filter(x => !+x.is_sold_out); }
-  catch(e){ D.mk.more = []; App.toast(e.message, true); }
-  D.mk.moreLoading = false; if (here()) App.render();
+  const id = l.id;
+  D.mk.moreFor = id; D.mk.more = null; D.mk.moreLoading = true; App.render();
+  let more = [];
+  try { more = (await uex("/marketplace_listings", {id_item: l.id_item, operation: l.operation})).filter(x => !+x.is_sold_out); }
+  catch(e){ if (D.mk.moreFor === id) App.toast(e.message, true); }
+  if (D.mk.moreFor !== id) return;      // the user opened another listing meanwhile: this reply isn't for it
+  D.mk.more = more; D.mk.moreLoading = false; if (here()) App.render();
 }
 const photosOf = l => { let p = l.photos; if (typeof p === "string"){ try { p = JSON.parse(p); } catch(e){ p = p.split(/[\s,]+/); } } return (Array.isArray(p) ? p : []).map(x => typeof x === "string" ? x : x?.url || "").filter(u => /^https:\/\//.test(u)); };
 const opTag = l => l.operation === "buy" ? `<span class="op wtb">WTB</span>` : `<span class="op wts">WTS</span>`;
@@ -303,7 +307,7 @@ function listingUrl(l){
 const priceOf = l => `${k(l.price)} <small>${esc(l.currency || "UEC")}${l.unit ? " / " + esc(l.unit) : ""}</small>`;
 function card(l){
   const ph = photosOf(l)[0];
-  return `<button class="mk-card" data-lid="${l.id}">
+  return `<button class="mk-card" data-lid="${esc(l.id)}">
     <div class="ph">${ph ? `<img src="${esc(ph)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="noph">¤</span>`}<div class="badges">${opTag(l)}${l.quality ? `<span class="q">Q${esc(l.quality)}</span>` : ""}${+l.price_old > +l.price ? `<span class="off">${Math.round((1 - l.price / l.price_old) * 100)}% off</span>` : ""}</div></div>
     <div class="pr">${priceOf(l)}</div>
     <div class="cat">${esc(D.mk.cats[l.id_category]?.name || l.type || "")}</div>
@@ -330,10 +334,10 @@ function viewMarket(){
   const rows = marketRows();
   const cats = [...new Set(D.mk.list.map(l => l.id_category))].map(id => D.mk.cats[id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
   const syss = [...new Set(D.mk.list.map(lSys).filter(Boolean))];
-  h += `<div class="panel"><div class="mk-bar"><input class="inp" style="flex:1;min-width:220px" placeholder="Search listings: item, seller, location…  ( / )" value="${esc(UI.mq)}" data-mq data-fkey="uexmq">
+  h += `<div class="panel"><div class="mk-bar"><input class="inp" style="flex:1;min-width:220px" placeholder="Search listings  ( / )" value="${esc(UI.mq)}" data-mq data-fkey="uexmq">
     <div class="seg">${[["all","All"],["sell","WTS"],["buy","WTB"]].map(([v, l]) => `<button class="${UI.mOp === v ? "on" : ""}" data-mop="${v}">${l}</button>`).join("")}</div>
     <select class="inp" data-mtype>${[["all","Any type"],["item","Items"],["service","Services"],["contract","Contracts"]].map(([v, l]) => `<option value="${v}" ${UI.mType === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <select class="inp" data-mcat><option value="all">Any category</option>${cats.map(c => `<option value="${c.id}" ${UI.mCat === String(c.id) ? "selected" : ""}>${esc(c.section ? c.section + " · " : "")}${esc(c.name)}</option>`).join("")}</select>
+    <select class="inp" data-mcat><option value="all">Any category</option>${cats.map(c => `<option value="${esc(c.id)}" ${UI.mCat === String(c.id) ? "selected" : ""}>${esc(c.section ? c.section + " · " : "")}${esc(c.name)}</option>`).join("")}</select>
     <select class="inp" data-msys><option value="All">Any system</option>${syss.map(s => `<option ${UI.mSys === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
     <select class="inp" data-msort>${[["new","Newest"],["cheap","Price: low to high"],["dear","Price: high to low"]].map(([v, l]) => `<option value="${v}" ${UI.mSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="muted" style="font-size:12px;margin-top:8px">${rows.length} of ${D.mk.list.length} active listings · updated ${timeAgo(D.mk.at)}. UEX's API returns its newest listings; open one to see every listing for the same item.</div></div>`;
@@ -372,13 +376,14 @@ function viewListing(){
 /* ---------------- Setup ---------------- */
 function viewSetup(){
   return head("Settings") + `<div class="grid2"><div class="panel"><div class="panel-title">Updates</div>
-    <div class="field"><label>Refresh Market Watch every</label><select class="inp" data-refresh>${[2,5,10,15,30].map(m => `<option value="${m}" ${cfg.refreshMin === m ? "selected" : ""}>${m} minutes</option>`).join("")}</select></div>
-    <p class="hint">UEX recalculates prices hourly. Refreshing more often catches new community reports sooner. The app caches answers and stays well under UEX's request limits.</p>
-    <button class="btn ghost" data-act="clearHist">Clear saved price history</button></div>
-    <div class="panel"><div class="panel-title">About the data</div>
-    <p class="hint" style="margin-top:0">Commodity prices, terminals and marketplace listings come from the <a href="${UEX_SITE}/api/documentation/">UEX Corp API</a>, which is built from reports by players. Values can be wrong or out of date, so check in game before a big trade.</p>
+    <div class="field"><label>Refresh Market watch every ${UIx.help("UEX recalculates prices hourly. Refreshing more often catches new community reports sooner.")}</label><select class="inp" data-refresh>${[2,5,10,15,30].map(m => `<option value="${m}" ${cfg.refreshMin === m ? "selected" : ""}>${m} minutes</option>`).join("")}</select></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:12px"><button class="btn ghost" data-act="clearHist">Clear saved price history</button>${UIx.help("Deletes the hourly price snapshots Ether Link uses for the change figures.")}</div></div></div>`;
+}
+function viewAbout(){
+  return head("Data Source") + `<div class="grid2">    <div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Commodity prices, terminals and marketplace listings come from the <a href="${UEX_SITE}/api/documentation/">UEX Corp API</a>, (player reports). They can be wrong or old: check in game before a big trade.</p>
     <p class="hint">The marketplace is read-only here. To make a deal, open the listing on UEX and start it there.</p>
-    <p class="hint">Change figures: UEX doesn't publish price changes, so Ether Link saves an hourly snapshot of each commodity's average price on your PC (7 days) and compares with that. Until there's a day of history, the comparison is with UEX's 15-day average.</p></div></div>`;
+    <p class="hint">Changes: UEX doesn't publish them, so Ether Link keeps an hourly price snapshot on your PC (7 days) and compares with that. Until it has a day, it compares with UEX's 15-day average.</p></div></div>`;
 }
 
 /* ---------------- animations after render ---------------- */
@@ -426,10 +431,21 @@ function onClick(e){
   const op = t.closest("[data-open]"); if (op) return App.openExternal(op.dataset.open);
   const a = t.closest("[data-act]"); if (!a) return;
   const act = a.dataset.act;
-  if (act === "refresh"){ App.toast("Refreshing prices…"); uex("/commodities_prices_all", {}, true).then(() => refresh()).catch(err => App.toast(err.message, true)); }
+  if (act === "refresh"){
+    /* each click is an uncached request to UEX: one at a time, then a short cooldown (stress test 12-20) */
+    if (MAN.busy) return;
+    const wait = MAN.at + MAN_GAP - Date.now();
+    if (wait > 0) return App.toast(`Prices were refreshed a moment ago. Try again in ${Math.ceil(wait / 1000)} s.`);
+    MAN.busy = true; MAN.at = Date.now(); a.disabled = true; App.toast("Refreshing prices…");
+    uex("/commodities_prices_all", {}, true).then(() => refresh()).catch(err => App.toast(err.message, true)).finally(() => { MAN.busy = false; document.querySelectorAll("[data-act=refresh]").forEach(b => b.disabled = false); });
+  }
   if (act === "retry"){ D.baseErr = ""; loadBase(); }
   if (act === "clearCom"){ UI.cid = null; cfg.cid = null; persist(); App.render(); }
-  if (act === "mkRefresh") loadMarket(true);
+  if (act === "mkRefresh"){
+    const wait = D.mk.err ? 0 : D.mk.at + MAN_GAP - Date.now();      // "Try again" after an error is never held back
+    if (wait > 0 && !D.mk.loading) return App.toast(`Listings were loaded a moment ago. Try again in ${Math.ceil(wait / 1000)} s.`);
+    loadMarket(true);
+  }
   if (act === "more"){ const l = [...D.mk.list, ...(D.mk.more || [])].find(x => String(x.id) === String(UI.lid)); if (l) loadMore(l); }
   if (act === "clearHist") App.toast("History is cleared by deleting uex-history.json in the app's cache folder (Systems → Settings & Files).");
 }
@@ -458,8 +474,8 @@ App.register({
   id: "uex", name: "UEX Lite", tagline: "Market data", icon: "¤", theme: "uex", rgb: "34,211,197",
   desc: "Live commodity prices (Market Watch), where to sell or buy, and the player marketplace, from UEX Corp.",
   ui: UI, init, after,
-  nav: () => [["Markets"], ["watch","∿","Market Watch"], ["sell","▲","Where to Sell"], ["buy","▼","Where to Buy"], ["Players"], ["market","⇄","Marketplace", D.mk.list.length || ""], ["App"], ["setup","⚙","Settings"]],
-  render: () => ({watch:viewWatch, sell:() => viewTrade("sell"), buy:() => viewTrade("buy"), market:viewMarket, listing:viewListing, setup:viewSetup}[UI.view] || viewWatch)(),
+  nav: () => [["Markets"], ["watch","∿","Market watch"], ["sell","▲","Where to sell"], ["buy","▼","Where to buy"], ["Players"], ["market","⇄","Marketplace", D.mk.list.length || ""], ["App"], ["setup","⚙","Settings"], ["About"], ["about","ⓘ","Data Source"]],
+  render: () => ({watch:viewWatch, sell:() => viewTrade("sell"), buy:() => viewTrade("buy"), market:viewMarket, listing:viewListing, setup:viewSetup, about:viewAbout}[UI.view] || viewWatch)(),
   onClick, onInput, onChange, onKey,
   prefetch: () => App.desktop ? loadBase() : null,
   enter: () => { D.anim = true; if (App.desktop && !D.base) loadBase(); },

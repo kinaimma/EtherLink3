@@ -133,8 +133,8 @@ function startPage(){
 const needDesktop = t => App.desktop ? "" : UIx.head("Missions", t) + UIx.empty("◇", "Needs the desktop app", "Mission data loads through SCEtherLink.exe.");
 function viewSearch(){
   const nd = needDesktop("Search"); if (nd) return nd;
-  let h = UIx.head("Contracts · game data", "Missions", MS.res ? `<span class="muted mono" style="font-size:12px">${fmtNum(MS.res.length)} result${MS.res.length === 1 ? "" : "s"}</span>` : "");
-  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search contracts by title: Purchase Order, Bounty, Wikelo, Hauling…" value="${esc(UI.q)}" data-mq data-fkey="mq" autocomplete="off"></div>`;
+  let h = UIx.head("Missions", "Search", MS.res ? `<span class="muted mono" style="font-size:12px">${fmtNum(MS.res.length)} result${MS.res.length === 1 ? "" : "s"}</span>` : "");
+  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search contracts  ( / )" value="${esc(UI.q)}" data-mq data-fkey="mq" autocomplete="off"></div>`;
   if (UI.q.trim().length < 2) return h + startPage();
   if (MS.loading) return h + `<div class="mt">${UIx.loading("Searching contracts…")}</div>`;
   if (MS.err) return h + `<div class="note-box bad mt">${esc(MS.err)} <button class="btn sm ghost" data-mretry>Retry</button></div>`;
@@ -147,7 +147,7 @@ function viewSearch(){
 function viewBrowse(){
   const nd = needDesktop("Browse"); if (nd) return nd;
   loadAll();
-  let h = UIx.head("Contracts · game data", "Browse Missions");
+  let h = UIx.head("Missions", "Browse");
   if (ALL.err) return h + UIx.empty("⚠", "Couldn't load missions", esc(ALL.err), `<button class="btn" data-mreloadall>Try again</button>`);
   if (!ALL.list) return h + UIx.loading(`Loading every contract from the Star Citizen Wiki${ALL.pages ? ` (page ${ALL.page} of ${ALL.pages})` : ""}…`);
   const types = [...new Set(ALL.list.map(typeOf).filter(Boolean))].sort();
@@ -167,7 +167,7 @@ function viewBrowse(){
     <div class="ar-c"><label>Type</label><select class="inp" data-mtype><option value="All">All types</option>${types.map(t => `<option ${UI.type === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
     <div class="ar-c"><label>Legality</label><div class="seg">${["All","Legal","Illegal"].map(v => `<button class="${UI.legal === v ? "on" : ""}" data-mlegal="${v}">${v}</button>`).join("")}</div></div>
     <div class="ar-c"><label>Sort</label><select class="inp" data-msort>${[["reward","Highest reward"],["name","Name"],["versions","Most versions"]].map(([k, l]) => `<option value="${k}" ${UI.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="ar-c grow"><label>Filter</label><input class="inp" placeholder="Title, giver or type…  ( / )" value="${esc(UI.bq)}" data-mbq data-fkey="mbq"></div>
+    <div class="ar-c grow"><label>Filter</label><input class="inp" placeholder="Filter by title, giver or type  ( / )" value="${esc(UI.bq)}" data-mbq data-fkey="mbq"></div>
     <label class="opt-chk ar-c"><input type="checkbox" data-mbp ${UI.bp ? "checked" : ""}> Awards blueprints</label></div>`;
   h += `<h3 class="ar-h">${fmtNum(groups.length)} contract${groups.length === 1 ? "" : "s"} <span class="muted">(${fmtNum(list.length)} versions)</span></h3>`;
   h += groups.length ? `<div class="plist">${groups.slice(0, 300).map(groupRow).join("")}</div>${groups.length > 300 ? `<p class="hint">Showing the first 300. Narrow it with the filters.</p>` : ""}` : UIx.empty("∅", "Nothing matches", "Loosen the filters.");
@@ -220,7 +220,7 @@ function viewDetail(){
   const id = UI.id; if (!id) { UI.view = "search"; return viewSearch(); }
   loadDetail(id);
   const m = DET[id];
-  let h = UIx.head("Contract", m?.title || "Mission", `<button class="btn ghost sm" data-nav-go="search">Search</button>${m?.web_url ? `<a class="btn ghost sm" href="${esc(m.web_url)}">Open on the wiki ↗</a>` : ""}`);
+  let h = UIx.head("Missions", m?.title || "Mission", `<button class="btn ghost sm" data-nav-go="search">Search</button>${m?.web_url ? `<a class="btn ghost sm" href="${esc(m.web_url)}">Open on the wiki ↗</a>` : ""}`);
   if (!m || m.loading) return h + UIx.loading("Loading the contract…");
   if (m.error) return h + `<div class="note-box bad">${esc(m.error)} <button class="btn sm ghost" data-mretrydet>Retry</button></div>`;
   const sys = systemsOf(m), rep = (m.reputation_gained || []).filter(r => +r.amount);
@@ -252,8 +252,8 @@ function viewDetail(){
   const req = [];
   if (m.min_standing?.name) req.push(["Minimum standing", `${esc(m.min_standing.name)}${m.min_standing.min_reputation != null ? ` <span class="muted">(${fmtNum(m.min_standing.min_reputation)} rep)</span>` : ""}`]);
   if (m.max_standing?.name) req.push(["Maximum standing", esc(m.max_standing.name)]);
-  if (m.min_crime_stat != null || m.max_crime_stat != null) req.push(["CrimeStat", `${m.min_crime_stat ?? 0} to ${m.max_crime_stat ?? "any"}`]);
-  if (m.max_players_per_instance) req.push(["Players", m.max_players_per_instance > 1 ? "Up to " + m.max_players_per_instance : "Solo"]);
+  if (m.min_crime_stat != null || m.max_crime_stat != null) req.push(["CrimeStat", `${esc(m.min_crime_stat ?? 0)} to ${esc(m.max_crime_stat ?? "any")}`]);
+  if (m.max_players_per_instance) req.push(["Players", m.max_players_per_instance > 1 ? "Up to " + fmtNum(+m.max_players_per_instance) : "Solo"]);
   if (m.available_in_prison) req.push(["Prison", "Can be taken in prison"]);
   if (m.fail_if_became_criminal) req.push(["Fails if", "You become a criminal"]);
   if ((m.prerequisite_groups || []).length || m.has_prerequisites) req.push(["Prerequisites", "Needs earlier contracts (see the wiki)"]);
@@ -266,9 +266,10 @@ function viewDetail(){
   return h;
 }
 function viewAbout(){
-  return UIx.head("Missions", "About") + `<div class="panel"><div class="panel-title">Data source</div>
-    <p class="hint" style="margin-top:0">Contracts come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>, which reads them from the game files every patch: titles, givers, where they're offered, rewards, reputation, cargo and blueprint drop tables. Results are cached on your PC for 12 hours.</p>
-    <button class="btn ghost" data-mreloadall>Reload all missions</button></div>`;
+  return UIx.head("Missions", "Data Source") + `<div class="grid2"><div class="panel"><div class="panel-title">Missions</div>
+    <p class="hint" style="margin-top:0">Contracts come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>, which reads them from the game files every patch: titles, givers, where they're offered, rewards, reputation, cargo and blueprint drop tables.</p>
+    <p class="hint">Downloads are kept for 12 hours. To get fresh data now, use <a href="#" data-feature-go="systems" data-view="settings">Systems › Settings &amp; Files</a> › Clear web cache.</p></div>
+    ${App.byId.factions?.aboutPanel?.() || ""}</div>`;
 }
 
 /* ---------------- open from other features ---------------- */
@@ -321,8 +322,8 @@ App.register({
   /* Factions merged in: the game doesn't report your standing, so they live here as contracts per faction
      (career ladders, what each rank unlocks), with the optional estimated standing from Game.log. */
   nav: () => [["Contracts"], ["search","⌕","Search"], ["browse","☰","Browse", ALL.list ? groupByTitle(ALL.list).length : ""],
-    ["Factions"], ...FX().nav().filter(n => n.length > 1 && n[0] !== "about").map(([k, ic, l, c]) => ["fx:" + k, ic, k === "all" ? "Missions by faction" : l, c]),
-    ["About"], ["about","ⓘ","Data Source"], ["fx:about","ⓘ","Faction data"]],
+    ["Factions"], ...FX().nav().filter(n => n.length > 1 && n[0] !== "about").map(([k, ic, l, c]) => ["fx:" + k, ic, l, c]),
+    ["About"], ["about","ⓘ","Data Source"]],
   current: () => UI.view === "fx" ? "fx:" + FX().current() : UI.view === "detail" && UI.id ? "detail:" + UI.id : UI.view,
   onNav: key => {
     if (key.startsWith("fx:")){ UI.view = "fx"; FX().onNav(key.slice(3)); FX().enter?.(); }

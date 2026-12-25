@@ -6,7 +6,12 @@ package live
 //	{"scopes":   {"<id>": {"name", "key", "ceiling", "desc", "ranks": [{"id", "name", "min", "icon", "perk", "gated", "drift", "driftHours"}]}},
 //	 "factions": [{"id", "guid", "name", "logo", "info", "primary", "scopes", "allied", "hostile", "missions"}],
 //	 "missions": [{"t", "ts", "g", "id", "r": [[factionIdx, scopeId, amount, outcome]]}],
-//	 "contracts": [{"t", "ts", "f", "s", "min", "max", "r", "calc", "loc", "time", "type"}]}
+//	 "contracts": [{"t", "ts", "f", "s", "min", "max", "r", "calc", "loc", "time", "type", "b", "bo", "area", "req", "bp", "items"}],
+//	 "personal":  [{"t", "ts", "area", "time", "bp"}],
+//	 "guilds":    [{"f", "members", "board", "banner"}],
+//	 "bpPools":   [{"name", "items": [[name, weight, AttachDef type]]}],
+//	 "labels":    {"Career", "Notice", "Cluster", "Sector", "PlanetaryBody", "SolarSystem", "BlueprintRewards"},
+//	 "locs":      {"<MissionLocality>": "the planets (or systems) it covers"}}
 //
 // Records read:
 //   - SReputationScopeParams: a career ladder (standingMap → SReputationStandingParams ranks).
@@ -14,7 +19,15 @@ package live
 //   - FactionReputation: name, logo, info from propertiesBB, allied/hostile standings.
 //   - MissionBrokerEntry.missionResultReputationRewards: one list per EMissionResult.
 //   - ContractGenerator → handlers → contracts: career contracts with fixed (LegacyReputation) or worked-out
-//     (CalculatedReputation) rewards, standing gates, locality and time.
+//     (CalculatedReputation) rewards, standing gates, locality and time. 5.0 adds, per handler: the board that offers
+//     it (defaultAvailability.missionBoardAvailability: Career = a guild's Guild Contracts board, Notice = Personal
+//     Contracts, None = mobiGlas; hideInMobiGlas = board only) and its reach (localGeneratorParams.scope: Cluster =
+//     Local, Sector = Regional, PlanetaryBody = Global, SolarSystem = Intra-System, the game's own words); per contract:
+//     reputation prerequisites (ContractPrerequisite_Reputation, e.g. a guild rank), blueprint pools (BlueprintRewards →
+//     BlueprintPoolRecord → CraftingBlueprintRecord → the item) and item rewards.
+//   - Guilds: factions with a guildBanner (the ones with a Guild Contracts board). Members: the factions whose contracts
+//     pay that guild's reputation, plus the other factions in the same contractgenerator/<guild> folder. The board's map
+//     label comes from the GPI_Careerboard_<Guild> entity (Maps_Amenities_CareerBoard_<Guild>).
 //
 // Titles with ~mission(Token|Tag) placeholders are expanded from the contract's own property overrides
 // (StringHash options, Organization string variants by tag); the rest stay as written.
@@ -141,6 +154,7 @@ func (s *Source) Factions() map[string]any {
 	fidx := map[string]int{}
 	fscopes := [][]string{}
 	fprim := []string{}
+	fbanner := map[int]string{}
 	for _, i := range byStruct["FactionReputation"] {
 		v := db.Record(i, 2)
 		info := map[string]any{}
@@ -172,6 +186,9 @@ func (s *Source) Factions() map[string]any {
 		}
 		fid := strings.Replace(recID(db.RecordName(i)), "FactionReputation_", "", 1)
 		fidx[guidOf(i)] = len(factions)
+		if b := strings.ReplaceAll(str(v["guildBanner"]), `\`, "/"); b != "" {
+			fbanner[len(factions)] = b
+		}
 		fscopes = append(fscopes, append([]string{}, c.scopes...))
 		fprim = append(fprim, c.primary)
 		f := map[string]any{"id": fid, "guid": guidOf(i), "name": L(v["displayName"], strings.ReplaceAll(fid, "_", " ")),
@@ -361,15 +378,143 @@ func (s *Source) Factions() map[string]any {
 		}
 		return recID(str(x["_record"]))
 	}
+	// item names (a blueprint's product, an item reward), as the Wikelo builder reads them
+	itemNames := map[string]string{}
+	itemTypes := map[string]string{}
+	itemName := func(ref any) string {
+		g := refG(ref)
+		if g == "" {
+			return ""
+		}
+		if n, ok := itemNames[g]; ok {
+			return n
+		}
+		n := ""
+		if r := s.recRef(ref, 4); r != nil {
+			if ad := compOf(r, "SAttachableComponentParams"); ad != nil {
+				def := m(ad["AttachDef"])
+				n = s.Loc(str(dig(def, "Localization", "Name")))
+				itemTypes[g] = str(def["Type"])
+			}
+			if vc := compOf(r, "VehicleComponentParams"); vc != nil && n == "" {
+				n = s.Loc(str(vc["vehicleName"]))
+			}
+			if strings.Contains(strings.ToLower(n), "placeholder") {
+				n = ""
+			}
+			if n == "" {
+				n = humanName(strings.TrimPrefix(str(r["_record"]), "EntityClassDefinition."))
+			}
+		}
+		n = strings.Join(strings.Fields(n), " ")
+		itemNames[g] = n
+		return n
+	}
+	// blueprint pools: BlueprintPoolRecord → its blueprints (weighted) → the item each one makes
+	var bpPools []map[string]any
+	poolIdx := map[string]int{}
+	poolOf := func(ref any) (int, bool) {
+		g := refG(ref)
+		if g == "" {
+			return 0, false
+		}
+		if i, ok := poolIdx[g]; ok {
+			return i, i >= 0
+		}
+		poolIdx[g] = -1
+		pr := rec(g, 2)
+		if pr == nil {
+			return 0, false
+		}
+		var items [][]any
+		bs, _ := pr["blueprintRewards"].([]any)
+		for _, b := range bs {
+			bm := m(b)
+			br := rec(refG(bm["blueprintRecord"]), 4)
+			ec := dig(br, "blueprint", "processSpecificData", "entityClass")
+			if n := itemName(ec); n != "" {
+				items = append(items, []any{n, numOr0(bm["weight"]), itemTypes[refG(ec)]})
+			}
+		}
+		if len(items) == 0 {
+			return 0, false
+		}
+		poolIdx[g] = len(bpPools)
+		name := L(pr["blueprintPoolDisplayName"], "")
+		if strings.HasPrefix(name, "<=") { // "<= UNINITIALIZED =>": no name in the English text
+			name = ""
+		}
+		bpPools = append(bpPools, map[string]any{"name": name, "items": items})
+		return poolIdx[g], true
+	}
+	completed := func(rm map[string]any) bool { // the result pays out on success (missionResults[0])
+		mrs, _ := rm["missionResults"].([]any)
+		return len(mrs) == 0 || mrs[0] == true
+	}
+	guildOf := map[int]map[int]bool{}       // member faction → guilds whose reputation its contracts pay
+	folderF := map[string]map[int]bool{}    // contractgenerator/<folder> → handler factions in it
+	guildFolder := map[int]map[string]int{} // guild → folders its reputation is paid from
+	// a MissionLocality's name: the planets it covers (their L-points and moons go with them), else its systems
+	locs := map[string]any{}
+	typeName := map[string]string{}
+	locLabel := func(la map[string]any) {
+		id := recID(str(la["_name"]))
+		if _, ok := locs[id]; ok || id == "" {
+			return
+		}
+		r := rec(refG(la), 1)
+		var planets, stars []string
+		ls, _ := r["availableLocations"].([]any)
+		for _, x := range ls {
+			o := rec(refG(x), 1)
+			n := L(o["name"], "")
+			if o == nil || n == "" {
+				continue
+			}
+			tg := refG(o["type"])
+			if _, ok := typeName[tg]; !ok {
+				typeName[tg] = strings.ToLower(L(rec(tg, 0)["name"], ""))
+			}
+			switch t := typeName[tg]; {
+			case strings.Contains(t, "planet"):
+				planets = append(planets, n)
+			case strings.Contains(t, "star"):
+				stars = append(stars, n)
+			}
+		}
+		switch { // a whole system (its star is listed) reads as the system; else the planets
+		case len(stars) > 0:
+			locs[id] = strings.Join(stars, " and ")
+		case len(planets) > 0:
+			locs[id] = strings.Join(planets, ", ")
+		}
+	}
+	var personal []map[string]any
+	seenP := map[string]bool{}
 	var contracts []map[string]any
 	seenC := map[string]bool{}
 	for _, gi := range byStruct["ContractGenerator"] {
 		gv := db.Record(gi, 6)
+		folder := strings.ToLower(db.RecordFile(gi))
+		if _, rest, ok := strings.Cut(folder, "contractgenerator/"); ok {
+			folder = rest
+		}
+		folder, _, _ = strings.Cut(folder, "/")
 		hs, _ := gv["generators"].([]any)
 		for _, hh := range hs {
 			h := m(hh)
 			if h == nil || h["notForRelease"] == true || h["workInProgress"] == true {
 				continue
+			}
+			av := m(h["defaultAvailability"])
+			board := str(av["missionBoardAvailability"])
+			if board == "None" {
+				board = ""
+			}
+			boardOnly := board != "" && av["hideInMobiGlas"] == true
+			area := str(m(h["localGeneratorParams"])["scope"])
+			if area == "None" {
+				area = ""
 			}
 			hf, hsc := refG(h["factionReputation"]), refG(h["reputationScope"])
 			var lst []any
@@ -391,7 +536,7 @@ func (s *Source) Factions() map[string]any {
 				if ct := L(strs["Contractor"], ""); ct != "" {
 					title = strings.ReplaceAll(title, "~mission(Contractor)", ct)
 				}
-				var rw, calc [][]any
+				var rw, calc, bps, items [][]any
 				res, _ := m(c["contractResults"])["contractResults"].([]any)
 				if len(res) == 0 {
 					res, _ = m(tpl["contractResults"])["contractResults"].([]any)
@@ -438,24 +583,27 @@ func (s *Source) Factions() map[string]any {
 						if ok2 && s2 != "" {
 							calc = append(calc, []any{f2, s2})
 						}
+					case "BlueprintRewards":
+						if pi, ok := poolOf(rm["blueprintPool"]); ok && completed(rm) {
+							bps = append(bps, []any{pi, numOr0(rm["chance"])})
+						}
+					case "ContractResult_Item":
+						if n := itemName(rm["entityClass"]); n != "" && completed(rm) {
+							items = append(items, []any{n, numOr0(rm["amount"])})
+						}
 					}
 				}
-				if !okF || sc == "" {
-					switch {
-					case len(rw) > 0:
-						fi, sc, okF = rw[0][0].(int), rw[0][1].(string), true
-					case len(calc) > 0:
-						fi, sc, okF = calc[0][0].(int), calc[0][1].(string), true
-					default:
-						continue
-					}
-				}
-				var loc any
+				var req [][]any
 				pres, _ := c["additionalPrerequisites"].([]any)
 				for _, p := range pres {
-					la := m(m(p)["localityAvailable"])
-					if refG(la) != "" {
-						loc = recID(str(la["_name"]))
+					pm := m(p)
+					if str(pm["_type"]) != "ContractPrerequisite_Reputation" || pm["exclude"] == true {
+						continue
+					}
+					fR, okR := fidx[refG(pm["factionReputation"])]
+					sR := scopeBy[refG(pm["scope"])]
+					if st := rec(refG(pm["minStanding"]), 0); okR && sR != "" && st != nil {
+						req = append(req, []any{fR, sR, L(st["displayName"], str(st["name"])), numOr0(st["minReputation"])})
 					}
 				}
 				cr := m(c["contractResults"])
@@ -466,16 +614,76 @@ func (s *Source) Factions() map[string]any {
 				if t := fnum(cr["timeToComplete"]); t != 0 {
 					tm = cr["timeToComplete"]
 				}
+				if !okF || sc == "" {
+					switch {
+					case len(rw) > 0:
+						fi, sc, okF = rw[0][0].(int), rw[0][1].(string), true
+					case len(calc) > 0:
+						fi, sc, okF = calc[0][0].(int), calc[0][1].(string), true
+					default:
+						if board == "Notice" { // Personal Contracts: no faction, no reputation
+							p := map[string]any{"t": title, "area": area}
+							if tm != nil {
+								p["time"] = tm
+							}
+							if ts := expand(title, props); len(ts) != 1 || ts[0] != title {
+								p["ts"] = ts
+							}
+							if len(bps) > 0 {
+								p["bp"] = bps
+							}
+							kb, _ := json.Marshal([]any{title, area, bps})
+							if !seenP[string(kb)] {
+								seenP[string(kb)] = true
+								personal = append(personal, p)
+							}
+						}
+						continue
+					}
+				}
+				if folderF[folder] == nil {
+					folderF[folder] = map[int]bool{}
+				}
+				folderF[folder][fi] = true
+				for _, r := range rw {
+					if g := r[0].(int); fbanner[g] != "" && g != fi {
+						if guildOf[fi] == nil {
+							guildOf[fi] = map[int]bool{}
+						}
+						guildOf[fi][g] = true
+						if guildFolder[g] == nil {
+							guildFolder[g] = map[string]int{}
+						}
+						guildFolder[g][folder]++
+					}
+				}
+				var loc any
+				for _, p := range pres {
+					la := m(m(p)["localityAvailable"])
+					if refG(la) != "" {
+						loc = recID(str(la["_name"]))
+						locLabel(la)
+					}
+				}
 				var typ any
 				if t := recID(str(m(m(h["contractParams"])["missionTypeOverride"])["_name"])); t != "" {
 					typ = t
 				}
 				item := map[string]any{"t": title, "f": fi, "s": sc, "min": standingID(c["minStanding"]), "max": standingID(c["maxStanding"]),
-					"r": rw, "calc": calc, "loc": loc, "time": tm, "type": typ}
+					"r": rw, "calc": calc, "loc": loc, "time": tm, "type": typ, "req": req, "bp": bps, "items": items}
+				if board != "" {
+					item["b"] = board
+					if boardOnly {
+						item["bo"] = true
+					}
+				}
+				if area != "" {
+					item["area"] = area
+				}
 				if ts := expand(title, props); len(ts) != 1 || ts[0] != title {
 					item["ts"] = ts
 				}
-				kb, _ := json.Marshal([]any{title, fi, sc, item["min"], item["max"], rw, calc, loc})
+				kb, _ := json.Marshal([]any{title, fi, sc, item["min"], item["max"], rw, calc, loc, board, area, req, bps, items})
 				if seenC[string(kb)] {
 					continue
 				}
@@ -528,7 +736,79 @@ func (s *Source) Factions() map[string]any {
 			sc[k] = v
 		}
 	}
-	return map[string]any{"scopes": sc, "factions": factions, "missions": missions, "contracts": contracts}
+	// ---- guilds: members, the board's map label, the banner
+	boardKeys := []string{} // GPI_Careerboard_<Guild> entities
+	for i := range db.Records {
+		if n, ok := strings.CutPrefix(db.RecordName(i), "EntityClassDefinition.GPI_Careerboard_"); ok && !strings.Contains(n, "_") {
+			boardKeys = append(boardKeys, n)
+		}
+	}
+	for fi := range guildOf { // the rest of a guild's folder belongs to it too
+		for f := range folderF {
+			if !folderF[f][fi] {
+				continue
+			}
+			for other := range folderF[f] {
+				if guildOf[other] == nil {
+					guildOf[other] = map[int]bool{}
+				}
+				for g := range guildOf[fi] {
+					if guildFolder[g][f] > 0 {
+						guildOf[other][g] = true
+					}
+				}
+			}
+		}
+	}
+	var guilds []map[string]any
+	for gi := range factions {
+		banner := fbanner[gi]
+		if banner == "" {
+			continue
+		}
+		var mem []int
+		for fi, gs := range guildOf {
+			if gs[gi] {
+				mem = append(mem, fi)
+			}
+		}
+		sort.Slice(mem, func(a, b int) bool { return str(factions[mem[a]]["name"]) < str(factions[mem[b]]["name"]) })
+		g := map[string]any{"f": gi, "members": mem, "banner": banner}
+		if mem == nil {
+			g["members"] = []int{}
+		}
+		best, bn := "", 0
+		for f, n := range guildFolder[gi] {
+			if n > bn || (n == bn && f < best) {
+				best, bn = f, n
+			}
+		}
+		norm := strings.ReplaceAll(best, "_", "")
+		for _, k := range boardKeys {
+			if best != "" && strings.HasPrefix(norm, strings.ToLower(k)) {
+				if t := L("@Maps_Amenities_CareerBoard_"+k, ""); t != "" {
+					g["board"] = t
+				}
+			}
+		}
+		guilds = append(guilds, g)
+	}
+	labels := map[string]any{}
+	for _, kv := range [][]string{{"Career", "MB_CareerBoard"}, {"Notice", "MB_NoticeBoard"}, {"Cluster", "ContractScope_Cluster"},
+		{"Sector", "ContractScope_Sector"}, {"PlanetaryBody", "ContractScope_PlanetaryBody", "ContractScope_PlanetryBody"},
+		{"SolarSystem", "ContractScope_SolarSystem"}, {"BlueprintRewards", "MB_BlueprintRewards"}, {"NoticeMap", "Maps_Amenities_NoticeBoard"}} {
+		for _, k := range kv[1:] {
+			if t := L("@"+k, ""); t != "" {
+				labels[kv[0]] = t
+				break
+			}
+		}
+	}
+	if bpPools == nil {
+		bpPools = []map[string]any{}
+	}
+	return map[string]any{"scopes": sc, "factions": factions, "missions": missions, "contracts": contracts,
+		"personal": orEmpty(personal), "guilds": orEmpty(guilds), "bpPools": bpPools, "labels": labels, "locs": locs}
 }
 
 func numOr0(v any) any {

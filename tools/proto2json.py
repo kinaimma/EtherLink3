@@ -1,8 +1,9 @@
-"""Convert sc_telemetry_v1.proto into a compact JSON schema used by the Go decoder.
+"""Convert CIG's telemetry .proto files (tools/proto/sc/game/telemetry/v1/*.proto, from the Star Citizen SDK) into a compact JSON schema used by the Go decoder.
 Handles proto3 messages, nested messages/enums, optional/repeated fields and reserved lines."""
 import json, re, sys
 SCALARS = {"double","float","int32","int64","uint32","uint64","sint32","sint64","fixed32","fixed64","sfixed32","sfixed64","bool","string","bytes"}
-src = open(sys.argv[1]).read()
+src = "\n".join(open(f).read() for f in sys.argv[1:-1])   # one or more .proto files (CIG's SDK: api.proto + types.proto)
+src = src.replace("sc.game.telemetry.v1.", "")   # fully qualified type names (one package)
 src = re.sub(r"//.*", "", src)
 tokens = re.findall(r"[A-Za-z_][\w.]*|\d+|[{}=;]", src)
 messages, enums = {}, {}
@@ -52,5 +53,5 @@ def resolve(scope, typ):
 for mname, m in messages.items():
     for f in m["fields"].values():
         f["kind"], f["ref"] = resolve(mname, f["type"])
-json.dump({"messages": messages, "enums": enums}, open(sys.argv[2], "w"), separators=(",", ":"))
+json.dump({"messages": messages, "enums": enums}, open(sys.argv[-1], "w"), separators=(",", ":"))
 print(len(messages), "messages,", len(enums), "enums")

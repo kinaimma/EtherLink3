@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -233,5 +234,40 @@ func TestAbandonContract(t *testing.T) {
 	st.apply(`<2026-12-04T03:27:40.775Z> [Notice] <EndMission> Ending mission for player. MissionId[3c10eaad-ee23-46c2-8a04-7fd74cfa7ccb] Player[x] PlayerId[1] CompletionType[Abandon] Reason[Player left] [Team_CoreGameplayFeatures][Missions]`)
 	if st.Contracts[0].State != "Abandoned" {
 		t.Fatalf("abandoned: got %q", st.Contracts[0].State)
+	}
+}
+
+// (12-21 drill) a new game session's log, already longer than where the old one was read to, is read from its start
+// with a fresh state: not from the old offset on top of the old session's state
+func TestNewSessionLogLongerThanOffset(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "Game.log")
+	s1 := "<2026-12-21T05:00:00.000Z> Log started on 12/21/26 05:00:00\n" +
+		"<2026-12-21T05:00:01.000Z> [Notice] <Legacy login response> [CIG-net] User Login Success - Handle[oldpilot] - Time[1] [Team_GameServices][Login]\n"
+	if err := os.WriteFile(p, []byte(s1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := newGameLog()
+	g.override, g.path = p, p
+	g.poll()
+	if g.st.Handle != "oldpilot" {
+		t.Fatalf("session 1: %q", g.st.Handle)
+	}
+	s2 := "<2026-12-21T06:00:00.000Z> Log started on 12/21/26 06:00:00\n" +
+		"<2026-12-21T06:00:01.000Z> [Notice] <Legacy login response> [CIG-net] User Login Success - Handle[newpilot] - Time[2] [Team_GameServices][Login]\n" +
+		strings.Repeat("<2026-12-21T06:00:01.500Z> [Notice] filler\n", 20)
+	if err := os.WriteFile(p, []byte(s2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g.poll()
+	if g.st.Handle != "newpilot" {
+		t.Fatalf("new session read from the old offset: handle %q", g.st.Handle)
+	}
+	// and an ordinary append still just carries on
+	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("<2026-12-21T06:00:02.000Z> [Notice] <Join PU> address[1.2.3.4] port[1] shard[s] locationId[1] [Team_GameServices]\n")
+	f.Close()
+	g.poll()
+	if g.st.Handle != "newpilot" || g.st.Server != "1.2.3.4:1" {
+		t.Fatalf("append: %+v", g.st)
 	}
 }

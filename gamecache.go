@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -72,6 +73,7 @@ func newMeta() *cacheMeta {
 type gameCache struct {
 	root string // …\gamecache
 	cap  int64
+	bg   sync.WaitGroup // background sweeps and trash deletes (tests wait for them before their folder is removed)
 
 	mu       sync.Mutex
 	dir      string // current build folder ("" when there is none)
@@ -84,15 +86,49 @@ type gameCache struct {
 	older    bool   // Interlink Portable: fellBack is an older patch's ships, served until the player builds (useOlderShips)
 	dirty    bool
 	saveT    *time.Timer
+	saveDone chan struct{}            // the record's save in the background (saveLater); closed once written
 	onPut    func(name string, n int) // the cache build's file log
+
+	useMu  sync.Mutex // usage(), counted at most every 15 s (the page polls the status every second during an export)
+	useAt  time.Time
+	useDir string
+	useT   int64
+	useCur int64
+	useB   []map[string]any
 }
 
 func newGameCache(root string) *gameCache { return &gameCache{root: root, cap: gameCacheCap} }
 
-func loadMeta(dir string) *cacheMeta {
-	m := newMeta()
-	if b, err := os.ReadFile(filepath.Join(dir, "meta.json")); err == nil {
-		_ = json.Unmarshal(b, m)
+func loadMeta(dir string) *cacheMeta { m, _ := loadMetaChecked(dir); return m }
+
+// loadMetaChecked: a build folder's record. trusted is false when meta.json was there but couldn't be read or parsed
+// (a damaged disk, a hand edit): then the record from before the last save (meta.json.bak) is used if it parses, or an
+// empty one. Either way the caller must not delete files the record doesn't list (stress test 12-20: a damaged
+// meta.json read as a new cache started a full build and trashed every file).
+func loadMetaChecked(dir string) (m *cacheMeta, trusted bool) {
+	p := filepath.Join(dir, "meta.json")
+	m = newMeta()
+	loaded := false
+	b, err := os.ReadFile(p)
+	switch {
+	case err == nil && json.Unmarshal(b, m) == nil:
+		loaded, trusted = true, true
+	case err == nil: // there, but not a record
+		log.Printf("game cache: %s/meta.json is damaged: using the copy from before its last save (the damaged one is kept as meta.json.broken)", filepath.Base(dir))
+		_ = os.Rename(p, p+".broken") // so the next save doesn't keep it as the .bak
+	case os.IsNotExist(err):
+		trusted = true // no record: a new cache (unless a save was cut short: the .bak below)
+	default:
+		log.Printf("game cache: %s/meta.json can't be read (%v): using the copy from before its last save", filepath.Base(dir), err)
+	}
+	if !loaded {
+		m = newMeta()
+		if bb, berr := os.ReadFile(p + ".bak"); berr == nil {
+			trusted = false // a record older than the files on disk: some of them aren't listed
+			if json.Unmarshal(bb, m) != nil {
+				m = newMeta()
+			}
+		}
 	}
 	if m.Entries == nil {
 		m.Entries = map[string]*cacheEntry{}
@@ -100,15 +136,35 @@ func loadMeta(dir string) *cacheMeta {
 	if m.Sizes == nil {
 		m.Sizes = map[string]int64{}
 	}
+	// only names a cache can hold (an imported or hand-edited meta.json can't point the cache at other files)
+	for n := range m.Sizes {
+		if !cacheNameOK(n) {
+			delete(m.Sizes, n)
+		}
+	}
+	for k, e := range m.Entries {
+		if e == nil {
+			delete(m.Entries, k)
+			continue
+		}
+		keep := e.Files[:0]
+		for _, f := range e.Files {
+			if cacheNameOK(f) {
+				keep = append(keep, f)
+			}
+		}
+		e.Files = keep
+	}
 	if m.Means == nil {
 		m.Means = map[string]float64{}
 	}
-	return m
+	return m, trusted
 }
 
 // open switches to the cache of one install (nil: no game found, so the newest cached build is served
 // read-only, if any) and sweeps.
 func (c *gameCache) open(g *gameInstall) {
+	defer c.usageStale()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.flushLocked()
@@ -124,7 +180,8 @@ func (c *gameCache) open(g *gameInstall) {
 	chDir := filepath.Join(c.root, safeKey(g.Channel))
 	c.dir = filepath.Join(chDir, g.Key)
 	_ = os.MkdirAll(c.dir, 0o755)
-	c.meta = loadMeta(c.dir)
+	var trusted bool
+	c.meta, trusted = loadMetaChecked(c.dir)
 	if len(c.meta.Entries) > 0 && c.meta.Ver == nil { // made before the cache had set versions: start over
 		log.Printf("game cache: made before cache set versions: starting over")
 		c.discard(c.dir) // moved aside at once, deleted in the background (a whole cache can take minutes)
@@ -171,8 +228,13 @@ func (c *gameCache) open(g *gameInstall) {
 	c.sweep(chDir)
 	c.dirty = true
 	c.flushLocked()
-	c.emptyTrash()           // anything an earlier session didn't finish deleting
-	go c.sweepOrphans(c.dir) // files no entry lists (a cleared set's, a crash's): to the trash, a few at a time
+	c.emptyTrash() // anything an earlier session didn't finish deleting
+	if trusted {
+		c.bg.Add(1)
+		go func(d string) { defer c.bg.Done(); c.sweepOrphans(d) }(c.dir) // files no entry lists (a cleared set's, a crash's): to the trash, a few at a time
+	} else {
+		log.Printf("game cache: the record was damaged: unlisted files are kept this time")
+	}
 }
 
 // newestBuild: the most recently used build folder under chDir (or under any channel when chDir is "").
@@ -346,7 +408,7 @@ func (c *gameCache) sweep(chDir string) {
 	bs, _ := os.ReadDir(chDir)
 	for _, b := range bs {
 		p := filepath.Join(chDir, b.Name())
-		if p != c.dir && p != c.prevDir {
+		if p != c.dir && p != c.prevDir && !strings.HasPrefix(b.Name(), ".import-") { // an import unpacking right now
 			c.discard(p)
 		}
 	}
@@ -395,9 +457,37 @@ func (c *gameCache) read(name string) ([]byte, bool) {
 		e.At = time.Now().UnixMilli()
 		c.dirtyLocked()
 	}
+	dir := c.dir
 	c.mu.Unlock()
 	b, err := os.ReadFile(p)
+	if err != nil && os.IsNotExist(err) { // deleted while the app runs: forget it, so it's built and written again
+		c.mu.Lock()
+		same := c.dir == dir // not if the cache moved to another folder meanwhile (Detect, import, clear)
+		c.mu.Unlock()
+		if same {
+			c.forgetFile(name)
+		}
+	}
 	return b, err == nil
+}
+
+// forgetFile: a listed file is gone from disk: unlist it and mark the entries that need it unfinished
+func (c *gameCache) forgetFile(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.meta == nil {
+		return
+	}
+	delete(c.meta.Sizes, name)
+	for _, e := range c.meta.Entries {
+		for _, f := range e.Files {
+			if f == name {
+				e.Done = false
+				break
+			}
+		}
+	}
+	c.dirtyLocked()
 }
 
 // has reports whether a file is cached; owner the entry that lists it.
@@ -441,14 +531,17 @@ func (c *gameCache) put(name string, b []byte) {
 		c.mu.Unlock()
 		return
 	}
-	if _, ok := c.meta.Sizes[name]; ok {
-		c.mu.Unlock()
-		return
-	}
 	p := filepath.Join(c.dir, filepath.FromSlash(name))
+	if _, ok := c.meta.Sizes[name]; ok {
+		if _, err := os.Stat(p); err == nil {
+			c.mu.Unlock()
+			return
+		}
+		delete(c.meta.Sizes, name) // listed but deleted while the app runs (stress test 12-20): write it again
+	}
 	c.mu.Unlock()
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
-	if writeAtomic(p, b) != nil {
+	if writeFileAtomic(p, b, false) != nil {
 		return
 	}
 	c.mu.Lock()
@@ -627,6 +720,9 @@ func (c *gameCache) writable() bool {
 func (c *gameCache) finish(entry string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.meta == nil { // no cache open (none for this build yet, cleared, or mid-import)
+		return
+	}
 	e := c.meta.Entries[entry]
 	if e == nil {
 		return
@@ -649,6 +745,9 @@ func (c *gameCache) finish(entry string) {
 func (c *gameCache) drop(entry, file string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.meta == nil { // no cache open (none for this build yet, cleared, or mid-import)
+		return
+	}
 	e := c.meta.Entries[entry]
 	if e == nil {
 		return
@@ -666,6 +765,9 @@ func (c *gameCache) drop(entry, file string) {
 func (c *gameCache) unfinished() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.meta == nil { // no cache open (none for this build yet, cleared, or mid-import)
+		return nil
+	}
 	var out []string
 	for name, e := range c.meta.Entries {
 		if !e.Done {
@@ -754,22 +856,80 @@ func (c *gameCache) means() map[string]float64 {
 func (c *gameCache) dirtyLocked() {
 	c.dirty = true
 	if c.saveT == nil {
-		c.saveT = time.AfterFunc(3*time.Second, func() {
-			c.mu.Lock()
-			c.saveT = nil
-			c.flushLocked()
-			c.mu.Unlock()
-		})
+		c.saveT = time.AfterFunc(3*time.Second, c.saveLater)
 	}
 }
 
-func (c *gameCache) flushLocked() {
+// saveLater: the record saved a few seconds after a change. While a cache builds the record is ~9 MB and took ~300 ms
+// to encode: under c.mu every read and put waited for it (stress test 12-20). A copy is taken under the lock (quick)
+// and encoded and written outside it, one save at a time.
+func (c *gameCache) saveLater() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.saveT = nil
+	if c.saveDone != nil {
+		select {
+		case <-c.saveDone:
+		default:
+			c.dirtyLocked() // the last one is still writing: again after it
+			return
+		}
+	}
 	if !c.dirty || c.meta == nil || c.dir == "" || c.readOnly {
 		return
 	}
-	if b, err := json.Marshal(c.meta); err == nil && writeAtomic(filepath.Join(c.dir, "meta.json"), b) == nil {
+	snap, dir, done := c.meta.clone(), c.dir, make(chan struct{})
+	c.dirty, c.saveDone = false, done
+	go func() {
+		defer close(done) // never takes c.mu before this: flushLocked waits for it with c.mu held
+		b, err := json.Marshal(snap)
+		if err == nil {
+			err = writeMeta(dir, b, false)
+		}
+		if err != nil {
+			go func() { c.mu.Lock(); c.dirtyLocked(); c.mu.Unlock() }() // try again later
+		}
+	}()
+}
+
+// waitSaveLocked: a save from saveLater still writing is finished (c.mu held), so no older record lands after what
+// follows (a switch of folders, a clear, an import's swap)
+func (c *gameCache) waitSaveLocked() {
+	if c.saveDone != nil {
+		<-c.saveDone
+	}
+}
+
+// flushLocked: the record written now (c.mu held), after any save in progress.
+func (c *gameCache) flushLocked() {
+	c.waitSaveLocked()
+	if !c.dirty || c.meta == nil || c.dir == "" || c.readOnly {
+		return
+	}
+	if b, err := json.Marshal(c.meta); err == nil && writeMeta(c.dir, b, true) == nil {
 		c.dirty = false
 	}
+}
+
+// writeMeta: meta.json, the record before it kept as meta.json.bak (loadMetaChecked falls back on it)
+// sync: flushed to disk before returning (the last save); the saves every 3 s during a build aren't (~9 MB each:
+// regression check 12-20), and a cut-off one falls back on the .bak
+func writeMeta(dir string, b []byte, sync bool) error {
+	p := filepath.Join(dir, "meta.json")
+	_ = os.Rename(p, p+".bak")
+	return writeFileAtomic(p, b, sync)
+}
+
+// clone: a copy that shares nothing the cache changes in place (entries are copied; their Files are only ever replaced)
+func (m *cacheMeta) clone() *cacheMeta {
+	n := *m
+	n.Entries = make(map[string]*cacheEntry, len(m.Entries))
+	for k, e := range m.Entries {
+		ce := *e
+		n.Entries[k] = &ce
+	}
+	n.Sizes, n.Means, n.Built, n.Ver, n.WhySet = maps.Clone(m.Sizes), maps.Clone(m.Means), maps.Clone(m.Built), maps.Clone(m.Ver), maps.Clone(m.WhySet)
+	return &n
 }
 
 func (c *gameCache) flush() {
@@ -778,11 +938,25 @@ func (c *gameCache) flush() {
 	c.mu.Unlock()
 }
 
-// usage: bytes on disk under the whole game cache (every channel and build).
+// usageStale: the next usage() counts again (after a clear, an import or a switch of folders)
+func (c *gameCache) usageStale() {
+	c.useMu.Lock()
+	c.useAt = time.Time{}
+	c.useMu.Unlock()
+}
+
+// usage: bytes on disk under the whole game cache (every channel and build). Walking it is tens of thousands of
+// files: counted at most every 15 s, one count at a time (stress test 12-20: the page polls it every second).
 func (c *gameCache) usage() (total int64, current int64, builds []map[string]any) {
 	c.mu.Lock()
 	cur := c.dir
 	c.mu.Unlock()
+	c.useMu.Lock()
+	defer c.useMu.Unlock()
+	if cur == c.useDir && time.Since(c.useAt) < 15*time.Second {
+		return c.useT, c.useCur, c.useB
+	}
+	defer func() { c.useAt, c.useDir, c.useT, c.useCur, c.useB = time.Now(), cur, total, current, builds }()
 	chs, _ := os.ReadDir(c.root)
 	for _, ch := range chs {
 		if !ch.IsDir() || ch.Name() == trashDir {
@@ -812,8 +986,10 @@ func (c *gameCache) usage() (total int64, current int64, builds []map[string]any
 
 // clear (rule 5) deletes the whole game cache and starts the current build's folder afresh.
 func (c *gameCache) clear() error {
+	defer c.usageStale()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.waitSaveLocked() // a save still writing would put the old record into the fresh folder
 	if c.saveT != nil {
 		c.saveT.Stop()
 		c.saveT = nil
@@ -869,6 +1045,9 @@ var trashBusy bool
 
 // discard: move p into the trash and start the worker. If it can't be moved, it's deleted in place.
 func (c *gameCache) discard(p string) error {
+	if !within(c.root, p) { // only ever inside the cache folder
+		return fmt.Errorf("not discarding %s: outside the game cache", p)
+	}
 	if _, err := os.Stat(p); err != nil {
 		return nil
 	}
@@ -891,7 +1070,9 @@ func (c *gameCache) emptyTrash() {
 	}
 	trashBusy = true
 	trashMu.Unlock()
+	c.bg.Add(1)
 	go func() {
+		defer c.bg.Done()
 		t := filepath.Join(c.root, trashDir)
 		for {
 			es, _ := os.ReadDir(t)

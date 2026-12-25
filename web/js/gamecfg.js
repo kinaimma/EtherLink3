@@ -12,13 +12,14 @@ const S = {cfg: null, loading: false, err: "", defs: null, defErr: "",
   q: "", dev: "kb", cat: "", onlyMine: false, gq: "", grp: ""};
 const rr = () => { if (App.cur?.id === "systems") App.render(); };
 
+/* views call this on every render; after a failure it waits for ⟳ Reload instead of asking again each time */
 async function load(force){
-  if ((S.cfg && !force) || S.loading || !App.desktop) return;
+  if (((S.cfg || S.failed) && !force) || S.loading || !App.desktop) return;
   S.loading = true; S.err = "";
   try {
-    S.cfg = await App.api("/api/gamecfg");
+    S.cfg = await App.api("/api/gamecfg"); S.failed = false;
     parseKeys(); parseAttrs();
-  } catch(e){ S.err = e.message; }
+  } catch(e){ S.err = e.message; S.failed = true; }
   if (!S.defs) try { S.defs = await App.api("/api/gamedata?name=keybinds"); if (!S.defs?.maps) S.defErr = "The keybinding list didn't load."; } catch(e){ S.defErr = e.message; }
   S.loading = false; rr();
 }
@@ -62,7 +63,7 @@ function viewKeys(){
   h += banner();
   if (S.err && !S.dom) return h + `<div class="note-box bad">${esc(S.err)}</div>`;
   if (!S.defs?.maps) return h + (S.defErr ? `<div class="note-box bad">${esc(S.defErr)}</div>` : UIx.loading("Reading the game's actions…"));
-  if (!/\s/.test(String(S.defs.build || ""))) h += `<div class="note-box warn">Showing the built-in 4.10.3 default bindings: your game files couldn't be read. Check Systems → Game folder.</div>`;
+  if (!/\s/.test(String(S.defs.build || ""))) h += `<div class="note-box warn">Showing the built-in ${esc((String(S.defs.build || "").match(/^(\d+\.\d+)\./) || [])[1] || "")} default bindings because your game files couldn't be read. Check the <a href="#" data-feature-go="systems" data-view="folder">game folder</a> in Systems.</div>`;
   MINE = mine();
   const cats = [...new Set(S.defs.maps.map(m => m.c || "Other"))].sort();
   h += `<div class="toolbar"><input class="inp grow" id="searchBox" placeholder="Search actions, e.g. quantum, landing gear, mobiGlas…" value="${esc(S.q)}" data-gcq data-fkey="gcq">
@@ -93,7 +94,7 @@ function viewKeys(){
   }
   if (!shown) h += UIx.empty("⌨", "No actions match", S.onlyMine ? "You haven't changed any bindings for this device yet." : "Try another search or category.");
   const builtIn = !/\s/.test(String(S.defs.build || ""));   // game-built lists carry "<channel> <version>"
-  h += `<p class="hint mt">The game's defaults and labels come from its own <code>defaultProfile.xml</code>${S.defs.build ? ` (${builtIn ? "built-in copy, 4.10.3" : "build " + esc(S.defs.build)})` : ""}. Your changes go into <code>actionmaps.xml</code>, the same file the game's Keybindings menu writes. Close the game before saving: it rewrites that file when it exits.</p>`;
+  h += `<p class="hint mt">The game's defaults and labels come from its own <code>defaultProfile.xml</code>${S.defs.build ? ` (${builtIn ? "built-in copy, " + esc((String(S.defs.build).match(/^(\d+\.\d+)\./) || [])[1] || S.defs.build) : "build " + esc(S.defs.build)})` : ""}. Your changes go into <code>actionmaps.xml</code>, like the game's Keybindings menu. Close the game before saving: it rewrites that file when it quits.</p>`;
   return h;
 }
 
@@ -194,6 +195,7 @@ function viewGame(){
   if (S.loading && !S.cfg) return h + UIx.loading("Reading your game settings…");
   h += banner();
   if (S.cfg?.error) return h + `<div class="note-box bad">${esc(S.cfg.error)}</div>`;
+  if (S.err && !S.cfg) return h + `<div class="note-box bad">${esc(S.err)}</div>`;
   const q = S.gq.trim().toLowerCase();
   if (S.attrs){
     const by = {};
@@ -220,7 +222,7 @@ function banner(){
 }
 function dirtyBar(which){
   const n = which === "keys" ? S.dirty.size : Object.keys(S.attrEdit).filter(k => S.attrs?.find(a => a[0] === k)?.[1] !== S.attrEdit[k]).length + (S.userEdit != null && S.userEdit !== (file("usercfg").text ?? "") ? 1 : 0);
-  return n ? `<div class="toolbar" style="margin:0"><span class="tag warn">${n} unsaved change${n === 1 ? "" : "s"}</span><button class="btn ghost" data-gcdiscard="${which}">Discard</button><button class="btn" data-gcsave="${which}">Save to game</button></div>` : "";
+  return n ? `<div class="toolbar" style="margin:0"><span class="tag warn">${n} unsaved change${n === 1 ? "" : "s"}</span><button class="btn ghost" data-gcdiscard="${which}">Discard</button><button class="btn" data-gcsave="${which}" ${S.saving ? "disabled" : ""}>${S.saving ? "Saving…" : "Save to game"}</button></div>` : "";
 }
 function backups(){
   const b = S.cfg?.backups || [];
@@ -232,7 +234,10 @@ async function save(kind, text){
   const f = file(kind);
   S.cfg = await App.api("/api/gamecfg", {json: {kind, text, mtime: f.mtime || 0}});
 }
+/* one save at a time: a double click used to send a second write that failed the file-changed check */
 async function doSave(which){
+  if (S.saving) return;
+  S.saving = true; rr();
   try {
     if (which === "keys"){ if (!S.dom) return; await save("actionmaps", keysText()); parseKeys(); App.toast("Keybindings saved to the game"); }
     else {
@@ -245,7 +250,7 @@ async function doSave(which){
       parseAttrs(); parseKeys(); App.toast("Game settings saved");
     }
   } catch(e){ App.toast(e.message, true); }
-  rr();
+  finally { S.saving = false; rr(); }
 }
 function onClick(e){
   const t = e.target;

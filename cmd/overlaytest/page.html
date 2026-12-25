@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Ether Link overlay test</title>
+<style>
+:root{--c:#5fe3ff;--c-rgb:95,227,255;--amb:#ffb547;--red:#ff4d5e;--grn:#3ef0a0;--ink:#d9f3ff;--dim:#7f9bb0;--op:.82}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:14px "Segoe UI",system-ui,sans-serif;color:var(--ink);user-select:none}
+/* while the mouse goes to this window: a frame around the screen and a badge */
+#frame{position:fixed;inset:0;border:2px solid rgba(var(--c-rgb),.55);pointer-events:none;display:none}
+body.inter #frame{display:block}
+#badge{position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:5px 14px;font-size:12px;letter-spacing:.2em;text-transform:uppercase;border:1px solid var(--c);
+  background:rgba(4,14,20,.9);color:#fff;display:none}
+body.inter #badge{display:block}
+.p{position:fixed;width:250px;background:rgba(6,18,26,var(--op));border:1px solid rgba(var(--c-rgb),.35);padding:10px 12px 12px;box-shadow:0 0 18px rgba(0,0,0,.35)}
+.p>header{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#bff4ff;margin-bottom:8px}
+body.inter .p>header{cursor:grab}
+.p>header span{margin-left:auto;color:var(--dim);font-size:10px}
+.v{font-size:30px;font-weight:700;color:#fff;line-height:1}.v small{font-size:12px;color:var(--dim);font-weight:400;margin-left:4px}
+.kv{display:flex;justify-content:space-between;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-top:7px}.kv b{color:var(--ink);letter-spacing:.04em}
+.bar{height:6px;margin-top:5px;background:rgba(var(--c-rgb),.12)}.bar i{display:block;height:100%;background:var(--c);width:50%}
+.grn i{background:var(--grn)}
+/* the test's controls */
+#ctl{left:40px;top:120px;width:380px;max-height:calc(100vh - 160px);overflow:auto}
+#ctl p{margin:4px 0 8px;color:var(--dim);font-size:12.5px;line-height:1.4}
+.row{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:3px 0;border-bottom:1px solid rgba(var(--c-rgb),.08)}.row b{font-weight:600;color:#fff}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+button{font:inherit;font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink);background:rgba(var(--c-rgb),.06);border:1px solid rgba(var(--c-rgb),.35);padding:6px 10px;cursor:pointer}
+button:hover{border-color:var(--c);background:rgba(var(--c-rgb),.18)}button.on{border-color:var(--c);background:rgba(var(--c-rgb),.28);color:#fff}
+.lbl{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--c);margin-top:10px}
+ol{margin:6px 0 0 18px;padding:0;font-size:12.5px;line-height:1.5;color:var(--ink)}
+input[type=range]{width:100%;box-sizing:border-box;margin:4px 0}
+.bad{color:var(--red)}
+.q{display:flex;align-items:center;gap:6px;font-size:12.5px;padding:4px 0;border-bottom:1px solid rgba(var(--c-rgb),.08)}.q span{flex:1}
+.q button{padding:3px 8px;font-size:10.5px}.q button.yes.on{border-color:var(--grn);background:rgba(62,240,160,.25)}.q button.no.on{border-color:var(--red);background:rgba(255,77,94,.25)}
+input:not([type=range]),textarea{font:inherit;font-size:13px;color:#fff;background:rgba(0,0,0,.35);border:1px solid rgba(var(--c-rgb),.3);padding:3px 6px}
+textarea{width:100%;box-sizing:border-box;margin-top:8px;resize:vertical}
+.okmsg{align-self:center;font-size:12px;color:var(--grn)}
+</style></head>
+<body>
+<div id="frame"></div><div id="badge">Interactive · Ctrl+Shift+F10 sends the mouse back to the game</div>
+
+<section class="p" id="ctl"><header>Overlay test<span id="meth">—</span></header>
+  <p style="margin-top:0">Only these panels should be visible. Everything around them should show the game or your desktop.</p>
+  <div class="row"><span>Mouse</span><b id="s_ct">—</b></div>
+  <div class="row"><span>Auto-hide</span><b id="s_ah">—</b></div>
+  <div class="row"><span>Star Citizen</span><b id="s_sc">—</b></div>
+  <div class="row"><span>Active window</span><b id="s_fg">—</b></div>
+  <div class="row"><span>Overlay drawing</span><b id="s_fps">—</b></div>
+  <div class="row"><span>WebView2</span><b id="s_wv">—</b></div>
+  <div class="row" id="hkrow" hidden><span>Hotkeys taken</span><b class="bad" id="s_hk"></b></div>
+  <div class="row"><span>Self-check</span><b id="s_chk">—</b></div>
+  <div class="row"><span>Marks</span><b id="s_mk">0</b></div>
+  <div class="row"><span>Hotkeys heard</span><b id="s_hw">none yet</b></div>
+  <div class="lbl">Hotkeys</div>
+  <div class="row"><span>Mouse to overlay / game</span><b>Ctrl+Shift+F10</b></div>
+  <div class="row"><span>Show / hide</span><b>Ctrl+Shift+F11</b></div>
+  <div class="row"><span>Quit</span><b>Ctrl+Shift+F12</b></div>
+  <div class="row"><span>Mark this moment in the log</span><b>Ctrl+Shift+F9</b></div>
+  <div class="lbl">See-through method (restarts the test)</div>
+  <div class="btns" id="methods"><button data-m="a">A</button><button data-m="b">B</button><button data-m="c">C</button><button data-m="d">D</button></div>
+  <p>A: no window surface · B: DWM blur-behind · C: DWM glass frame · D: color key</p>
+  <div class="lbl">Click-through method</div>
+  <div class="btns"><button data-ct="1">1: Layered</button><button data-ct="2">2: Transparent only</button></div>
+  <div class="lbl">Panels</div>
+  <div class="kv"><span>Background</span><b id="opv">82%</b></div><input type="range" id="op" min="0" max="100" value="82">
+  <div class="btns"><button data-do="clickthrough">Mouse to game</button><button data-do="autohide" id="b_ah">Auto-hide</button><button data-do="monitor">Next monitor</button><button data-do="hide">Hide</button><button data-do="check">Self-check</button><button data-do="mark">Mark</button><button data-do="quit">Quit</button></div>
+  <div class="lbl">What you see with this method <span id="qm"></span></div>
+  <div id="qs"></div>
+  <div class="kv"><span>Game FPS, overlay shown</span><input id="f1" inputmode="numeric" size="4"></div>
+  <div class="kv"><span>Game FPS, overlay hidden</span><input id="f2" inputmode="numeric" size="4"></div>
+  <div class="btns"><button id="fpsb">Log the FPS</button></div>
+  <textarea id="nt" rows="2" placeholder="Anything else you noticed"></textarea>
+  <div class="btns"><button id="ntb">Log the note</button><span id="ok" class="okmsg"></span></div>
+  <p>Your answers go straight into overlay-test.log. Send that file when you're done.</p>
+</section>
+
+<section class="p" style="right:40px;top:120px"><header>Personal systems<span>test data</span></header>
+  <div class="v" id="hp">100<small>health</small></div>
+  <div class="kv"><span>Oxygen</span><b id="o2">98%</b></div><div class="bar grn"><i id="o2b"></i></div>
+  <div class="kv"><span>Heart rate</span><b id="hr">74 BPM</b></div></section>
+<section class="p" style="right:40px;top:290px"><header>Velocity<span>test data</span></header>
+  <div class="v" id="spd">0<small>m/s</small></div>
+  <div class="kv"><span>Boost</span><b id="bo">92%</b></div><div class="bar"><i id="bob"></i></div></section>
+<section class="p" style="right:40px;top:430px"><header>Quantum travel<span>test data</span></header>
+  <div class="v" style="font-size:20px">→ ArcCorp</div>
+  <div class="kv"><span>Spool</span><b id="sp">0%</b></div><div class="bar"><i id="spb"></i></div>
+  <div class="kv"><span>Calibration</span><b id="ca">0%</b></div><div class="bar"><i id="cab"></i></div></section>
+<section class="p" style="right:40px;top:600px"><header>Anti-AFK<span>test data</span></header>
+  <div class="kv" style="margin-top:0"><span>Status</span><b>Off</b></div>
+  <div class="kv"><span>Next key press</span><b>—</b></div></section>
+
+<script>
+const $ = id => document.getElementById(id);
+const post = q => fetch("/api/act?" + q, {method: "POST"}).catch(() => {});
+for (const b of document.querySelectorAll("[data-do]")) b.onclick = () => post("do=" + b.dataset.do);
+for (const b of document.querySelectorAll("[data-m]")) b.onclick = () => post("do=method&m=" + b.dataset.m);
+for (const b of document.querySelectorAll("[data-ct]")) b.onclick = () => post("do=ctmethod&n=" + b.dataset.ct);
+// panel background, kept between runs
+const op = $("op"), setOp = v => { document.documentElement.style.setProperty("--op", v / 100); $("opv").textContent = v + "%"; };
+try { const v = localStorage.getItem("op"); if (v != null){ op.value = v; } } catch(e){}
+// 19d: what reaches the slider and the note box, to see why dragging and typing failed in 19c (no key is logged)
+const pev = t => post("do=note&t=" + encodeURIComponent("PAGE " + t));
+let opN = 0, ntK = 0;
+op.onpointerdown = () => { opN = 0; };
+op.onchange = () => pev(`slider: ${opN} changes, now ${op.value}%`);
+op.addEventListener("input", () => opN++);
+$("nt").onfocus = () => { ntK = 0; pev(`note box focused, page focused ${document.hasFocus()}`); };
+$("nt").onkeydown = () => ntK++;
+$("nt").onblur = () => pev(`note box left: ${ntK} keys reached it`);
+window.onfocus = () => pev("page got the keyboard"); window.onblur = () => pev("page lost the keyboard");
+setOp(op.value); op.oninput = () => { setOp(op.value); try { localStorage.setItem("op", op.value); } catch(e){} };
+// your answers, per method (kept between restarts), each one written to the log
+const QS = [["see", "I can see the game everywhere except on the panels"], ["click", "Clicks and mouse look reach the game"],
+  ["alttab", "Alt-Tab away hides it, coming back shows it"], ["drag", "With the mouse on the overlay, I can drag a panel"], ["flicker", "No flicker or black frames"]];
+let curM = "";
+const ans = () => { try { return JSON.parse(localStorage.getItem("ans") || "{}"); } catch(e){ return {}; } };
+function drawQs(){
+  const A = ans()[curM] || {};
+  $("qs").innerHTML = QS.map(([k, t]) => `<div class="q"><span>${t}</span><button class="yes ${A[k] === "yes" ? "on" : ""}" data-q="${k}" data-a="yes">Yes</button><button class="no ${A[k] === "no" ? "on" : ""}" data-q="${k}" data-a="no">No</button></div>`).join("");
+}
+const flash = t => { $("ok").textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => $("ok").textContent = "", 2500); };
+const note = t => post("do=note&t=" + encodeURIComponent(t));
+$("qs").onclick = e => { const b = e.target.closest("[data-q]"); if (!b) return;
+  const all = ans(); (all[curM] ||= {})[b.dataset.q] = b.dataset.a; try { localStorage.setItem("ans", JSON.stringify(all)); } catch(x){}
+  note(`ANSWER ${b.dataset.q}: ${b.dataset.a} (${QS.find(q => q[0] === b.dataset.q)[1]})`); drawQs(); flash("Logged"); };
+$("fpsb").onclick = () => { const a = $("f1").value.trim(), b = $("f2").value.trim(); if (!a && !b) return; note(`FPS shown ${a || "?"}, hidden ${b || "?"}`); flash("Logged"); };
+$("ntb").onclick = () => { const t = $("nt").value.trim(); if (!t) return; note(t); $("nt").value = ""; flash("Logged"); };
+// state from the test
+async function poll(){
+  try {
+    const s = await (await fetch("/api/state")).json();
+    document.body.classList.toggle("inter", !s.clickThrough);
+    $("meth").textContent = "Method " + s.method.toUpperCase() + " · " + s.ctMethod;
+    const m = s.method.toUpperCase() + "/" + s.ctMethod; if (m !== curM){ curM = m; $("qm").textContent = "(" + m + ")"; drawQs(); }
+    $("s_chk").textContent = s.check || "—"; $("s_chk").className = /NOT/.test(s.check || "") ? "bad" : "";
+    $("s_mk").textContent = s.marks || 0;
+    $("s_hw").textContent = Object.entries(s.hotkeyWays || {}).map(([k, n]) => k + " " + n).join(", ") || "none yet";
+    $("s_ct").textContent = s.clickThrough ? "Goes to the game" : "Goes to the overlay";
+    $("s_ah").textContent = s.autoHide ? "On" : "Off"; $("b_ah").classList.toggle("on", s.autoHide);
+    $("s_sc").textContent = s.scRunning ? (s.scFocused ? "Running, active" : "Running, not active") : "Not running";
+    $("s_fg").textContent = s.foreground || "—";
+    $("s_wv").textContent = s.webview || "—";
+    $("hkrow").hidden = !(s.hotkeys && s.hotkeys.length); $("s_hk").textContent = (s.hotkeys || []).join(", ");
+    for (const b of document.querySelectorAll("[data-m]")) b.classList.toggle("on", b.dataset.m === s.method);
+    for (const b of document.querySelectorAll("[data-ct]")) b.classList.toggle("on", +b.dataset.ct === s.ctMethod);
+  } catch(e){}
+  setTimeout(poll, 400);
+}
+poll();
+// moving test data, and how often the overlay draws
+let frames = 0, t0 = performance.now();
+function tick(t){
+  const k = t / 1000;
+  $("hr").textContent = Math.round(74 + 4 * Math.sin(k / 3)) + " BPM";
+  const o2 = 96 + 2 * Math.sin(k / 7); $("o2").textContent = Math.round(o2) + "%"; $("o2b").style.width = o2 + "%";
+  const sp = Math.max(0, 220 + 60 * Math.sin(k / 4)); $("spd").firstChild.nodeValue = Math.round(sp);
+  const bo = 60 + 30 * Math.sin(k / 5); $("bo").textContent = Math.round(bo) + "%"; $("bob").style.width = bo + "%";
+  const q = (k % 12) / 12; $("sp").textContent = Math.round(Math.min(1, q * 1.6) * 100) + "%"; $("spb").style.width = Math.min(1, q * 1.6) * 100 + "%";
+  $("ca").textContent = Math.round(q * 100) + "%"; $("cab").style.width = q * 100 + "%";
+  frames++; if (t - t0 > 1000){ const f = Math.round(frames * 1000 / (t - t0)); $("s_fps").textContent = f + " frames/s"; frames = 0; t0 = t;
+    if (!tick.sent || t - tick.sent > 5000){ tick.sent = t; post("do=fps&n=" + f); } }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+// drag panels by their header while the overlay has the mouse
+for (const p of document.querySelectorAll(".p")){
+  const h = p.querySelector("header");
+  h.onpointerdown = e => {
+    if (!document.body.classList.contains("inter")) return;
+    const r = p.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top; h.setPointerCapture(e.pointerId);
+    let n = 0, done = false; const x0 = e.clientX, y0 = e.clientY;
+    const end = why => ev => { if (done) return; done = true; h.onpointermove = null;
+      pev(`drag: ${n} moves, ended by ${why}, moved ${Math.round(Math.hypot((ev.clientX || x0) - x0, (ev.clientY || y0) - y0))} px, page focused ${document.hasFocus()}`); };
+    h.onpointermove = ev => { n++; p.style.left = (ev.clientX - dx) + "px"; p.style.top = (ev.clientY - dy) + "px"; p.style.right = "auto"; };
+    h.onpointerup = end("letting go"); h.onpointercancel = end("pointercancel"); h.onlostpointercapture = end("lost capture");
+  };
+}
+</script>
+</body></html>

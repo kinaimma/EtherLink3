@@ -1,13 +1,17 @@
 "use strict";
 /* =====================================================================
-   Mining data, Star Citizen Alpha 4.10.3, compiled 2026-11-22 from
-   SCMiner (scminer.rocks: where-to-mine, ore-by-location, signature
-   scanner, mining heads, gadgets, rock crackability).
+   Mining data, compiled 2026-11-22 from SCMiner for 4.10.3 (scminer.rocks:
+   where-to-mine, ore-by-location, signature scanner, mining heads, gadgets,
+   rock crackability). Checked 2026-12-24 against SCMiner's 5.0 site: the 53
+   locations are unchanged, and Nyx I is new.
    Location format: [system, name, type, gravityG, hazard, laser, roc, fps]
    where each ore list is "Ore:% Ore:% …" exactly as SCMiner lists it.
+   Optional extras: env, gear, then ground: [method, biomes, ground type, density, ores],
+   for planets SCMiner lists by ground type (Nyx I). Their flat lists hold each
+   ore's best share on any one ground. Gravity null = not confirmed yet.
    ===================================================================== */
-const MN_VERSION = "4.10.3";
-const MN_DATE = "2026-11-22";
+const MN_VERSION = "5.0";
+const MN_DATE = "2026-12-24";
 const MN_LOCATIONS_RAW = [
  ["Stanton","Aaron Halo","Belt",0,"Vacuum Belt","Beryl:18 Agricium:14 Aslarite:14 Titanium:14 Ice:10 Aluminium:10 Copper:10 Corundum:10 Hephaestanite:10 Iron:10 Silicon:10 Tin:10 Quantainium:2","",""],
  ["Stanton","Aberdeen","Moon",0.38,"Extreme Heat","Aluminium:30 Corundum:30 Agricium:29 Aslarite:29 Titanium:29 Ouratite:10 Beryl:2 Quantainium:2","Feynmaline:64 Glacosite:32 Beradom:4","Aphorite:59 Dolivine:35 Hadanite:6"],
@@ -40,6 +44,18 @@ const MN_LOCATIONS_RAW = [
  ["Stanton","Hurston","Planet",1.00,"Toxic Atmosphere","Aluminium:44 Copper:44 Corundum:44 Tin:44 Agricium:10 Ouratite:10 Beryl:2 Quantainium:2","Beradom:64 Glacosite:32 Feynmaline:4","Aphorite:59 Dolivine:35 Hadanite:6"],
  ["Stanton","Ita","Moon",0.35,"Vacuum Belt","Copper:35 Tin:35 Aluminium:35 Corundum:35 Agricium:29 Aslarite:29 Titanium:29 Beryl:2 Quantainium:2","Glacosite:69 Feynmaline:27 Beradom:4","Aphorite:59 Dolivine:35 Hadanite:6"],
  ["Nyx","Keeger Belt","Belt",0,"Vacuum Belt","Torite:29 Aluminium:21 Corundum:21 Ice:21 Bexalite:18 Borase:18 Gold:18 Lindinium:10 Tungsten:10 Savrilium:2","",""],
+ ["Nyx","Nyx I","Planet",null,"","Tin:83.6 Copper:50.7 Aluminium:49.3 Quartz:49 Hephaestanite:44 Agricium:33.7 Laranite:33.7 Titanium:32.6 Gold:26.6 Bexalite:24.4 Torite:23.1 Savrilium:16.4 Aslarite:100 Beryl:100","Feynmaline:50 Glacosite:50","Dolivine:100 Sadaryx:100 Aphorite:100","","",[
+   ["Ship","Desert, Beach","Arid ground","dense","Copper:50.7 Aluminium:49.3"],
+   ["Ship","Mountains","Granite I","dense","Hephaestanite:44 Torite:23.1 Gold:17.2 Bexalite:15.8"],
+   ["Ship","Prairie","Semi-Arid ground","dense","Agricium:33.7 Laranite:33.7 Titanium:32.6"],
+   ["Ship","Mountains, Alpine","Granite II","medium","Quartz:49 Gold:26.6 Bexalite:24.4"],
+   ["Ship","Forest, Swamp","Balanced ground","sparse","Tin:83.6 Savrilium:16.4"],
+   ["Ship","Alpine","Limestone","sparse","Aslarite:100"],
+   ["Ship","Anywhere","Loose rock","sparse","Beryl:100"],
+   ["ROC","Anywhere","Loose rock","dense","Feynmaline:50 Glacosite:50"],
+   ["FPS","Grass","Tall or short grass","","Dolivine:100"],
+   ["FPS","Pond edges","Stagnant water","","Sadaryx:100"],
+   ["FPS","Anywhere","Loose rock","medium","Aphorite:100"]]],
  ["Stanton","Lyria","Moon",0.34,"Extreme Cold","Copper:35 Iron:35 Tin:35 Laranite:28 Tungsten:28 Beryl:2 Quantainium:2","Beradom:48 Glacosite:48 Feynmaline:4","Aphorite:61 Dolivine:37 Janalite:2"],
  ["Stanton","Magda","Moon",0.32,"Low Gravity","Aluminium:35 Corundum:35 Iron:35 Agricium:14 Aslarite:14 Titanium:14 Beryl:2 Quantainium:2","Glacosite:59 Feynmaline:37 Beradom:4","Aphorite:59 Dolivine:35 Hadanite:6"],
  ["Stanton","MIC-L1","Belt",0,"Vacuum Belt","Torite:11 Aluminium:9 Corundum:9 Hephaestanite:9","",""],

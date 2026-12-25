@@ -403,7 +403,7 @@ func (s *Source) RigScan() []string {
 		}
 	}
 	for _, id := range ids {
-		if _, ok := foldAnims[id]; ok {
+		if _, ok := s.foldSpec(id); ok {
 			continue
 		}
 		walk(id, m(s.Info(id)["loadout"]), true, 0)

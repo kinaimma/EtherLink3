@@ -71,3 +71,46 @@ func TestHashCollision(t *testing.T) {
 		t.Fatal("b/two isn't under its own hash: Find must not invent it")
 	}
 }
+
+// damaged directories come back as errors, not panics or huge buffers (stress test 12-20)
+func TestP4kDamaged(t *testing.T) {
+	le := func(b []byte, o int, v uint32) {
+		b[o], b[o+1], b[o+2], b[o+3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
+	}
+	eocd := func(cdSize, cdOff uint32) []byte {
+		e := make([]byte, 22)
+		le(e, 0, sigEOCD)
+		e[10] = 1
+		le(e, 12, cdSize)
+		le(e, 16, cdOff)
+		return e
+	}
+	cdh := make([]byte, 46)
+	le(cdh, 0, sigCDH)
+	cdh[28], cdh[29] = 0x60, 0xEA // name longer than the directory
+	loc := make([]byte, 20)
+	le(loc, 0, sigLoc64)
+	for name, b := range map[string][]byte{
+		"eocd at end":  {'x', 0x50, 0x4B, 0x05, 0x06},
+		"name overrun": append(cdh, eocd(46, 0)...),
+		"no eocd64":    append(append(make([]byte, 40), loc...), eocd(0, 0xFFFFFFFF)...),
+		"cd past file": eocd(0xC0000000, 0),
+	} {
+		p := filepath.Join(t.TempDir(), "t.p4k")
+		os.WriteFile(p, b, 0o644)
+		if a, err := Open(p); err == nil {
+			a.Close()
+			t.Errorf("%s: opened", name)
+		}
+	}
+	// entries whose sizes reach past the archive
+	a := &Archive{size: 100}
+	for _, e := range []Entry{{CSize: -1}, {CSize: 1 << 40}, {Offset: -5}} {
+		if a.inFile(&e, e.Offset+30) == nil {
+			t.Errorf("entry %+v inside", e)
+		}
+	}
+	if _, err := Decode(&Entry{Method: 100, USize: -1}, nil); err == nil {
+		t.Error("negative size decoded")
+	}
+}

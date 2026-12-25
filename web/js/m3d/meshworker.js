@@ -10,16 +10,24 @@ for (let h = 0; h < 65536; h++){
   H2F[h] = e === 0 ? s * Math.pow(2, -14) * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * Math.pow(2, e - 15) * (1 + f / 1024);
 }
 
+/* a file cut short, of an unknown kind, or with indices past its vertices (a half-written cache file) throws: the
+   viewer treats it as missing instead of drawing garbage or reading past the end (stress test 12-20) */
 async function parse(buf){
+  const bad = () => { throw new Error("damaged mesh file"); };
+  if (buf.byteLength < 36) bad();
   const dv = new DataView(buf), tag = dv.getUint32(0, true), nv = dv.getUint32(4, true), ni = dv.getUint32(8, true);
   const lo = [0, 1, 2].map(i => dv.getFloat32(12 + i * 4, true)), hi = [0, 1, 2].map(i => dv.getFloat32(24 + i * 4, true));
+  const checked = ix => { for (let i = 0; i < ix.length; i++) if (ix[i] >= nv) bad(); return ix; };
   let q, uvh, col = null, idx;
   if (tag === 0x4d334d45){
+    if (buf.byteLength < 48) bad();
     await MeshoptDecoder.ready;
     const flags = dv.getUint32(36, true), vl = dv.getUint32(40, true), il = dv.getUint32(44, true), hasCol = flags & 1, st = hasCol ? 16 : 12;
+    if (48 + vl + il > buf.byteLength) bad();
     const vb = new Uint8Array(nv * st), ix = new Uint32Array(ni);
     if (nv) MeshoptDecoder.decodeVertexBuffer(vb, nv, st, new Uint8Array(buf, 48, vl));
     if (ni) MeshoptDecoder.decodeIndexBuffer(new Uint8Array(ix.buffer), ni, 4, new Uint8Array(buf, 48 + vl, il));
+    checked(ix);
     const v16 = new Int16Array(vb.buffer), u16 = new Uint16Array(vb.buffer), h = st / 2;
     q = new Int16Array(nv * 3); uvh = new Uint16Array(nv * 2); if (hasCol) col = new Uint8Array(nv * 4);
     for (let i = 0; i < nv; i++){
@@ -28,10 +36,12 @@ async function parse(buf){
     }
     idx = nv < 65536 ? Uint16Array.from(ix) : ix;
   } else {
+    if (tag !== 0x44334d45 && tag !== 0x43334d45) bad();
+    if (36 + nv * (tag === 0x43334d45 ? 14 : 10) + ni * (nv < 65536 ? 2 : 4) > buf.byteLength) bad();
     let o = 36; q = new Int16Array(buf.slice(o, o + nv * 6)); o += nv * 6;
     uvh = new Uint16Array(buf.slice(o, o + nv * 4)); o += nv * 4;
     if (tag === 0x43334d45){ col = new Uint8Array(buf.slice(o, o + nv * 4)); o += nv * 4; }
-    idx = nv < 65536 ? new Uint16Array(buf.slice(o, o + ni * 2)) : new Uint32Array(buf.slice(o, o + ni * 4));
+    idx = checked(nv < 65536 ? new Uint16Array(buf.slice(o, o + ni * 2)) : new Uint32Array(buf.slice(o, o + ni * 4)));
   }
   const pos = new Float32Array(nv * 3);
   for (let i = 0; i < nv * 3; i++){ const a = i % 3; pos[i] = (q[i] + 32768) / 65535 * (hi[a] - lo[a]) + lo[a]; }
@@ -79,9 +89,10 @@ self.onmessage = async e => {
     try { const lines = edges(pos, idx, deg); self.postMessage({id, lines}, [lines.buffer]); }
     catch(err){ self.postMessage({id, err: String(err?.message || err)}); }
     return; }
-  const {id, url} = e.data;
+  const {id, url, ms} = e.data;
   try {
-    const r = await fetch(url); if (!r.ok) throw new Error("HTTP " + r.status);
+    // a request that never answers gives up (stress test 12-20: the viewer waited for it forever)
+    const r = await fetch(url, ms && typeof AbortSignal.timeout === "function" ? {signal: AbortSignal.timeout(ms)} : undefined); if (!r.ok) throw new Error("HTTP " + r.status);
     const m = await parse(await r.arrayBuffer());
     self.postMessage({id, ...m}, [m.pos.buffer, m.uv.buffer, m.nrm.buffer, m.idx.buffer, ...(m.col ? [m.col.buffer] : [])]);
   } catch(err){ self.postMessage({id, err: String(err?.message || err)}); }

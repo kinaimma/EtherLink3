@@ -161,6 +161,18 @@ func (s *sigScan) handleCapture(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"dir": rep.dir})
 	case <-time.After(10 * time.Second):
+		// take the request back if the reader never picked it up: left in the 1-slot channel it made every later
+		// capture answer "already being saved" (stress test 12-20)
+		select {
+		case got := <-s.capture:
+			if got != reply {
+				select {
+				case s.capture <- got: // someone else's, picked up in between: put it back
+				default:
+				}
+			}
+		default:
+		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "The game window was not in front."})
 	}
 }

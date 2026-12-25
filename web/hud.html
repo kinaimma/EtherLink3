@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ether Link HUD</title>
+<link rel="stylesheet" href="css/hud.css">
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+  #root{position:fixed;inset:0}
+  /* HUD setup (on the real screen): a backdrop to judge contrast, a grid, guides, the bar and the item toolbar */
+  body.setup #root{pointer-events:auto}
+  body.setup #root .hi{pointer-events:auto;cursor:grab}
+  body.setup #root .hi.drag{cursor:grabbing}
+  #back{position:fixed;inset:0;display:none}
+  body.setup #back.sky{display:block;background:linear-gradient(180deg,#5b8fc9 0%,#9cc3e8 55%,#e6eef5 70%,#2a2f36 71%,#14171c 100%)}
+  body.setup #back.space{display:block;background:radial-gradient(ellipse at 45% 40%,#3a1f55 0%,#120a22 45%,#05060b 100%)}
+  #grid{position:fixed;inset:0;display:none;pointer-events:none;background-image:linear-gradient(rgba(95,227,255,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(95,227,255,.08) 1px,transparent 1px);background-size:40px 40px}
+  body.setup.grid #grid{display:block}
+  .guide{position:fixed;pointer-events:none;background:#ff5fd2;z-index:5}
+  .guide.v{width:1px;top:0;bottom:0}.guide.h{height:1px;left:0;right:0}
+  .coord{position:fixed;z-index:6;font:600 11px/1 "Bahnschrift",sans-serif;letter-spacing:.08em;color:#fff;background:#ff5fd2;padding:3px 6px;pointer-events:none}
+  .ui{font-family:"Bahnschrift","Segoe UI",sans-serif;color:#dff6ff;font-size:13px}
+  #bar{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:none;align-items:stretch;z-index:10;touch-action:none;max-width:calc(100vw - 12px);flex-wrap:wrap;background:linear-gradient(180deg,#0a1a27,#06121c);border:1px solid #1d5578;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+  body.setup #bar{display:flex}
+  #bar>*{display:flex;align-items:center;padding:0 12px;min-height:38px;border-right:1px solid #143a55}
+  #bar b{color:#5fe3ff;letter-spacing:.18em;font-size:12px}
+  #bar .grip{cursor:grab;color:#5fe3ff;font-size:15px;letter-spacing:0;padding:0 8px 0 10px;user-select:none}
+  #bar .grip:active,#bar.moving .grip{cursor:grabbing}
+  #bar .ttl{cursor:grab;user-select:none}
+  #bar .lbl{font-size:10.5px;letter-spacing:.16em;color:#8fb3c6;text-transform:uppercase}
+  #bar button,.tb button{font:inherit;font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:#dff6ff;background:none;border:1px solid transparent;padding:6px 9px;cursor:pointer}
+  #bar button:hover,.tb button:hover{border-color:#1d5578;background:rgba(41,211,255,.08)}
+  #bar button.on,.tb button.on{background:rgba(41,211,255,.18);color:#fff;box-shadow:inset 0 -2px 0 #29d3ff}
+  #bar button.done{background:#29d3ff;color:#031018}
+  #bar .sample{font-size:10.5px;letter-spacing:.12em;color:#ffc56b;text-transform:uppercase}
+  .tb{position:fixed;z-index:11;display:none;align-items:center;gap:2px;padding:4px;background:#07141f;border:1px solid #1d5578;box-shadow:0 8px 28px rgba(0,0,0,.6)}
+  .tb.on{display:flex}
+  .tb .sep{width:1px;align-self:stretch;background:#143a55;margin:0 4px}
+  .tb .n{font-size:11px;color:#8fb3c6;padding:0 6px;font-variant-numeric:tabular-nums}
+  #add{position:fixed;z-index:12;top:60px;left:50%;transform:translateX(-50%);display:none;width:560px;max-height:70vh;overflow:auto;background:#07141f;border:1px solid #1d5578;padding:10px 14px 14px;box-shadow:0 12px 40px rgba(0,0,0,.7)}
+  #add.on{display:block}
+  #add h3{margin:12px 0 6px;font-size:10.5px;letter-spacing:.16em;color:#8fb3c6;text-transform:uppercase;font-weight:600}
+  #add button{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;font:inherit;color:#dff6ff;background:none;border:0;border-bottom:1px solid #102c40;padding:8px 6px;cursor:pointer}
+  #add button:hover{background:rgba(41,211,255,.08)}#add button span{color:#8fb3c6;font-size:12px}
+  #add button[disabled]{opacity:.45;cursor:default}
+  #hint{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:none;z-index:10;font-size:12px;color:#dff6ff;background:rgba(5,13,20,.85);padding:6px 12px;border:1px solid #143a55}
+  body.setup #hint{display:block}
+  /* editing: a blue frame round the screen and a tag in its corner, so it's plain the HUD has the mouse */
+  #frame{position:fixed;inset:0;display:none;border:3px solid #29d3ff;box-shadow:inset 0 0 18px rgba(41,211,255,.35);pointer-events:none;z-index:9}
+  body.setup #frame{display:block}
+  #edit{position:fixed;top:0;left:0;display:none;z-index:9;align-items:center;gap:8px;padding:6px 12px 7px 10px;background:#29d3ff;color:#031018;
+    font:700 11.5px "Bahnschrift",sans-serif;letter-spacing:.16em;pointer-events:none}
+  #edit i{width:8px;height:8px;border-radius:50%;background:#031018;animation:edp 1.2s ease-in-out infinite}
+  #edit span{font-weight:600;letter-spacing:.08em;opacity:.75}
+  @keyframes edp{50%{opacity:.25}}
+  body.setup #edit{display:flex}
+  #err{position:fixed;left:50%;top:40%;transform:translateX(-50%);display:none;z-index:20;background:#2a0a10;border:1px solid #ff4d5e;color:#ffd6db;padding:10px 14px;font:13px "Bahnschrift",sans-serif}
+.vbadge{display:inline-grid;place-items:center;width:13px;height:13px;margin:0 0 0 4px;border-radius:50%;font-size:8.5px;font-weight:700;line-height:1;vertical-align:1px;color:#062026;background:#29d3ff;box-shadow:0 0 6px rgba(41,211,255,.55);font-style:normal}
+</style>
+</head>
+<body>
+<div id="back"></div>
+<div id="grid"></div>
+<div id="root" class="hud-root"></div>
+<div id="frame"></div>
+<div id="edit"><i></i>EDITING HUD <span>· the game doesn't get your clicks</span></div>
+<div id="bar" class="ui">
+  <div class="grip" title="Drag to move this bar. Double-click: back to the top">⠿</div>
+  <div class="ttl"><b>HUD SETUP</b></div>
+  <div><span class="lbl">Behind</span>&nbsp;<button data-back="">Desktop</button><button data-back="sky">Sky</button><button data-back="space">Space</button></div>
+  <div><button data-t="snap">Snap</button><button data-t="grid">Grid</button></div>
+  <div><button data-a="add">+ Add</button><button data-a="undo">Undo</button></div>
+  <div class="sample" id="sample" hidden>Sample data</div>
+  <div style="border-right:0;padding-right:4px"><button class="done" data-a="done">Done</button></div>
+</div>
+<div class="tb ui" id="tb">
+  <button data-l="glass">Glass</button><button data-l="box">Box</button><button data-l="text">Text</button><i class="sep"></i>
+  <button data-s="-1">S−</button><span class="n" id="tbs">100%</span><button data-s="1">S+</button><i class="sep"></i>
+  <button data-o="bad" title="Hide it while everything's fine">Only when bad</button><i class="sep"></i>
+  <button data-x="1" title="Take it off the HUD">✕</button>
+</div>
+<div id="add" class="ui"></div>
+<div id="hint" class="ui">Drag anything. Arrow keys nudge (Shift: 10 px). Esc or Done to finish.</div>
+<div id="err" class="ui"></div>
+<script src="js/hud-core.js"></script>
+<script src="js/hud-page.js"></script>
+</body>
+</html>

@@ -7,6 +7,8 @@ package live
 // tint palette, and its own material when it differs from the ship's (liveries).
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -124,6 +126,7 @@ func (s *Source) Paints(id string) (*ShipFiles, error) {
 	tags := s.paintTags()
 	var out []map[string]any
 	var all []map[string]any
+	dupSeen := map[string]bool{}
 	for _, p := range refs {
 		info, ok := tags[strings.ToLower(p.tag)]
 		if !ok || info[0] == "" || strings.Contains(strings.ToLower(info[0]), "placeholder") {
@@ -142,6 +145,14 @@ func (s *Source) Paints(id string) (*ShipFiles, error) {
 			}
 		}
 		if e["palette"] != nil || e["materials"] != nil {
+			// the same paint under two tags (Cutter Dying Star, Ghoulish Green on 5.0): list it once
+			pj, _ := json.Marshal(e["palette"])
+			mj, _ := json.Marshal(e["materials"])
+			k := str(e["name"]) + "|" + string(pj) + "|" + string(mj)
+			if dupSeen[k] {
+				continue
+			}
+			dupSeen[k] = true
 			out = append(out, e)
 			all = append(all, map[string]any{"palette": e["palette"]}) // its decal stencil texture
 		}
@@ -175,4 +186,64 @@ func (s *Source) Paints(id string) (*ShipFiles, error) {
 	f := &ShipFiles{Doc: gz(j), Textures: texs}
 	s.files[key] = f
 	return f, nil
+}
+
+// PaintAudit (tools): one line per paint that looks wrong from the data alone: "same" (its palette and materials are the
+// stock ones: picking it changes nothing), "dup" (another paint of the ship has exactly the same look), "nopal" (it
+// names a palette the game files don't have), "nomtl" (it names a material that doesn't load).
+func (s *Source) PaintAudit(id string) []string {
+	f, err := s.Paints(id)
+	if err != nil || f == nil {
+		return nil
+	}
+	var ps []map[string]any
+	zr, err := gzip.NewReader(bytes.NewReader(f.Doc))
+	if err != nil || json.NewDecoder(zr).Decode(&ps) != nil {
+		return nil
+	}
+	in := s.Info(id)
+	stock, _ := json.Marshal(in["palette"])
+	var out []string
+	seen := map[string]string{}
+	for _, p := range ps {
+		name := str(p["name"])
+		pj, _ := json.Marshal(p["palette"])
+		mj, _ := json.Marshal(p["materials"])
+		if p["materials"] == nil && string(pj) == string(stock) {
+			out = append(out, "same  "+name)
+		}
+		k := string(pj) + "|" + string(mj)
+		if o, ok := seen[k]; ok {
+			out = append(out, "dup   "+name+" = "+o)
+		} else {
+			seen[k] = name
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.DB.ByName["EntityClassDefinition."+id]
+	r := s.DB.Record(i, 9)
+	cs, _ := r["Components"].([]any)
+	for _, c := range cs {
+		x := m(c)
+		if str(x["_type"]) != "SGeometryResourceParams" {
+			continue
+		}
+		var refs []paintRef
+		subs, _ := m(x["Geometry"])["SubGeometry"].([]any)
+		for _, sg := range subs {
+			g := m(m(sg)["Geometry"])
+			refs = append(refs, paintRef{str(m(sg)["Tags"]), str(m(g["Material"])["path"]), str(m(m(g["Palette"])["RootRecord"])["_name"])})
+		}
+		variants(m(x["Material"]), &refs)
+		for _, p := range refs {
+			if p.pal != "" && s.palette(p.pal) == nil {
+				out = append(out, "nopal "+p.tag+" "+p.pal)
+			}
+			if p.mtl != "" && len(s.L.Load(p.mtl)) == 0 {
+				out = append(out, "nomtl "+p.tag+" "+p.mtl)
+			}
+		}
+	}
+	return out
 }

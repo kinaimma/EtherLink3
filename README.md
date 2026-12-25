@@ -243,7 +243,8 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o S
 ```
 - `web/` holds the UI (embedded in the exe). Each feature is one file: `web/js/f-*.js`. Its data is in `data-*.js`.
 - `afk.go` + `input_windows.go` cover Anti-AFK. `telemetry.go` is the gRPC client and protobuf decoder (schema in
-  `telemetry_schema.json`, regenerate with `python3 tools/proto2json.py tools/sc_telemetry_v1.proto telemetry_schema.json`).
+  `telemetry_schema.json`, regenerate from CIG's official files with
+  `python3 tools/proto2json.py tools/proto/sc/game/telemetry/v1/types.proto tools/proto/sc/game/telemetry/v1/api.proto telemetry_schema.json`).
   `proxy.go` handles the wiki cache and radio stream detection.
 - Party telemetry later: `/api/telemetry/state` already returns the full snapshot a relay would share.
 

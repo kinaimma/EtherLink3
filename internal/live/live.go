@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sccompanion/internal/anim"
 	"strings"
 	"sync"
 
@@ -30,15 +31,17 @@ import (
 var errNoFile = fmt.Errorf("file not in Data.p4k")
 
 type Source struct {
-	A       *p4k.Archive
-	DB      *dcb.DB
-	L       *mtl.Loader
-	Cockpit map[string][][2]string         // ship -> [port, item] pairs drawn in the cockpit (cockpit_sel.json "per")
-	Poses   map[string]map[int][12]float64 // item -> posed node matrices (poses/<item>.json)
-	TexCap  int                            // largest texture side served (0: 512, as the shipped app)
-	NoKeep  bool                           // don't keep encoded textures in memory (the app caches them on disk)
-	intMode bool                           // attach() collecting the inside items for Interior
-	OnRead  func(path string, n int)       // each game file read (the app's cache build log)
+	foldMu   sync.Mutex
+	foldRule map[string]*foldSpec // ships folding by the Body/Deploy rule (nil: doesn't fold), see foldSpec
+	A        *p4k.Archive
+	DB       *dcb.DB
+	L        *mtl.Loader
+	Cockpit  map[string][][2]string         // ship -> [port, item] pairs drawn in the cockpit (cockpit_sel.json "per")
+	Poses    map[string]map[int][12]float64 // item -> posed node matrices (poses/<item>.json)
+	TexCap   int                            // largest texture side served (0: 512, as the shipped app)
+	NoKeep   bool                           // don't keep encoded textures in memory (the app caches them on disk)
+	intMode  bool                           // attach() collecting the inside items for Interior
+	OnRead   func(path string, n int)       // each game file read (the app's cache build log)
 	// Specials: the reviewed openings with a button of their own (openings.json, openings.go)
 	Specials []Special
 	ruleSpec map[string][]Special // specials.go: the rule's, per ship
@@ -70,6 +73,11 @@ type Source struct {
 	ocat      []OutfitEntry                     // the outfit catalog (outfit.go)
 	mtlByBase map[string]string                 // .mtl file name -> archive path (outfit.go)
 	oref      [2]map[string][3]float64          // male / female body bind joints (outfit.go)
+	opose     map[string]map[string]anim.M4     // "<pose>/<m|f>" -> bone name -> posed world (outfit.go, Interlink On foot)
+	holds     map[string]string                 // weapon animation database -> stance tag (gearnames.go)
+	grips     map[string]*[3]float64            // gun class -> its left-hand grip target in gun space (grip.go)
+	oattach   map[string]map[string]any         // mesh key -> attach helper -> world matrix in the built pose (outfit.go)
+	orest     map[string]restInfo               // unposed mesh key -> its model file (outfitpack.go)
 	openLog   map[string][]string               // ship -> what its openings play (testing, openings.go)
 	palLower  map[string]string                 // lower-case palette name -> TintPaletteTree record
 }
@@ -691,7 +699,7 @@ func (s *Source) Ship(id string) ([]byte, error) {
 	if d, ok := s.docs[id]; ok {
 		return d, nil
 	}
-	if _, ok := foldAnims[id]; ok {
+	if _, ok := s.foldSpec(id); ok {
 		s.livePose(id) // the deployed (or flight) pose, from the game's own animation
 	}
 	ship := s.conv(id)

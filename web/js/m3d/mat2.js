@@ -4,36 +4,57 @@
    PaletteTint 1/2/3 takes the tint from the item's palette entry A/B/C; hal G = cavity AO; ddn = normal map.
    Modes: final (lit), albedo (unlit colour), id (flat colour per sub-material), blend (blend map). */
 (() => {
-const cache = {}, keyOf = new WeakMap();
+const cache = new Map(), keyOf = new WeakMap();      // key -> {p (promise of the texture), t (once loaded), at (last asked for)}
 /* dropTex2(t): forget a texture (its cache entry, its GPU copy, its decoded picture): the picture runs draw thousands of
    pieces one after another, and kept they'd fill the memory */
 /* Every viewer owns the textures it asked for (its ctx), from the moment it asks: a picture viewer freeing its own
    leaves any another viewer holds, even one still building the materials they go in (the Shipyard's paint, asked for
    while the paint picture of the same paint was drawn beside it, went back to stock when the picture closed them). */
-const owners = new WeakMap(), owned = new Map();
-const own = (t, ctx) => { if (!t || !ctx) return t; let o = owners.get(t); if (!o) owners.set(t, o = new Set()); o.add(ctx);
+const owners = new WeakMap(), owned = new Map(), closed = new WeakSet();
+// a viewer that has closed claims nothing: a build still finishing after it closed kept it in `owned` for good (stress test 12-20)
+const own = (t, ctx) => { if (!t || !ctx || closed.has(ctx)) return t; let o = owners.get(t); if (!o) owners.set(t, o = new Set()); o.add(ctx);
   let s = owned.get(ctx); if (!s) owned.set(ctx, s = new Set()); s.add(t); return t; };
 /* disownTex2(ctx): a viewer closing gives up its claims (the textures stay cached for the next viewer, as before) */
-window.disownTex2 = ctx => { for (const t of owned.get(ctx) || []) owners.get(t)?.delete(ctx); owned.delete(ctx); };
-window.dropTex2 = (t, ctx) => { if (!t) return; if (ctx){ owners.get(t)?.delete(ctx); owned.get(ctx)?.delete(t); } if (owners.get(t)?.size) return;
-  const k = keyOf.get(t); if (k) delete cache[k]; t.dispose(); try { t.image?.close?.(); } catch(e){} };
+window.disownTex2 = ctx => { closed.add(ctx); for (const t of owned.get(ctx) || []) owners.get(t)?.delete(ctx); owned.delete(ctx); };
+const forget = t => { const k = keyOf.get(t); if (k && cache.get(k)?.t === t) cache.delete(k); t.dispose(); try { t.image?.close?.(); } catch(e){} };
+window.dropTex2 = (t, ctx) => { if (!t) return; if (ctx){ owners.get(t)?.delete(ctx); owned.get(ctx)?.delete(t); } if (owners.get(t)?.size) return; forget(t); };
+/* (stress test 12-20) the cache is bounded: past TEX_CAP pictures the least recently used ones no open viewer holds (and
+   not asked for in the last 10 s: one may be on its way into a material) are closed. A picture that fails to load isn't
+   kept as missing for good: asked again, it's tried again, not before a wait that doubles (30 s … 30 min). */
+const TEX_CAP = 300, miss = new Map();
+function trimTex(){
+  if (cache.size <= TEX_CAP) return;
+  const now = performance.now();
+  for (const e of [...cache.values()]){ if (cache.size <= TEX_CAP * .8) break;
+    if (e.t && !owners.get(e.t)?.size && now - e.at > 10000) forget(e.t); }
+}
 function tex0(THREE, B, file, srgb, repeat){
   if (!file) return Promise.resolve(null);
   const key = file + (srgb ? "|s" : "") + (repeat ? "|r" : "");
+  const hit = cache.get(key);
+  if (hit){ cache.delete(key); cache.set(key, hit); hit.at = performance.now(); return hit.p; }      // most recently used last
+  const f = miss.get(key); if (f && performance.now() < f.until) return Promise.resolve(null);
   const url = window.M3D_TEX ? window.M3D_TEX(file) : `${B}/tex/${file}`;   // the app's viewer serves its own (WebP) copies
-  const done = (t, res) => {
-    keyOf.set(t, key);
+  const e = {p: null, t: null, at: performance.now()};
+  const done = t => {
+    keyOf.set(t, key); e.t = t; miss.delete(key);
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.flipY = false; t.anisotropy = 8;
     if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    res(t);
+    return t;
   };
+  const fail = () => { if (cache.get(key) === e) cache.delete(key);
+    if (miss.size > 4000) miss.clear();
+    const wait = Math.min(1800000, f ? f.wait * 2 : 30000); miss.set(key, {wait, until: performance.now() + wait}); return null; };   // 30 s … 30 min (regression check 12-20)
   /* pictures are decoded off the main thread (ImageBitmap), so a ship's hundreds of textures don't freeze the app (2.4.0 fix);
-     the plain loader stays as the fallback */
-  if (typeof createImageBitmap === "function" && THREE.ImageBitmapLoader)
-    return cache[key] ||= new Promise(res => { const L = new THREE.ImageBitmapLoader(); L.setOptions({imageOrientation: "none", premultiplyAlpha: "none", colorSpaceConversion: "none"});
-      L.load(url, bmp => { const t = new THREE.Texture(bmp); t.needsUpdate = true; done(t, res); }, undefined, () => res(null)); });
-  return cache[key] ||= new Promise(res => new THREE.TextureLoader().load(url, t => done(t, res), undefined, () => res(null)));
+     the plain loader stays as the fallback. A request that never answers gives up after a minute. */
+  if (typeof createImageBitmap === "function")
+    e.p = fetch(url, typeof AbortSignal.timeout === "function" ? {signal: AbortSignal.timeout(60000)} : undefined)
+      .then(r => r.ok ? r.blob() : null)
+      .then(b => b && createImageBitmap(b, {imageOrientation: "none", premultiplyAlpha: "none", colorSpaceConversion: "none"}))
+      .then(bmp => { if (!bmp) return fail(); const t = new THREE.Texture(bmp); t.needsUpdate = true; return done(t); }, fail);
+  else e.p = new Promise(res => new THREE.TextureLoader().load(url, t => res(done(t)), undefined, () => res(fail())));
+  cache.set(key, e); trimTex(); return e.p;
 }
 const v3 = s => (s || "1,1,1").split(",").map(Number);
 const lin = c => c.map(x => Math.pow(x / 255, 2.2));
@@ -277,9 +298,9 @@ const makeMat2Inner = async (it, index, ctx) => {
   const iridS = iridT ? Math.min(1.2, +(m.params.IridescenceStrength ?? 1)) : 0;
   const iridUV = [+(m.params.IridescenceThicknessU ?? 1), +(m.params.IridescenceThicknessV ?? 1)];
   /* %DECALS: the decal sheet (TexSlot9) is an atlas, and each vertex's colour says where on it that point reads
-     (worked out on the Geist ASD set, 2026-12-06): u = (B·256 + G − 0xA000) / 16384, v = (A·256 + R − 0xFC00) / 1024,
-     i.e. B:G and A:R as 16-bit pairs. Each decal's patch of vertices carries a smooth coordinate across it; the rest
-     of the mesh parks in an empty corner of a row (B:G ≈ 0xA015, R ≈ 253). Outside 0..1: no decal. Straight alpha; the
+     (viewer.js decalUV, corrected 2026-12-19): u = (B:G >> 4) − 0xA00, v = (G & 15):R − 0x200, both over 1024; A is the
+     submesh's slot, not a coordinate. Each decal's patch of vertices carries a smooth coordinate across it; the rest
+     of the mesh parks on one spot. Outside 0..1: no decal. Straight alpha; the
      sheet's own colours; surface from DiffuseDecalSpec / DiffuseDecalGloss (0-255). decals=0 turns them off. */
   // (a material that uses its vertex colour for something else, e.g. %WEAR_DIRT_AO_VERTEX on ship parts, keeps no decal)
   const decal = /DECALS/.test(m.gen) && !/VERTEX/.test(m.gen) && +(PAL("decals") ?? 1) ? await tex(THREE, B, png(m, "TexSlot9"), true) : null;
@@ -402,7 +423,7 @@ const makeMat2Inner = async (it, index, ctx) => {
       float sbGloss, sbMetal; vec3 sbSpec;
       vec3 det(sampler2D t, vec2 uv, float n){ float l = dot(texture2D(t, uv).rgb, vec3(0.2126, 0.7152, 0.0722)); return vec3(mix(1.0, clamp(l * n, 0.0, 2.5), detailAmt)); }   // layer detail = light/dark only
       vec3 lay(vec3 c, float metal, sampler2D t, vec2 uv, float n){ return c * mix(det(t, uv, n), vec3(1.0), metal); }   // metals (Diffuse ~0): the diffuse texture doesn't colour the reflection
-      float bl4(vec4 v, vec3 b){ return mix(mix(mix(v.x, v.y, b.r), v.z, b.g), v.w, b.b); }\n`;
+      float bl4(vec4 v, vec3 b){ return mix(mix(mix(v.x, v.w, b.b), v.z, b.g), v.y, b.r); }   // blend map: B over the base, then G, then R on top\n`;
     sh.fragmentShader = decl + sh.fragmentShader.replace("#include <map_fragment>", `
       vec2 uv0 = vMapUv;
       vec3 bl = hasBlend > 0.5 ? texture2D(tBlend, uv0).rgb : vec3(0.0);
@@ -412,9 +433,11 @@ const makeMat2Inner = async (it, index, ctx) => {
       vec3 l2 = mix(lay(cB[1], mB.y, tB2, uv0 * tileB.y, nB.y), lay(cW[1], mW.y, tB2, uv0 * tileB.y, nB.y), w);
       vec3 l3 = mix(lay(cB[2], mB.z, tB3, uv0 * tileB.z, nB.z), lay(cW[2], mW.z, tB3, uv0 * tileB.z, nB.z), w);
       vec3 l4 = mix(lay(cB[3], mB.w, tB4, uv0 * tileB.w, nB.w), lay(cW[3], mW.w, tB4, uv0 * tileB.w, nB.w), w);
-      vec3 col = mix(mix(mix(l1, l2, bl.r), l3, bl.g), l4, bl.b);
-      float sbEm = dot(vec4((1.0 - bl.r) * (1.0 - bl.g) * (1.0 - bl.b), bl.r * (1.0 - bl.g) * (1.0 - bl.b), bl.g * (1.0 - bl.b), bl.b), emL);   // where the glowing layer shows
-      sbSpec = mix(mix(mix(mix(sB[0], sW[0], w), mix(sB[1], sW[1], w), bl.r), mix(sB[2], sW[2], w), bl.g), mix(sB[3], sW[3], w), bl.b);
+      /* layer order (corrected 2026-12-19 on the ADP-mk4 Justified chest canister and Red Alert leg trim, both against
+         KinaImma's in-game pictures): where channels overlap, R (layer 1) wins over G (layer 2) over B (layer 3) */
+      vec3 col = mix(mix(mix(l1, l4, bl.b), l3, bl.g), l2, bl.r);
+      float sbEm = dot(vec4((1.0 - bl.r) * (1.0 - bl.g) * (1.0 - bl.b), bl.r, bl.g * (1.0 - bl.r), bl.b * (1.0 - bl.g) * (1.0 - bl.r)), emL);   // where the glowing layer shows
+      sbSpec = mix(mix(mix(mix(sB[0], sW[0], w), mix(sB[3], sW[3], w), bl.b), mix(sB[2], sW[2], w), bl.g), mix(sB[1], sW[1], w), bl.r);
       vec4 gm = gDef;                                     // layer gloss map (ddna alpha); per-layer default when it has none
       #ifdef SB_G1
       gm.x = texture2D(tG1, uv0 * tileB.x).r;
@@ -446,7 +469,7 @@ const makeMat2Inner = async (it, index, ctx) => {
       if (mode < 0.5) col *= texture2D(tHal, uv0).g;
       if (mode > 1.5 && mode < 2.5) col = bl;
       if (mode > 2.5){                                   // which layer wins: 1 red, 2 green, 3 blue, 4 yellow; brightness = palette slot (0 dark .. 3 bright)
-        vec4 wgt = vec4((1.0 - bl.r) * (1.0 - bl.g) * (1.0 - bl.b), bl.r * (1.0 - bl.g) * (1.0 - bl.b), bl.g * (1.0 - bl.b), bl.b);
+        vec4 wgt = vec4((1.0 - bl.r) * (1.0 - bl.g) * (1.0 - bl.b), bl.r, bl.g * (1.0 - bl.r), bl.b * (1.0 - bl.g) * (1.0 - bl.r));
         col = wgt.x * vec3(1,0,0) + wgt.y * vec3(0,1,0) + wgt.z * vec3(0,0.3,1) + wgt.w * vec3(1,0.9,0);
       }
       diffuseColor.rgb *= col;`);

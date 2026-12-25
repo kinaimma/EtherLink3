@@ -1,0 +1,18 @@
+{
+  "name": "frontiernav",
+  "private": true,
+  "description": "FrontierNav: friends, fleet invites and relay for Ether Link (Cloudflare Worker). Non-commercial.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.0"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
+  }
+}

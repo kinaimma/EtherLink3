@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,62 @@ var Actions = []Action{
 	{"v_invoke_ping", "Combat", false},
 	{"v_self_destruct", "Emergency", true},
 	{"v_eject", "Emergency", false},
+	// 5.0.205's own names for the Interlink switches (set on / off)
+	{"v_power_set_on", "spaceship_power", false},
+	{"v_power_set_off", "spaceship_power", false},
+	{"v_power_set_weapons_on", "spaceship_power", false},
+	{"v_power_set_weapons_off", "spaceship_power", false},
+	{"v_power_set_thrusters_on", "spaceship_power", false},
+	{"v_power_set_thrusters_off", "spaceship_power", false},
+	{"v_power_set_shields_on", "spaceship_power", false},
+	{"v_power_set_shields_off", "spaceship_power", false},
+	{"v_lights_on", "lights_controller", false},
+	{"v_lights_off", "lights_controller", false},
+	{"v_vtol_on", "spaceship_movement", false},
+	{"v_vtol_off", "spaceship_movement", false},
+	{"v_ifcs_vector_decoupling_on", "spaceship_movement", false},
+	{"v_ifcs_vector_decoupling_off", "spaceship_movement", false},
+	{"v_ifcs_gsafe_on", "spaceship_movement", false},
+	{"v_ifcs_gsafe_off", "spaceship_movement", false},
+	{"v_deploy_landing_system", "spaceship_movement", false},
+	{"v_retract_landing_system", "spaceship_movement", false},
+	{"v_open_all_doors", "seat_general", false},
+	{"v_close_all_doors", "seat_general", false},
+	{"v_lock_all_doors", "seat_general", false},
+	{"v_unlock_all_doors", "seat_general", false},
+	// the MFD switches (5.0.205 names)
+	{"v_ifcs_gravity_compensation_on", "spaceship_movement", false},
+	{"v_ifcs_gravity_compensation_off", "spaceship_movement", false},
+	{"v_ifcs_proximity_assist_on", "spaceship_movement", false},
+	{"v_ifcs_proximity_assist_off", "spaceship_movement", false},
+	{"v_ifcs_speed_limiter_on", "spaceship_movement", false},
+	{"v_ifcs_speed_limiter_off", "spaceship_movement", false},
+	{"v_ifcs_stability_on", "spaceship_movement", false},
+	{"v_ifcs_stability_off", "spaceship_movement", false},
+	{"v_ifcs_wind_compensation_on", "spaceship_movement", false},
+	{"v_ifcs_wind_compensation_off", "spaceship_movement", false},
+	{"v_light_amplification_on", "spaceship_hud", false},
+	{"v_light_amplification_off", "spaceship_hud", false},
+	{"v_flight_advanced_hud_on", "spaceship_hud", false},
+	{"v_flight_advanced_hud_off", "spaceship_hud", false},
+	{"v_weapon_gimbals_state_set_locked", "spaceship_weapons", false},
+	{"v_weapon_gimbals_state_set_unlocked", "spaceship_weapons", false},
+	{"v_weapon_pip_fade_on", "spaceship_weapons", false},
+	{"v_weapon_pip_fade_off", "spaceship_weapons", false},
+	{"v_weapon_staggered_fire_on", "spaceship_weapons", false},
+	{"v_weapon_staggered_fire_off", "spaceship_weapons", false},
+	{"v_weapon_pip_prec_line_on", "spaceship_weapons", false},
+	{"v_weapon_pip_prec_line_off", "spaceship_weapons", false},
+	{"v_weapon_pip_set_lead", "spaceship_weapons", false},
+	{"v_weapon_pip_set_lag", "spaceship_weapons", false},
+	{"v_weapon_pip_combination_type_set_single", "spaceship_weapons", false},
+	{"v_weapon_pip_combination_type_set_combined_weapon_group", "spaceship_weapons", false},
+	{"v_set_flight_mode", "seat_general", false},
+	{"v_set_guns_mode", "seat_general", false},
+	{"v_set_quantum_mode", "seat_general", false},
+	{"v_set_scan_mode", "seat_general", false},
+	{"v_set_mining_mode", "seat_general", false},
+	{"v_set_salvage_mode", "seat_general", false},
 }
 
 // Game: the fake game's state.
@@ -72,7 +129,11 @@ type Game struct {
 	gsafe, esp    bool
 	limiter       bool
 	prox, gcomp   bool
-	mode          int // 1 nav, 2 scm
+	stab, wind    bool
+	lamp, ahud    bool
+	wset          [8]bool // WeaponsSettings fields 1..8 (precision lines 3, staggered 4, lag 5, single 6, fading 7, gimbals locked 8)
+	opMode        int     // ActorOperatorMode: 2 flight, 3 guns, 6 scan, 7 mining, 8 quantum, 11 salvage
+	mode          int     // 1 nav, 2 scm
 	spooled       bool
 	quantum       bool
 	recent        []time.Time
@@ -81,6 +142,53 @@ type Game struct {
 	decoys, noise int
 	// the ship (set before Serve): class name as the game sends it (EL3's ship id), name, maker
 	ShipID, ShipName, Maker string
+	// dying (for Interlink's death card): Die() sends ACTOR_DOWNED and ACTOR_DEAD, drops the vehicle and your health,
+	// and writes the ship-destroyed lines to GameLog if set; respawnAfter later you're back on foot (ACTOR_RESPAWN)
+	GameLog      string
+	Handle       string
+	dead         bool
+	deadAt       time.Time
+	respawnAfter time.Duration
+	events       []int
+	Part, Reason string // what Die() writes: the damage part and the reason (default Nose, Collision)
+}
+
+// Die: killed in the seat; back on foot after respawn.
+func (g *Game) Die(respawn time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.dead {
+		return
+	}
+	g.dead, g.deadAt, g.respawnAfter = true, time.Now(), respawn
+	g.events = append(g.events, 6, 4, 2) // downed, leave seat, dead
+	if g.GameLog == "" {
+		return
+	}
+	part, reason := g.Part, g.Reason
+	if part == "" {
+		part = "Nose"
+	}
+	if reason == "" {
+		reason = "Collision"
+	}
+	ts := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	id, me := "1004192648433", "204698785790"
+	cls := g.ShipID
+	lines := ""
+	if reason == "Collision" {
+		lines += "<" + ts + "> [Notice] <FatalCollision> Fatal Collision occured for vehicle " + cls + "_" + id + " [Part: " + part + ", Pos: x: 0, y: 0, z: 0, Zone: test, PlayerPilot: 1] after hitting entity: HangarDoor_XLTop_Rund [Zone: test State: ]. Hit Pos: x: 0\n"
+	}
+	lines += "<" + ts + "> [Notice] <Vehicle Control Flow> CVehicleMovementBase::ClearDriver: Local client node [" + me + "] releasing control token for '" + cls + "_" + id + "' [" + id + "] [Team_CGP4][Vehicle]\n"
+	killer, kid := "HangarDoor_XLTop_Rund", "990913817929"
+	if reason == "Combat" {
+		killer, kid = "ReikoHeika", "738722981529"
+	}
+	lines += "<" + ts + "> [Notice] <Vehicle Destroyed> Vehicle '" + cls + "_" + id + "' [" + id + "] class '" + cls + "' (owner player [" + me + "], driver [0]) destroyed: reason [" + reason + "] level [0] -> [2] flags [4066] killer '" + killer + "' [" + kid + "] authority [0] [Team_CGP4][Vehicle]\n"
+	if f, err := os.OpenFile(g.GameLog, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644); err == nil {
+		f.WriteString(lines)
+		f.Close()
+	}
 }
 
 // SetSeated: false gets out of the seat (no vehicle in the stream, MAP_INACTIVE for actions).
@@ -95,11 +203,13 @@ func (g *Game) Triggered() []string {
 
 func New() *Game {
 	g := &Game{Seated: true, landed: true, gearDown: true, coupled: true, gsafe: true, esp: true, prox: true, gcomp: true, mode: 2,
+		stab: true, wind: true, ahud: true, opMode: 2,
 		decoys: 8, noise: 6, ShipID: "DRAK_Cutlass_Black", ShipName: "Cutlass Black", Maker: "Drake Interplanetary"}
 	for i := range g.power {
 		g.power[i] = true
 	}
-	g.power[2] = false // weapons off while landed
+	g.power[2] = false                // weapons off while landed
+	g.wset[3], g.wset[7] = true, true // staggered fire on, gimbals locked
 	return g
 }
 
@@ -222,7 +332,7 @@ func packed(vals ...float32) pb {
 	return b
 }
 func (b pb) varintField(f int, v uint64) pb { return b.tag(f, 0).varint(v) }
-func avail(on bool) pb                      { return pb(nil).boolean(1, true).boolean(2, on) }
+func avail(on bool) pb                      { return pb(nil).boolean(1, on).boolean(2, on) } // enabled: the pilot's setting
 
 // readTrigger: TriggerGameActionRequest's name and hold_ms.
 func readTrigger(b []byte) (name string, hold uint64) {
@@ -301,7 +411,43 @@ func (g *Game) trigger(msg []byte) []byte {
 		rec += ":" + itoa(hold)
 	}
 	g.triggered = append(g.triggered, rec)
+	on := strings.HasSuffix(name, "_on")
 	switch name {
+	case "v_ifcs_gravity_compensation_on", "v_ifcs_gravity_compensation_off":
+		g.gcomp = on
+	case "v_ifcs_proximity_assist_on", "v_ifcs_proximity_assist_off":
+		g.prox = on
+	case "v_ifcs_speed_limiter_on", "v_ifcs_speed_limiter_off":
+		g.limiter = on
+	case "v_ifcs_stability_on", "v_ifcs_stability_off":
+		g.stab = on
+	case "v_ifcs_wind_compensation_on", "v_ifcs_wind_compensation_off":
+		g.wind = on
+	case "v_light_amplification_on", "v_light_amplification_off":
+		g.lamp = on
+	case "v_flight_advanced_hud_on", "v_flight_advanced_hud_off":
+		g.ahud = on
+	case "v_weapon_gimbals_state_set_locked", "v_weapon_gimbals_state_set_unlocked":
+		g.wset[7] = name == "v_weapon_gimbals_state_set_locked"
+	case "v_weapon_pip_fade_on", "v_weapon_pip_fade_off":
+		g.wset[6] = on
+	case "v_weapon_staggered_fire_on", "v_weapon_staggered_fire_off":
+		g.wset[3] = on
+	case "v_weapon_pip_prec_line_on", "v_weapon_pip_prec_line_off":
+		g.wset[2] = on
+	case "v_weapon_pip_set_lead", "v_weapon_pip_set_lag":
+		g.wset[4] = name == "v_weapon_pip_set_lag"
+	case "v_weapon_pip_combination_type_set_single", "v_weapon_pip_combination_type_set_combined_weapon_group":
+		g.wset[5] = name == "v_weapon_pip_combination_type_set_single"
+	case "v_set_flight_mode":
+		g.opMode = 2
+	case "v_set_guns_mode":
+		g.opMode = 3
+	case "v_set_scan_mode":
+		g.opMode = 6
+	case "v_set_quantum_mode":
+		g.opMode = 8
+	case "v_set_mining_mode", "v_set_salvage_mode": // a fighter has neither: the game takes it and nothing changes
 	case "v_flightready":
 		on := !(g.power[0] && g.spooled)
 		for i := range g.power {
@@ -313,8 +459,38 @@ func (g *Game) trigger(msg []byte) []byte {
 			return reply(stFailed, "can't retract the gear while landed")
 		}
 		g.gearDown, g.gearAt = !g.gearDown, now
-	case "v_vtol_toggle":
+	case "v_vtol_toggle", "v_vtol_on", "v_vtol_off":
 		return reply(stFailed, "this ship has no VTOL")
+	case "v_power_set_on", "v_power_set_off":
+		g.power[0] = name == "v_power_set_on"
+	case "v_power_set_thrusters_on", "v_power_set_thrusters_off":
+		g.power[1] = name == "v_power_set_thrusters_on"
+	case "v_power_set_weapons_on", "v_power_set_weapons_off":
+		g.power[2] = name == "v_power_set_weapons_on"
+	case "v_power_set_shields_on", "v_power_set_shields_off":
+		g.power[7] = name == "v_power_set_shields_on"
+		g.power[8] = g.power[7]
+	case "v_lights_on", "v_lights_off":
+		g.lights = name == "v_lights_on"
+	case "v_ifcs_vector_decoupling_on", "v_ifcs_vector_decoupling_off":
+		g.coupled = name == "v_ifcs_vector_decoupling_off"
+	case "v_ifcs_gsafe_on", "v_ifcs_gsafe_off":
+		g.gsafe = name == "v_ifcs_gsafe_on"
+	case "v_deploy_landing_system", "v_retract_landing_system":
+		down := name == "v_deploy_landing_system"
+		if g.landed && !down {
+			return reply(stFailed, "can't retract the gear while landed")
+		}
+		if g.gearDown != down {
+			g.gearDown, g.gearAt = down, now
+		}
+	case "v_open_all_doors", "v_close_all_doors":
+		if g.doorsLocked {
+			return reply(stFailed, "the doors are locked")
+		}
+		g.doorsOpen = name == "v_open_all_doors"
+	case "v_lock_all_doors", "v_unlock_all_doors":
+		g.doorsLocked = name == "v_lock_all_doors"
 	case "v_ifcs_vector_decoupling_toggle":
 		g.coupled = !g.coupled
 	case "v_ifcs_toggle_gforce_safety":
@@ -412,7 +588,8 @@ func (g *Game) vehicleFrame() []byte {
 	flight := pb(nil).
 		msg(1, pb(nil).boolean(1, g.landed).enum(2, gear)).
 		msg(2, pb(nil).msg(1, avail(g.coupled)).msg(2, avail(g.esp)).msg(3, avail(g.gcomp)).msg(4, avail(g.gsafe)).
-			msg(7, avail(g.limiter)).msg(8, avail(g.prox)).msg(10, avail(true)).msg(11, avail(true))).
+			msg(7, avail(g.limiter)).msg(8, avail(g.prox)).msg(10, avail(g.stab)).msg(11, avail(true)).
+			boolean(12, g.ahud).boolean(13, g.ahud).msg(16, avail(g.wind)).boolean(19, g.lamp)).
 		msg(3, pb(nil).float(1, speed).float(2, .84).float(3, .62).msg(4, pb(nil).float(1, 1.1).float(2, 9)).
 			msg(5, pb(nil).float(2, 0).float(3, 1)).float(6, alt).float(7, radar).float(8, vsi).float(10, heading))
 	var power pb
@@ -441,12 +618,37 @@ func (g *Game) vehicleFrame() []byte {
 		boolean(5, g.lights).msg(6, doors).msg(7, annun).msg(8, flight).msg(9, power).
 		msg(10, shields).float(11, health).
 		msg(12, pb(nil).enum(1, g.mode).boolean(2, g.spooled))
-	if !g.Seated {
-		return nil // on foot: no vehicle
+	if g.dead && time.Since(g.deadAt) > g.respawnAfter {
+		g.dead, g.Seated = false, false
+		g.events = append(g.events, 5) // respawn
 	}
-	wf := pb(nil).str(3, "ALL GUNS").
+	// your health (ActorVitals.health) while alive; the game events, sent once each
+	var top pb
+	if !g.dead {
+		act := pb(nil).msg(1, pb(nil).msg(1, pb(nil).float(1, 100).float(2, 100)))
+		if g.Seated {
+			act = act.msg(2, pb(nil).enum(1, 3).enum(5, g.opMode)) // seated, and the seat's operator mode
+		}
+		top = top.msg(6, act)
+	}
+	if len(g.events) > 0 {
+		var ev pb
+		for _, e := range g.events {
+			ev = ev.msg(1, pb(nil).enum(1, e))
+		}
+		top = top.msg(5, ev)
+		g.events = nil
+	}
+	if !g.Seated || g.dead {
+		return top // on foot (or dead): no vehicle
+	}
+	var ws pb
+	for i, on := range g.wset {
+		ws = ws.boolean(i+1, on)
+	}
+	wf := pb(nil).msg(1, ws).str(3, "ALL GUNS").
 		msg(4, pb(nil).str(1, "Size 3 Repeater").boolean(2, g.power[2]).boolean(3, g.power[2])).
 		msg(4, pb(nil).str(1, "Size 3 Repeater").boolean(2, g.power[2]).boolean(3, g.power[2])).
 		msg(5, pb(nil).enum(1, 1).varintField(2, uint64(g.decoys))).msg(5, pb(nil).enum(1, 2).varintField(2, uint64(g.noise)))
-	return pb(nil).msg(3, pb(nil).msg(2, st)).msg(4, wf)
+	return top.msg(3, pb(nil).msg(2, st)).msg(4, wf)
 }

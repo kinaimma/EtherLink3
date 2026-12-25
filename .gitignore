@@ -9,3 +9,29 @@ interlink-portable-settings.json
 exports/
 credits-art*
 /m3d/
+
+# the overlay test: Microsoft's WebView2 loader is fetched by go run ./cmd/overlaytest/getloader
+cmd/overlaytest/WebView2Loader.dll
+
+# FrontierNav Worker: npm installs, Wrangler state, local dev data
+relay/node_modules/
+relay/.wrangler/
+relay/.dev.vars
+
+# Stream Deck plugin: npm installs and everything npm run build makes (the .streamDeckPlugin goes in dist)
+streamdeck/node_modules/
+streamdeck/build-tools/
+streamdeck/build-test/
+streamdeck/xyz.kinaimma.etherlink.sdPlugin/bin/
+streamdeck/xyz.kinaimma.etherlink.sdPlugin/imgs/
+streamdeck/xyz.kinaimma.etherlink.sdPlugin/profiles/
+streamdeck/xyz.kinaimma.etherlink.sdPlugin/layouts/
+streamdeck/xyz.kinaimma.etherlink.sdPlugin/logs/
+streamdeck/xyz.kinaimma.etherlink.sdPlugin/manifest.json
+streamdeck/xyz.kinaimma.etherlink.sdPlugin/THIRD-PARTY.txt
+
+# the Stream Deck plugin build-3.ps1 puts inside the exe (deckplug.go): built, not kept
+deckplug/*.streamDeckPlugin
+
+# release art (tools/release/build.sh): kept in git so GitHub can build the exes
+!build/art/credits-art.*

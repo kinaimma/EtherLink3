@@ -1,0 +1,23 @@
+{
+  "name": "etherlink-streamdeck",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ether Link's Stream Deck plugin (unofficial; talks only to Ether Link on this PC).",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tools/test.mjs",
+    "preview": "node tools/build.mjs && node tools/preview.mjs",
+    "pack": "node tools/build.mjs && node tools/pack.mjs"
+  },
+  "dependencies": {
+    "@elgato/streamdeck": "3.0.8",
+    "@resvg/resvg-wasm": "2.6.2"
+  },
+  "devDependencies": {
+    "@elgato/cli": "1.10.7",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  }
+}

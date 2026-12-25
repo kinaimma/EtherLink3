@@ -143,6 +143,16 @@ function bpRow(bp){
     <div class="prow-body flush">${open ? detailHtml(bp, d) : ""}</div>
   </div>`;
 }
+/* the 5.0 contracts that can reward it, straight from your game files (Missions › Factions reads them): the wiki's list
+   above can lag a patch behind */
+function gameContracts(bp){
+  const fx = App.byId.factions; if (!fx?.bpContracts || !App.desktop) return "";
+  const name = bp.output?.name || bp.output_name || ""; const list = fx.bpContracts(name);
+  if (list === null){ clearTimeout(B.gcT); B.gcT = setTimeout(rerenderSoon, 2000); return `<div class="lbl" style="margin-top:12px">Contracts in your game files</div><div class="muted"><span class="spin"></span> Reading the contracts…</div>`; }
+  if (!list.length) return "";
+  return `<div class="lbl" style="margin-top:12px">Contracts in your game files <span class="muted">· ${list.length}</span></div>
+    <ul class="mlist">${list.slice(0, 14).map(c => `<li>${esc(c.t)} <span class="m-meta">${c.fn ? `<button class="linkish" data-bpfx="${esc(c.f)}">${esc(c.fn)}</button><i>·</i>` : ""}${esc(c.board)}${c.chance < .995 ? `<i>·</i>${fmtNum(c.chance * 100, c.chance < .1 ? 1 : 0)}%` : ""}</span></li>`).join("")}${list.length > 14 ? `<li class="muted">…and ${list.length - 14} more</li>` : ""}</ul>`;
+}
 function detailHtml(bp, d){
   if (!d || d.loading) return `<div class="muted"><span class="spin"></span> Loading drop sources…</div>`;
   if (d.error) return `<div class="note-box bad">Couldn't load details: ${esc(d.error)} <button class="btn sm ghost" data-retry="${esc(bp.uuid)}">Retry</button></div>`;
@@ -155,10 +165,11 @@ function detailHtml(bp, d){
       ${groups.length ? missionFilter(groups) + groups.map(g => { const ms = g.missions.filter(missionVisible); return ms.length ? `<div style="margin:8px 0 10px"><span class="tag ${/guarant/i.test(g.label) ? "good" : "fav"}">${esc(g.label)}</span>
         <ul class="mlist">${ms.slice(0, 60).map(missionLi).join("")}${ms.length > 60 ? `<li class="muted">…and ${ms.length - 60} more</li>` : ""}</ul></div>` : ""; }).join("") + (UI.msys !== "All" && !groups.some(g => g.missions.some(missionVisible)) ? `<div class="hint">No known missions for this blueprint in ${esc(UI.msys)}${missionsPending(groups) ? " yet (details still loading)" : ""}.</div>` : "")
         : (!d.is_available_by_default ? `<div class="hint">No unlocking missions listed for this patch.</div>` : "")}
+      ${gameContracts(bp)}
     </div>
     <div><div class="lbl">Recipe</div>
-      ${reqs.length ? reqs.map(g => `<div style="margin-bottom:10px"><div style="font-size:13px;color:var(--acc2)">${esc(g.name || "Ingredients")}${g.required_count > 1 ? ` <span class="muted">(pick ${g.required_count})</span>` : ""}</div>
-        <div class="req" style="grid-template-columns:1fr">${(g.children || []).map(c => `<div><span class="q">${esc(ingQty(c))}</span><span>${c.name ? App.matLink(c.name) : "—"}</span>${c.min_quality ? `<span class="ok" style="color:var(--amber)">min Q${c.min_quality}</span>` : ""}</div>`).join("")}</div></div>`).join("")
+      ${reqs.length ? reqs.map(g => `<div style="margin-bottom:10px"><div style="font-size:13px;color:var(--acc2)">${esc(g.name || "Ingredients")}${g.required_count > 1 ? ` <span class="muted">(pick ${fmtNum(+g.required_count)})</span>` : ""}</div>
+        <div class="req" style="grid-template-columns:1fr">${(g.children || []).map(c => `<div><span class="q">${esc(ingQty(c))}</span><span>${c.name ? App.matLink(c.name) : "—"}</span>${c.min_quality ? `<span class="ok" style="color:var(--amber)">min Q${esc(c.min_quality)}</span>` : ""}</div>`).join("")}</div></div>`).join("")
         : `<div class="req" style="grid-template-columns:1fr">${ingList(d).map(i => `<div><span class="q">${esc(ingQty(i))}</span><span>${App.matLink(i.name)}</span></div>`).join("")}</div>`}
       <div class="kv mt"><b>Craft time</b><span>${esc(d.craft_time_label || bp.craft_time_label || "—")}</span>
         ${dis.length ? `<b>Dismantle</b><span>${dis.map(x => `${fmt(x.quantity_scu)} SCU ${esc(x.name)}`).join(", ")}${d.dismantle?.efficiency != null ? ` <span class="muted">(${Math.round(d.dismantle.efficiency * 100)}% efficiency)</span>` : ""}</span>` : ""}
@@ -172,8 +183,8 @@ function viewSearch(){
   if (UI.type !== "All") list = list.filter(b => b.output?.type_label === UI.type);
   if (UI.avail === "Default") list = list.filter(b => b.is_available_by_default);
   if (UI.avail === "Unlock") list = list.filter(b => !b.is_available_by_default);
-  let h = UIx.head("Crafting database · live", "Blueprints", B.meta ? `<span class="muted mono" style="font-size:12px">${fmtNum(B.meta.total)} match${B.meta.total === 1 ? "" : "es"}</span>` : "");
-  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search blueprints by item name: Arrowhead, P4-AR, Pembroke, Helix…" value="${esc(UI.q)}" data-fkey="bpq" data-input="q" autocomplete="off"></div>`;
+  let h = UIx.head("Blueprints", "Search", B.meta ? `<span class="muted mono" style="font-size:12px">${fmtNum(B.meta.total)} match${B.meta.total === 1 ? "" : "es"}</span>` : "");
+  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search blueprints  ( / )" value="${esc(UI.q)}" data-fkey="bpq" data-input="q" autocomplete="off"></div>`;
   if (UI.q.trim().length < 2) return h + startPage();
   if (B.results.length && (types.length > 1)) h += `<div class="toolbar mt"><div class="chips">${["All", ...types].map(t => `<button class="chip ${UI.type === t ? "on" : ""}" data-type="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="chips">${[["All","Any"],["Default","Default"],["Unlock","Needs unlock"]].map(([k,l]) => `<button class="chip ${UI.avail === k ? "on" : ""}" data-avail="${k}">${l}</button>`).join("")}</div></div>`;
   if (B.loading) return h + `<div class="mt">${UIx.loading("Searching the Star Citizen Wiki…")}</div>`;
@@ -197,7 +208,7 @@ function startPage(){
   h += `<div class="panel bp-a"><div class="panel-title">${cfg.recent.length ? "Recent searches" : "Quick search"}</div><div class="chips">${quick.map(r => `<button class="chip" data-q="${esc(r)}">${esc(r)}</button>`).join("")}</div>
     <p class="hint mt">Search any craftable item for its ingredients, minimum material quality, craft time and <b>which missions drop the blueprint</b>. Click ☆ on a blueprint to track it.</p></div>`;
   if (!cfg.tracked.length){
-    h += `<div class="panel bp-b">${UIx.empty("☆", "Nothing tracked yet", "Track blueprints from search and they collect here with a combined shopping list.")}</div>`;
+    h += `<div class="panel bp-b">${UIx.empty("☆", "Nothing tracked yet", "Click ☆ on a blueprint to track it. Tracked blueprints collect here with a combined shopping list.")}</div>`;
     return h + `</div>`;
   }
   const drops = t => { const d = B.detail[t.uuid]; if (!d || d.loading) return `<span class="spin sm"></span>`; if (d.error) return "—";
@@ -210,8 +221,8 @@ function startPage(){
   return h + `</div>`;
 }
 function viewTracked(){
-  let h = UIx.head("Crafting database", "Tracked Blueprints");
-  if (!cfg.tracked.length) return h + UIx.empty("☆", "Nothing tracked yet", "Click ☆ on blueprints in search and they'll collect here with a combined shopping list.", `<p class="mt"><button class="btn primary" data-nav-go="search">Search blueprints</button></p>`);
+  let h = UIx.head("Blueprints", "Tracked");
+  if (!cfg.tracked.length) return h + UIx.empty("☆", "Nothing tracked yet", "Click ☆ on a blueprint to track it. Tracked blueprints collect here with a combined shopping list.", `<p class="mt"><button class="btn primary" data-nav-go="search">Search blueprints</button></p>`);
   const tot = {};
   for (const t of cfg.tracked) for (const i of t.ingredients){ const k = i.name + "|" + i.unit; tot[k] = tot[k] || {name:i.name, unit:i.unit, q:0, by:[]}; tot[k].q += +i.q || 0; tot[k].by.push(t.name); }
   const rows = Object.values(tot).sort((a,b) => a.name.localeCompare(b.name));
@@ -222,9 +233,9 @@ function viewTracked(){
   return h;
 }
 function viewAbout(){
-  return UIx.head("Crafting database", "About") + `<div class="panel"><div class="panel-title">Data source</div>
-    <p class="hint" style="margin-top:0">Live data from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a> (api.star-citizen.wiki), which publishes 4.10.3 game-file data for blueprints, ingredients, minimum quality, dismantle returns and the missions that award each blueprint. Results are cached on your PC for 12 hours, so repeat searches are instant and still work offline.</p>
-    <p class="hint">You suggested SC Craft Lab and sc-craft.tools. Neither offers a public data feed this app can query, so it uses the wiki's open API, which covers the same game data. Data © Star Citizen Wiki contributors. Fan-made, not affiliated with CIG.</p></div>`;
+  return UIx.head("Blueprints", "Data Source") + `<div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Blueprints, ingredients, quality, dismantle returns and the missions that give them come from the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a> (built from the game files each patch). Data © Star Citizen Wiki contributors.</p>
+    <p class="hint">Downloads are kept for 12 hours, so repeat searches are instant and work offline. To get fresh data now, use <a href="#" data-feature-go="systems" data-view="settings">Systems › Settings &amp; Files</a> › Clear web cache.</p></div>`;
 }
 
 /* ---------------- events ---------------- */
@@ -242,6 +253,7 @@ function onClick(e){
   if (t.closest("[data-research]")) return runSearch(1);
   const rt = t.closest("[data-retry]"); if (rt){ delete B.detail[rt.dataset.retry]; return loadDetail(rt.dataset.retry); }
   const fi = t.closest("[data-finditem]"); if (fi){ App.byId.items?.searchFor(fi.dataset.finditem); }
+  const fx = t.closest("[data-bpfx]"); if (fx){ App.byId.factions?.openFaction?.(fx.dataset.bpfx); return; }
 }
 function onInput(e){ if (e.target.dataset.input === "q"){ UI.q = e.target.value; UI.type = "All"; App.queueRender(); search(); } }
 

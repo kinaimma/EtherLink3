@@ -13,9 +13,30 @@ var (
 	errDict    = errors.New("zstd: dictionaries are not supported")
 )
 
-// Decode decompresses every frame in src and appends the result to dst.
-func Decode(dst, src []byte) ([]byte, error) {
+// Decode decompresses every frame in src and appends the result to dst, up to DefaultLimit bytes of output.
+func Decode(dst, src []byte) ([]byte, error) { return DecodeLimit(dst, src, DefaultLimit) }
+
+// DefaultLimit: the most output Decode makes (stress test 12-20: a few bytes of RLE blocks can claim gigabytes).
+const DefaultLimit = 1 << 30
+
+// ErrTooBig: the frames decode to more than the limit.
+var ErrTooBig = errors.New("zstd: output larger than expected")
+
+// blockMax: no block decodes to more than 128 KB (RFC 8878, Block_Maximum_Size).
+const blockMax = 128 << 10
+
+// DecodeLimit is Decode that appends at most limit bytes to dst (more is an error, ErrTooBig). Zero bytes after the
+// last frame are ignored (encrypted p4k entries are padded with them).
+func DecodeLimit(dst, src []byte, limit int) ([]byte, error) {
+	if limit < 0 {
+		limit = 0
+	}
+	end := len(dst) + limit
+	frames := 0
 	for len(src) > 0 {
+		if frames > 0 && allZero(src) {
+			break
+		}
 		if len(src) < 4 {
 			return nil, errCorrupt
 		}
@@ -36,13 +57,23 @@ func Decode(dst, src []byte) ([]byte, error) {
 		}
 		var err error
 		var used int
-		dst, used, err = decodeFrame(dst, src[4:])
+		dst, used, err = decodeFrame(dst, src[4:], end)
 		if err != nil {
 			return nil, err
 		}
 		src = src[4+used:]
+		frames++
 	}
 	return dst, nil
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 type frameState struct {
@@ -50,9 +81,10 @@ type frameState struct {
 	huf        *hufTable
 	ll, of, ml *fseTable
 	start      int // where this frame's output starts in dst (matches may not reach before it)
+	end        int // dst may not grow past this length
 }
 
-func decodeFrame(dst, src []byte) ([]byte, int, error) {
+func decodeFrame(dst, src []byte, end int) ([]byte, int, error) {
 	if len(src) < 1 {
 		return nil, 0, errCorrupt
 	}
@@ -94,12 +126,17 @@ func decodeFrame(dst, src []byte) ([]byte, int, error) {
 		fcs += 256
 	}
 	p += fcsLen
-	if fcsLen > 0 && fcs < 1<<31 && cap(dst)-len(dst) < int(fcs) {
-		nd := make([]byte, len(dst), len(dst)+int(fcs))
+	if fcsLen > 0 && fcs > uint64(end-len(dst)) {
+		return nil, 0, ErrTooBig
+	}
+	// room for the declared size, up to 256 MB (a few bytes can declare a gigabyte; past this, append grows dst as the
+	// output really arrives). Not tied to the input size: flat textures really do compress over 1000:1.
+	if want := min(int(fcs), 256<<20); fcsLen > 0 && cap(dst)-len(dst) < want {
+		nd := make([]byte, len(dst), len(dst)+want)
 		copy(nd, dst)
 		dst = nd
 	}
-	st := &frameState{reps: [3]int{1, 4, 8}, start: len(dst)}
+	st := &frameState{reps: [3]int{1, 4, 8}, start: len(dst), end: end}
 	for {
 		if p+3 > len(src) {
 			return nil, 0, errCorrupt
@@ -109,6 +146,12 @@ func decodeFrame(dst, src []byte) ([]byte, int, error) {
 		last := h&1 != 0
 		btype := (h >> 1) & 3
 		size := h >> 3
+		if size > blockMax {
+			return nil, 0, errCorrupt
+		}
+		if btype < 2 && len(dst)+size > end {
+			return nil, 0, ErrTooBig
+		}
 		switch btype {
 		case 0: // raw
 			if p+size > len(src) {
@@ -145,7 +188,7 @@ func decodeFrame(dst, src []byte) ([]byte, int, error) {
 	if checksum {
 		p += 4
 	}
-	if p > len(src) {
+	if p > len(src) || fcsLen > 0 && uint64(len(dst)-st.start) != fcs {
 		return nil, 0, errCorrupt
 	}
 	return dst, p, nil
@@ -503,6 +546,12 @@ func (st *frameState) block(dst, b []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// a block's output: at most blockMax, and never past the frame's end (stress test 12-20: sequences can repeat
+	// long matches many times over)
+	bend := min(len(dst)+blockMax, st.end)
+	if len(lits) > bend-len(dst) {
+		return nil, ErrTooBig
+	}
 	b = b[n:]
 	if len(b) < 1 {
 		return nil, errCorrupt
@@ -613,6 +662,9 @@ func (st *frameState) block(dst, b []byte) ([]byte, error) {
 		if lp+llen > len(lits) {
 			return nil, errCorrupt
 		}
+		if len(dst)+llen+mlen > bend {
+			return nil, ErrTooBig
+		}
 		dst = append(dst, lits[lp:lp+llen]...)
 		lp += llen
 		from := len(dst) - off
@@ -637,6 +689,9 @@ func (st *frameState) block(dst, b []byte) ([]byte, error) {
 	}
 	if r.pos != 0 {
 		return nil, errCorrupt
+	}
+	if len(dst)+len(lits)-lp > bend {
+		return nil, ErrTooBig
 	}
 	return append(dst, lits[lp:]...), nil
 }

@@ -118,8 +118,8 @@ function legendOf(P){
 
 /* ---------- views ---------- */
 function view(){
-  if (!App.desktop) return UIx.head("Cargo", "Cargo planner") + UIx.empty("▦", "Needs the desktop app", "Cargo grids and ship models come from SCEtherLink.exe.");
-  let h = UIx.head("Cargo", "Cargo planner", `<button class="btn ghost sm" data-cg="help">How it works</button>`);
+  if (!App.desktop) return UIx.head("Cargo Planner", "Cargo planner") + UIx.empty("▦", "Needs the desktop app", "Cargo grids and ship models come from SCEtherLink.exe.");
+  let h = UIx.head("Cargo Planner", "Cargo planner", `<button class="btn ghost sm" data-cg="help">How it works</button>`);
   // Ether Link 3: the grids come from the game files; while the cache build hasn't made them yet, wait for it
   if (!GameCache.ready("cargo")){ M.err = null; M.data = null; GameCache.follow("cargo", here); return h + GameCache.lockHTML("cargo"); }
   load();
@@ -134,7 +134,7 @@ function view(){
   if (window.ShipCards){
     const scu = new Map(ships.map(x => [x.id, x.scu]));
     h += ShipCards.picker("cargo", {cur: S.id, curName: S.name, allow: new Map(ships.map(x => [x.id, x.name])), note: id => `<b>${fmtNum(scu.get(id))}</b> SCU of grids`,
-      onPick: id => { cfg.ship = id; UI.focus = []; persist(); }, placeholder: "Search a ship with cargo grids: name, maker or role…  ( / )"});
+      onPick: id => { cfg.ship = id; UI.focus = []; persist(); }, placeholder: "Search ships with cargo grids  ( / )"});
     if (ShipCards.isOpen("cargo")) return h;
   }
   h += `<div class="cg-bar panel">
@@ -148,7 +148,7 @@ function view(){
   h += gameLogPanel();
   h += `<div class="cg-wrap"><div class="cg-left">${cfg.contracts.map((c, ci) => contractH(c, ci, P, colOf)).join("")}</div>
     <div class="cg-right">
-      <div class="panel cg-3d"><div class="cg-3dhead"><div class="lbl">Ship view</div><div class="chips">${[["to", "Drop-off"], ["from", "Pick-up"], ["row", "Cargo"]].map(([k, l]) => `<button class="chip ${cfg.color === k ? "on" : ""}" data-cgcol="${k}">${l}</button>`).join("")}</div>
+      <div class="panel cg-3d"><div class="cg-3dhead"><div class="lbl">Ship view ${UIx.help("Colors the boxes by drop-off, pick-up or cargo.")}</div><div class="chips">${[["to", "Drop-off"], ["from", "Pick-up"], ["row", "Cargo"]].map(([k, l]) => `<button class="chip ${cfg.color === k ? "on" : ""}" data-cgcol="${k}">${l}</button>`).join("")}</div>
         <div class="sp"></div>${["34", "top", "side", "rear"].map(v => `<button class="btn ghost xs" data-cgcam="${v}">${{"34": "3D", top: "Top", side: "Side", rear: "Aft"}[v]}</button>`).join("")}</div>
         <div class="cg-stage" id="cgStage"><span class="of-3dbusy ${M.viewer && M.viewerFor === S.id ? "" : "on"}"><span class="spin"></span></span><div class="cg-tip" id="cgTip"></div></div>
         <div class="cg-legend">${legend.length ? legend.map(e => `<button class="cg-leg ${UI.focus.includes(e.k) ? "on" : ""}" data-cgleg="${esc(e.k)}"><i style="background:${e.color}"></i>${esc(e.label)} <b>${fmtNum(e.scu)}</b></button>`).join("") : `<span class="muted">Add a delivery to see it packed.</span>`}</div>
@@ -197,10 +197,15 @@ function places(){
 }
 function gameLogPanel(){
   const st = M.gl?.state || M.gl || {}, list = (st.contracts || []).filter(c => (c.cargo || []).length && /accepted/i.test(c.state));
-  if (!list.length) return `<div class="panel cg-gl muted"><b>From the game:</b> accept a hauling contract and its deliveries show up here (read from Game.log while the app runs).</div>`;
+  if (!list.length) return `<div class="panel cg-gl muted">Hauling contracts you accept in game show up here. ${UIx.help("Read from the game's Game.log while Ether Link runs. Add to plan fills in a contract. Add the pick-up yourself, because the log doesn't include it.")}</div>`;
   return `<div class="panel cg-gl"><div class="lbl">Accepted hauling contracts · from Game.log</div>${list.map(c => { const added = cfg.contracts.some(x => x.mission === c.id);
     return `<div class="cg-glrow"><b>${esc(c.title || "Hauling contract")}</b><span class="muted">${c.cargo.map(g => `${fmtNum(g.scu - g.done)} SCU ${esc(g.commodity)} → ${esc(g.dest)}`).join(" · ")}</span><div class="sp"></div>
       <button class="btn xs ${added ? "ghost" : ""}" data-cggl="${esc(c.id)}" ${added ? "disabled" : ""}>${added ? "In the plan" : "+ Add to plan"}</button></div>`; }).join("")}</div>`;
+}
+function viewAbout(){
+  return UIx.head("Cargo Planner", "Data Source") + `<div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Each ship's cargo grids, their size and the biggest box each one takes come from your game files. Hauling contracts are read from the game's Game.log while Ether Link runs.</p>
+    <p class="hint">Inspired by the Star Citizen Cargo Visualizer (<a href="https://sc-cargovisualizer.space">sc-cargovisualizer.space</a>).</p></div>`;
 }
 function helpH(){
   return `<div class="modal-back" data-cg="helpclose"><div class="panel cg-help" onclick="event.stopPropagation()"><div class="panel-title">How the cargo planner works</div>
@@ -312,8 +317,8 @@ App.register({
   id: "cargo", name: "Cargo Planner", tagline: "Hauling loads", icon: "▦", theme: "cargo", rgb: "255,138,61",
   desc: "Pack your hauling contracts into your ship's real cargo grids and see the load in 3D, stop by stop.",
   ui: UI, init,
-  nav: () => [["Hauling"], ["plan", "▦", "Cargo planner"]],
-  render: () => { if (App.desktop && !glTimer) pollLog(); return view(); },
+  nav: () => [["Hauling"], ["plan", "▦", "Cargo planner"], ["About"], ["about", "ⓘ", "Data Source"]],
+  render: () => { if (UI.view === "about"){ drop(); return viewAbout(); } if (App.desktop && !glTimer) pollLog(); return view(); },
   leave: () => { drop(); clearInterval(glTimer); glTimer = null; },
   onClick, onInput, onChange,
   focusSearch: () => window.ShipCards ? ShipCards.open("cargo") : document.querySelector("[data-cgship]")?.focus(),

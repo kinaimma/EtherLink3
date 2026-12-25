@@ -56,17 +56,19 @@ func (e *El) Path(tags ...string) []*El {
 
 // Descend: every element below with this tag, document order (findall(".//tag")).
 func (e *El) Descend(tag string) []*El {
+	// an explicit stack, not recursion: a deeply nested text file must not exhaust the goroutine stack
 	var out []*El
-	var walk func(*El)
-	walk = func(x *El) {
-		for _, k := range x.Kids {
-			if k.Tag == tag {
-				out = append(out, k)
-			}
-			walk(k)
+	stack := []*El{e}
+	for len(stack) > 0 {
+		x := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if x != e && x.Tag == tag {
+			out = append(out, x)
+		}
+		for i := len(x.Kids) - 1; i >= 0; i-- {
+			stack = append(stack, x.Kids[i])
 		}
 	}
-	walk(e)
 	return out
 }
 
@@ -82,9 +84,21 @@ func Parse(b []byte) (*El, error) {
 	if !bytes.HasPrefix(b, []byte("CryXmlB\x00")) {
 		return parseText(b)
 	}
+	if len(b) < 44 {
+		return nil, errors.New("mtl: truncated CryXmlB")
+	}
 	u := func(o int) int { return int(int32(binary.LittleEndian.Uint32(b[o:]))) }
 	nnode, nattr, nchild, nstr := u(16), u(24), u(32), u(40)
+	// the tables must fit before anything is sized from their counts (stress test 12-20)
+	for _, c := range []int{nnode, nattr, nchild, nstr} {
+		if c < 0 || c > len(b) {
+			return nil, errors.New("mtl: truncated CryXmlB")
+		}
+	}
 	p := 44
+	if p+nnode*28+nchild*4+nattr*8+nstr > len(b) {
+		return nil, errors.New("mtl: truncated CryXmlB")
+	}
 	type node struct{ tag, na, nc, fa, fc int }
 	nodes := make([]node, nnode)
 	for i := range nodes {
@@ -102,16 +116,22 @@ func Parse(b []byte) (*El, error) {
 		attrs[i] = [2]int{u(p + i*8), u(p + i*8 + 4)}
 	}
 	p += nattr * 8
-	if p+nstr > len(b) {
-		return nil, errors.New("mtl: truncated CryXmlB")
-	}
 	sd := b[p : p+nstr]
 	s := func(o int) string {
+		if o < 0 || o >= len(sd) {
+			return ""
+		}
 		e := bytes.IndexByte(sd[o:], 0)
+		if e < 0 {
+			e = len(sd) - o
+		}
 		return string(sd[o : o+e])
 	}
 	els := make([]*El, nnode)
 	for i, n := range nodes {
+		if n.fa < 0 || n.fa > nattr-n.na {
+			return nil, errors.New("mtl: CryXmlB attributes out of range")
+		}
 		el := &El{Tag: s(n.tag), Attr: map[string]string{}}
 		for k := 0; k < n.na; k++ {
 			a := attrs[n.fa+k]
@@ -123,9 +143,20 @@ func Parse(b []byte) (*El, error) {
 		}
 		els[i] = el
 	}
+	// each node has one parent and the root none, so what hangs below the root is a tree: a child list naming an
+	// ancestor or a shared child would make Descend loop or repeat itself (stress test 12-20)
+	parented := make([]bool, nnode)
 	for i, n := range nodes {
+		if n.nc > 0 && (n.fc < 0 || n.fc > nchild-n.nc) {
+			return nil, errors.New("mtl: CryXmlB children out of range")
+		}
 		for k := 0; k < n.nc; k++ {
-			els[i].Kids = append(els[i].Kids, els[kids[n.fc+k]])
+			c := kids[n.fc+k]
+			if c <= 0 || c >= nnode || parented[c] {
+				return nil, errors.New("mtl: bad CryXmlB child")
+			}
+			parented[c] = true
+			els[i].Kids = append(els[i].Kids, els[c])
 		}
 	}
 	if len(els) == 0 {
@@ -161,7 +192,9 @@ func parseText(b []byte) (*El, error) {
 			}
 			stack = append(stack, el)
 		case xml.EndElement:
-			stack = stack[:len(stack)-1]
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
 		}
 	}
 	if root == nil {
@@ -220,8 +253,14 @@ func (l *Loader) layer(p string) map[string]any {
 		}
 	}
 	t := map[string]string{}
+	in := map[*El]bool{} // inside one of the Textures elements (findall(".//Textures/Texture"))
+	for _, ts := range m.Descend("Textures") {
+		for _, k := range ts.Kids {
+			in[k] = true
+		}
+	}
 	for _, tt := range m.Descend("Texture") {
-		if tt != nil && contains(m.Descend("Textures"), tt) {
+		if tt != nil && in[tt] {
 			t[tt.S("Map")] = tt.S("File")
 		}
 	}
@@ -242,18 +281,6 @@ func (l *Loader) layer(p string) map[string]any {
 	return map[string]any{"diff": l.tex(t["TexSlot1"]), "ddna": l.tex(ddna),
 		"Diffuse": m.Get("Diffuse"), "Specular": m.Get("Specular"), "Shininess": m.Get("Shininess"),
 		"TintMode": get("TintMode"), "WearSpecularColor": get("WearSpecularColor"), "WearGlossiness": get("WearGlossiness")}
-}
-
-// contains: is tt inside one of the Textures elements (findall(".//Textures/Texture"))
-func contains(ts []*El, tt *El) bool {
-	for _, t := range ts {
-		for _, k := range t.Kids {
-			if k == tt {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (l *Loader) material(el *El) map[string]any {

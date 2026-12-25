@@ -21,14 +21,24 @@ function init(){
 function load(){
   if (M.data || M.loading || M.err) return;
   M.loading = true;
-  fetch(m3url("item/starmap.json.gz")).then(r => { if (!r.ok) throw new Error("The star map is read from your game files: set the game folder in Systems → Game folder."); return r.json(); })
-    .then(d => { M.data = d; }).catch(e => { M.err = e.message; }).finally(() => { M.loading = false; if (here()) App.render(); });
+  fetch(m3url("item/starmap.json.gz")).then(r => { if (!r.ok) throw new Error("nogame"); return r.json(); })
+    .then(d => { M.data = d; applySites(); }).catch(e => { M.err = e.message; }).finally(() => { M.loading = false; if (here()) App.render(); });
   if (App.desktop) (function lootList(){ App.api("/api/loot/near?list=1").then(d => {
     if (d?.building){ setTimeout(lootList, 15000); return; }   // the loot index is being built from the game files
     const bodies = new Set((d.bodies || []).map(b => String(b.body || "").toLowerCase())), names = new Set((d.names || []).map(n => String(n.name || "").toLowerCase()));
     M.loot = {bodies, names, raw: d}; M.eng?.setLoot(M.loot); if (here()) App.render();
   }).catch(() => {}); })();
 }
+/* Nyx I (5.0): settlements are places; the smaller named sites (camps, security posts, outlaw caches…) come as a
+   compact list and join the places, after them, when "Small sites" is on (indexes of the others never change) */
+function applySites(){
+  for (const [sys] of SYS){ const d = M.data?.[sys]; if (!d) continue;
+    d.base ||= d.places;
+    const add = cfg.sites && d.sites ? d.sites.map(x => { const b = d.bodies.find(y => y.id === x.body), la = x.lat * Math.PI / 180, lo = x.lon * Math.PI / 180, r = b?.r || 0;
+      return {...x, type: "Site", pos: b ? [b.pos[0] + r * Math.cos(la) * Math.cos(lo), b.pos[1] + r * Math.cos(la) * Math.sin(lo), b.pos[2] + r * Math.sin(la)] : [0, 0, 0], desc: ""}; }) : [];
+    d.places = add.length ? d.base.concat(add) : d.base; }
+}
+const hasSites = () => !!S()?.sites?.length;
 const sysKey = () => isSys(UI.view) ? UI.view : (cfg.sys && isSys(cfg.sys) ? cfg.sys : "stanton");
 const S = () => M.data?.[sysKey()];
 function objOf(sel, sys = sysKey()){
@@ -39,8 +49,12 @@ function objOf(sel, sys = sysKey()){
 }
 const bodyName = (id, sys = sysKey()) => M.data?.[sys]?.bodies.find(b => b.id === id)?.name || "";
 const TYPE_LABEL = {Planet: "Planet", Moon: "Moon", Star: "Star", LandingZone: "City", Manmade: "Station", Manmade_VisibleOnInteraction: "Rest stop", Outpost: "Outpost",
-  Outpost_InvalidQT: "Outpost", Asteroid_ValidQT: "Asteroid base", NavPoint: "Nav point", Anomaly: "Anomaly", PointOfInterest: "Point of interest", JumpPoint: "Jump point"};
-const typeLabel = o => /gateway$/i.test(o.name || "") ? "Jump gate station" : TYPE_LABEL[o.type] || o.type || "Place";
+  Outpost_InvalidQT: "Outpost", Asteroid_ValidQT: "Asteroid base", NavPoint: "Nav point", Anomaly: "Anomaly", PointOfInterest: "Point of interest", JumpPoint: "Jump point",
+  Settlement: "Settlement", Site: "Site"};
+const SITE_KIND = {habitation: "Habitation", outlaw_supplycache: "Outlaw cache", supplycache: "Supply cache", securitypost: "Security post", surveyance: "Survey site",
+  science: "Research site", research: "Research site", construction: "Construction site", extraction: "Extraction site", compound: "Compound", agriculture: "Farm",
+  logistics: "Logistics site", moisture: "Moisture farm", campsite: "Camp", cave: "Cave", communications: "Comms site", medical: "Medical site", data_centre: "Data center", power: "Power site"};
+const typeLabel = o => /gateway$/i.test(o.name || "") ? "Jump gate station" : o.type === "Site" ? SITE_KIND[o.kind] || "Site" : TYPE_LABEL[o.type] || o.type || "Place";
 const favKey = (sys, o) => sys + "|" + o.name;
 const fmtKm = km => km == null ? "—" : km >= 1e6 ? fmtNum(km / 1e6, km >= 1e7 ? 1 : 2) + " Gm" : km >= 1e3 ? fmtNum(km / 1e3, km >= 1e4 ? 0 : 1) + " Mm" : fmtNum(km, 0) + " km";
 function hasLoot(o){
@@ -72,15 +86,16 @@ function card(){
   const fav = cfg.fav.includes(favKey(sys, o)), visited = cfg.visited.includes(favKey(sys, o));
   const loot = hasLoot(o);
   const dest = o.kind === "place" && /gateway$/i.test(o.name) ? (o.name.match(/^(\w+)/) || [])[1]?.toLowerCase() : null;
-  const kids = o.kind === "body" ? (S().places.filter(p => p.body === o.id).length) : 0;
+  const kids = o.kind === "body" ? (S().places.filter(p => p.body === o.id && p.type !== "Site").length) : 0;
+  const nSites = o.kind === "body" ? (S().sites || []).filter(p => p.body === o.id).length : 0;
   const moons = o.kind === "body" ? S().bodies.filter(b => b.parent === o.id) : [];
   let h = `<div class="sm-card"><div class="sm-ctype">${esc(typeLabel(o))}${parent ? ` · ${esc(parent)}` : ""}</div>
     <button class="sm-x" data-smclose title="Close">✕</button>
-    <h3>${esc(o.name)}<button class="sm-star ${fav ? "on" : ""}" data-smfav title="${fav ? "Remove from favourites" : "Add to favourites"}">${fav ? "★" : "☆"}</button></h3>
+    <h3>${esc(o.name)}<button class="sm-star ${fav ? "on" : ""}" data-smfav title="${fav ? "Remove from favorites" : "Add to favorites"}">${fav ? "★" : "☆"}</button></h3>
     <div class="tags">${o.r ? `<span class="tag">${fmtKm(o.r)} radius</span>` : ""}${o.lat != null ? `<span class="tag">${o.lat.toFixed(1)}°, ${o.lon.toFixed(1)}°</span>` : ""}${o.alt != null && o.lat == null ? `<span class="tag">${fmtKm(o.alt)} up</span>` : ""}${loot ? `<span class="tag fav">Loot</span>` : ""}${visited ? `<span class="tag">Visited</span>` : ""}</div>
     ${o.desc ? `<p class="sm-desc">${esc(o.desc.replace(/\\n/g, "\n"))}</p>` : ""}
     ${moons.length ? `<div class="sm-sub">Moons: ${moons.map(m => `<a data-smgo="b:${esc(m.id)}">${esc(m.name)}</a>`).join(", ")}</div>` : ""}
-    ${kids ? `<div class="sm-sub">${kids} named place${kids > 1 ? "s" : ""} — zoom in to see them on the surface.</div>` : ""}
+    ${kids ? `<div class="sm-sub">${kids} named place${kids > 1 ? "s" : ""}${nSites ? ` and ${nSites} small sites` : ""} — zoom in to see them on the surface.</div>` : ""}
     <div class="sm-acts">
       ${loot ? `<button class="btn sm" data-smloot>Loot here</button><button class="btn ghost sm" data-smloot="win" title="Open Item Finder's Nearby loot for this place in its own window">⧉ In a window</button>` : o.kind !== "star" && M.loot ? `<span class="muted sm-noloot">No loot spots recorded${o.kind === "place" && parent ? `; try ${esc(parent)}` : ""}.</span>` : ""}
       ${dest && isSys(dest) ? `<button class="btn sm" data-smsys="${dest}">Go to ${SYS_NAME[dest]} ›</button>` : ""}
@@ -134,21 +149,21 @@ function viewSystem(){
   load(); if (App.desktop) pollPlayer();
   const sys = sysKey();
   let h = `<div class="sm-page sys-${sys}">`;
-  if (M.err) return h + UIx.empty("✶", "No star map data", esc(M.err)) + "</div>";
+  if (M.err) return h + UIx.empty("✶", "No star map data", (M.err === "nogame" ? (GameCache.st?.game ? "The star map is built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.') : esc(M.err))) + "</div>";
   if (!M.data) return h + UIx.loading("Loading the star map…") + "</div>";
   const hits = searchHits(), P = M.player, card_ = UI.sel || UI.from || UI.to;
   h += `<div class="sm-stage" id="smStage">
       <div class="sm-holo"></div>
       <div class="sm-top">
         <div class="sm-tabs">${SYS.map(([k, n]) => `<button class="${k === sys ? "on" : ""}" data-smsys="${k}">${n}${P && P.sys === k ? ` <i class="sm-youdot" title="You are here"></i>` : ""}</button>`).join("")}</div>
-        <div class="sm-search"><svg class="sm-sicon" viewBox="0 0 16 16" width="15" height="15"><circle cx="6.8" cy="6.8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14.5 14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input class="inp" placeholder="Search ${SYS_NAME[sys]}: planets, moons, stations, outposts…  ( / )" value="${esc(UI.q)}" data-smq data-fkey="smq" autocomplete="off">
+        <div class="sm-search"><svg class="sm-sicon" viewBox="0 0 16 16" width="15" height="15"><circle cx="6.8" cy="6.8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14.5 14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input class="inp" placeholder="Search ${SYS_NAME[sys]}  ( / )" value="${esc(UI.q)}" data-smq data-fkey="smq" autocomplete="off">
           ${hits.length ? `<div class="sm-hits">${hits.map(x => `<button data-smgo="${x.sel.kind === "body" ? "b:" + esc(x.sel.id) : "p:" + x.sel.idx}"><b>${esc(x.name)}</b><span>${esc(x.t)}${x.sub ? " · " + esc(x.sub) : ""}</span></button>`).join("")}</div>`
             : UI.q.trim() ? `<div class="sm-hits"><div class="sm-nohit">Nothing in ${SYS_NAME[sys]} matches “${esc(UI.q)}”.</div></div>` : ""}</div>
         <div class="sm-ctl">${youChip()}<button class="btn sm ghost" data-smcam="home" title="Whole system">⌂</button><button class="btn sm ghost" data-smcam="top" title="Top-down">Top</button><button class="btn sm ghost" data-smcam="tilt" title="Tilted">Tilt</button></div>
       </div>
-      ${card_ ? `<aside class="sm-side">${UI.sel ? card() : ""}${routeBox()}</aside>` : ""}
+      ${card_ ? `<aside class="sm-side">${UI.mate ? mateBox() : UI.sel ? card() : ""}${routeBox()}</aside>` : ""}
       <div class="sm-help">Drag to turn · scroll to zoom · right-drag to move · click to select</div>
-      <div class="sm-legend"><span><i class="lg-orb"></i>Station</span><span><i class="lg-surf"></i>Surface</span><span><i class="lg-gate"></i>Jump gate</span>${M.loot ? `<span><i class="lg-loot"></i>Has loot</span>` : ""}${App.desktop ? `<span><i class="lg-you"></i>You</span>` : ""}${(M.fleet || []).length ? `<span><i class="lg-mate"></i>Fleet</span><button class="btn sm ${cfg.shipModels ? "" : "ghost"}" data-smships title="Show each fleet member's ship as a small hologram beside their marker">${cfg.shipModels ? "Ships shown" : "Show ships"}</button>` : ""}</div>
+      <div class="sm-legend"><span><i class="lg-orb"></i>Station</span><span><i class="lg-surf"></i>Surface</span><span><i class="lg-gate"></i>Jump gate</span>${M.loot ? `<span><i class="lg-loot"></i>Has loot</span>` : ""}${App.desktop ? `<span><i class="lg-you"></i>You</span>` : ""}${hasSites() ? `<button class="btn sm ${cfg.sites ? "" : "ghost"}" data-smsites title="Camps, security posts, outlaw caches and other small named sites">${cfg.sites ? "Small sites shown" : "Small sites"}</button>` : ""}${(M.fleet || []).length ? `<span><i class="lg-mate"></i>Fleet</span><button class="btn sm ${cfg.shipModels !== false ? "" : "ghost"}" data-smships title="Each fleet member's ship as a hologram beside their marker">${cfg.shipModels !== false ? "Ships shown" : "Show ships"}</button>` : ""}</div>
       <div class="sm-foot">Positions, sizes and names from the game files. Distances on the map are compressed to fit; route distances are real.</div>
     </div></div>`;
   return h;
@@ -175,25 +190,29 @@ function findSel(sys, raw){
   const c = String(raw).toLowerCase().match(/(stanton\d[a-d]?|pyro\d[a-f]?)/); if (c && CODE[c[1]]){ const b = d.bodies.find(x => x.name.toLowerCase() === CODE[c[1]].toLowerCase()); if (b) return {kind: "body", id: b.id}; }
   return null;
 }
-let plTimer = null;
+let plTimer = null, plGen = 0;
 function pollPlayer(){
   if (plTimer) return;
   App.api("/api/gamelog", {json: {enabled: true, user: "starmap"}}).catch(() => {});
+  /* the next tick is scheduled when this one is done, so slow replies can't stack up (stress test 12-20) */
+  const gen = ++plGen;
+  const loop = async () => { try { await tick(); } catch(e){ console.error(e); } if (gen === plGen) plTimer = setTimeout(loop, 1000); };
   const tick = async () => {
     if (!here() || !M.data) return;
     let gl = null, te = null;
     try { gl = await App.api("/api/gamelog"); } catch(e){}
     try { te = await App.api("/api/telemetry/state"); } catch(e){}
     const p = locate(gl, te);
-    M.fleet = fleetMarks(); M.eng?.setFleet(M.fleet);
+    M.fleet = fleetMarks(); M.eng?.setFleet(M.fleet); mateRefresh();
     const k = JSON.stringify([p, M.fleet.length]);
     if (k === M.pk) return; M.pk = k; M.player = p; M.eng?.setPlayer(p);
     if (p && cfg.follow && p.sys !== sysKey()){ goSys(p.sys); return; }
     if (p && cfg.follow && M.eng){ M.eng.flyToPlayer(); }
     if (!document.activeElement?.matches?.("input,select")) App.render();
   };
-  tick(); plTimer = setInterval(tick, 2500);
+  plTimer = -1; loop();
 }
+function stopPlayer(){ clearTimeout(plTimer); plTimer = null; plGen++; }
 function locate(gl, te){
   const s = gl?.state || gl || {}, now = gl?.now || Date.now();
   const fr = te && (te.status === "live" || te.status === "stale") ? te.frame : null;
@@ -216,10 +235,29 @@ function locate(gl, te){
 }
 /* Fleet module members, resolved to map places the same way as you */
 function fleetMarks(){
-  const L = App.byId.fleet?.positions?.() || [];
+  const L = App.byId.fleet?.positions?.() || [], T = M.trips ||= {};
   return L.map(m => { const l = m.loc || {}, sys = norm(l.system).split(" ")[0]; if (!isSys(sys)) return null;
     let sel = null; for (const n of [...(l.hier || [])].reverse()){ sel = findSel(sys, n); if (sel) break; }
-    sel = sel || findSel(sys, l.body) || findSel(sys, l.place); return sel ? {sys, sel, name: m.name, state: m.state, ship: /^[A-Za-z0-9_\-]+$/.test(m.ship || "") ? m.ship : ""} : null; }).filter(Boolean);
+    sel = sel || findSel(sys, l.body) || findSel(sys, l.place);
+    /* in quantum: from the place they left (kept from before the jump) to the target, as far along as the distance left */
+    let travel = null; const to = m.qt?.to ? findSel(sys, m.qt.to) : null;
+    if (to && /TRAVEL/.test(m.qt.state)){ const t = T[m.id] ||= {from: T[m.id + "@"] || sel, start: 0};
+      if (m.qt.left != null) t.start = Math.max(t.start, m.qt.left);
+      const from = t.from || sel; if (from) travel = {from, to, k: m.qt.left != null && t.start > 0 ? Math.max(0, Math.min(1, 1 - m.qt.left / t.start)) : null};
+      if (from) sel = from; }
+    else { delete T[m.id]; if (sel) T[m.id + "@"] = sel; }
+    return sel ? {sys, sel, id: m.id, name: m.name, state: m.state, travel, shipName: m.onFoot ? "On foot" : m.shipName || "", ship: /^[A-Za-z0-9_\-]+$/.test(m.ship || "") ? m.ship : ""} : null; }).filter(Boolean);
+}
+/* a fleet member's live status (the Fleet page's panel), opened by clicking them on the map */
+function mateBox(){
+  if (!UI.mate) return "";
+  const h = App.byId.fleet?.memberCard?.(UI.mate) || "";
+  return h ? `<div class="sm-card sm-mate bgd" data-smmate>${h}</div>` : "";
+}
+function mateRefresh(){
+  const box = document.querySelector("[data-smmate]"); if (!box || !UI.mate) return;
+  const h = App.byId.fleet?.memberCard?.(UI.mate) || ""; if (!h){ UI.mate = null; return App.render(); }
+  if (box._h !== h){ const sc = box.scrollTop; box._h = h; box.innerHTML = h; box.scrollTop = sc; }
 }
 function youChip(){
   if (!App.desktop) return "";
@@ -238,15 +276,15 @@ function placeRows(){
 function viewList(){
   load();
   const favs = UI.view === "favs";
-  let h = UIx.head("Star Map", favs ? "Favourites & visited" : "All places");
-  if (M.err) return h + UIx.empty("✶", "No star map data", esc(M.err));
+  let h = UIx.head("Star Map", favs ? "Favorites & visited" : "All places");
+  if (M.err) return h + UIx.empty("✶", "No star map data", (M.err === "nogame" ? (GameCache.st?.game ? "The star map is built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.') : esc(M.err)));
   if (!M.data) return h + UIx.loading("Loading the star map…");
   const q = UI.lq.trim().toLowerCase();
   let rows = placeRows();
   if (favs) rows = rows.filter(r => cfg.fav.includes(favKey(r.sys, r.o)) || cfg.visited.includes(favKey(r.sys, r.o)));
   if (q) rows = rows.filter(r => r.o.name.toLowerCase().includes(q) || (r.o.body && bodyName(r.o.body, r.sys).toLowerCase().includes(q)));
   if (UI.list === "loot") rows = rows.filter(r => hasLoot(r.o));
-  h += `<div class="panel sm-lctl"><input class="inp" placeholder="Filter places…" value="${esc(UI.lq)}" data-smlq data-fkey="smlq">
+  h += `<div class="panel sm-lctl"><input class="inp" placeholder="Filter places  ( / )" value="${esc(UI.lq)}" data-smlq data-fkey="smlq">
     <div class="seg"><button class="${UI.list === "all" ? "on" : ""}" data-smlist="all">All</button><button class="${UI.list === "loot" ? "on" : ""}" data-smlist="loot" ${M.loot ? "" : "disabled"}>Has loot</button></div>
     <span class="muted">${rows.length} places</span></div>`;
   if (!rows.length) return h + UIx.empty(favs ? "★" : "✶", favs ? "Nothing saved yet" : "No match", favs ? "Star a place on the map, or mark it visited, and it shows up here." : "Try another name.");
@@ -265,9 +303,9 @@ async function mount(){
   if (M.host.parentNode !== slot) slot.prepend(M.host);
   if (!M.eng){
     try { M.mod ||= await import("/js/m3d/starmap3d.js"); }
-    catch(e){ M.err = "3D view failed to load: " + e.message; return App.render(); }
-    if (M.eng) return;
-    M.eng = M.mod.createStarmap(M.host, {onPick: s => pick(s), texUrl: code => m3url(`tex/planet.${code}.webp`), m3url, shipModels: !!cfg.shipModels});
+    catch(e){ M.err = "3D view failed to load: " + e.message; return here() && App.render(); }
+    if (M.eng || !here() || !M.host.isConnected) return;     // left the page while it loaded: no engine on a detached host
+    M.eng = M.mod.createStarmap(M.host, {onPick: s => pick(s), onMate: id => openMate(id), texUrl: code => m3url(`tex/planet.${code}.webp`), m3url, shipModels: cfg.shipModels !== false});
     if (M.loot) M.eng.setLoot(M.loot);
   }
   const sys = sysKey();
@@ -275,8 +313,13 @@ async function mount(){
   M.eng.setPlayer(M.player || null); M.eng._fk = null; M.eng.setFleet(M.fleet || []);
   M.eng.setRoute(UI.from, UI.to);
 }
+function openMate(id){
+  UI.mate = id; const m = (M.fleet || []).find(x => x.id === id);
+  if (m){ if (m.sys !== sysKey()) goSys(m.sys); UI.sel = m.sel; M.eng?.select(m.sel, true); }
+  App.render();
+}
 function pick(s, fly = true){
-  UI.sel = s; UI.q = "";
+  UI.sel = s; UI.q = ""; UI.mate = null;
   M.eng?.select(s, fly);
   App.render();
 }
@@ -294,7 +337,10 @@ function onClick(e){
   const op = t.closest("[data-smopen]"); if (op){ const [sys, g] = op.dataset.smopen.split("|"); UI.view = sys; cfg.sys = sys; UI.sel = parseGo(g); UI.from = UI.to = null; persist(); App.render(); return; }
   if (t.closest("[data-smyou]")){ const P = M.player; if (!P) return; if (P.sys !== sysKey()){ goSys(P.sys); setTimeout(() => M.eng?.flyToPlayer(), 300); return; }
     if (P.sel){ UI.sel = P.sel; M.eng?.flyToPlayer(); return App.render(); } return; }
-  if (t.closest("[data-smships]")){ cfg.shipModels = !cfg.shipModels; persist(); M.eng?.setShipModels(cfg.shipModels); return App.render(); }
+  if (t.closest("[data-smsites]")){ cfg.sites = !cfg.sites; persist(); applySites(); M.sysShown = ""; if (UI.sel?.kind === "place" && !S()?.places[UI.sel.idx]) UI.sel = null; return App.render(); }
+  if (t.closest("[data-smships]")){ cfg.shipModels = cfg.shipModels === false; persist(); M.eng?.setShipModels(cfg.shipModels); return App.render(); }
+  if (t.closest("[data-smmclose]")){ UI.mate = null; return App.render(); }
+  const rd = t.closest("[data-smread]"); if (rd){ const id = rd.dataset.smread; App.switchTo("telemetry"); setTimeout(() => window.Deck?.pickWho?.(id), 50); return; }
   if (t.closest("[data-smfollow]")){ cfg.follow = !cfg.follow; persist(); if (cfg.follow && M.player){ if (M.player.sys !== sysKey()) goSys(M.player.sys); else M.eng?.flyToPlayer(); } return App.render(); }
   if (t.closest("[data-smclose]")){ UI.sel = null; M.eng?.select(null, false); return App.render(); }
   const sl = t.closest("[data-smlist]"); if (sl){ UI.list = sl.dataset.smlist; return App.render(); }
@@ -321,16 +367,20 @@ function onKey(e){
 }
 document.addEventListener("keydown", e => { if (here()) onKey(e); });
 
+function viewAbout(){
+  return UIx.head("Star Map", "Data Source") + `<div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Systems, planets, moons, stations, gateways and outposts, with their positions, come from your game files and are built with the game cache. Loot at each place comes from the same files, the same as Item Finder.</p></div>`;
+}
 App.register({
   prefetch: () => { if (App.desktop) load(); },
   id: "starmap", name: "Star Map", tagline: "Stanton · Pyro · Nyx", icon: "✶", theme: "starmap", rgb: "79,195,217",
-  desc: "The three systems in 3D from the game files: planets, moons, stations, gateways and outposts. Plan a route, save favourites, and open the loot at any place.",
+  desc: "The three systems in 3D from the game files: planets, moons, stations, gateways and outposts. Plan a route, save favorites, and open the loot at any place.",
   ui: UI, init,
-  nav: () => [["Systems"], ...SYS.map(([k, n]) => [k, "✶", n]), ["Lists"], ["all", "☰", "All places"], ["favs", "★", "Favourites", (cfg?.fav.length || 0) + (cfg?.visited.length || 0) || ""]],
+  nav: () => [["Systems"], ...SYS.map(([k, n]) => [k, "✶", n]), ["Lists"], ["all", "☰", "All places"], ["favs", "★", "Favorites & visited", (cfg?.fav.length || 0) + (cfg?.visited.length || 0) || ""], ["About"], ["about", "ⓘ", "Data Source"]],
   onNav: key => { UI.view = key; if (isSys(key)){ if (key !== M.sysShown){ UI.sel = null; UI.from = UI.to = null; } cfg.sys = key; persist(); } },
-  render: () => { if (!isSys(UI.view)) drop(); return isSys(UI.view) ? viewSystem() : viewList(); },
+  render: () => { if (!isSys(UI.view)) drop(); return isSys(UI.view) ? viewSystem() : UI.view === "about" ? viewAbout() : viewList(); },
   after: () => { if (isSys(UI.view)) setTimeout(mount, 0); },
-  leave: () => { drop(); clearInterval(plTimer); plTimer = null; },
+  leave: () => { drop(); stopPlayer(); },
   wide: () => isSys(UI.view),
   onClick, onInput, onChange,
   focusSearch: () => document.querySelector("[data-smq],[data-smlq]")?.focus(),

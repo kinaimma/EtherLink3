@@ -51,6 +51,28 @@ func TestFleetHostJoinSync(t *testing.T) {
 	if strings.Contains(string(b), `"token"`) {
 		t.Fatal("tokens must never be sent to members")
 	}
+	// squads: a member picks its own, can't move others; the host moves anyone; everyone sees it
+	hv0 := h.snapshot()["fleet"].(*fleetView)
+	if err := m.squad("", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.squad(hv0.Members[0].ID, "A"); err == nil {
+		t.Fatal("a member moved the host")
+	}
+	if err := h.squad("", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.squad(hv0.Members[1].ID, "Z"); err == nil {
+		t.Fatal("squad Z was accepted")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	sq := map[string]string{}
+	for _, x := range m.snapshot()["fleet"].(*fleetView).Members {
+		sq[x.Name] = x.Squad
+	}
+	if sq["Host"] != "A" || sq["Wing"] != "B" {
+		t.Fatalf("member sees squads %v", sq)
+	}
 	// host sees the member; kicking ends the member's session
 	hv := h.snapshot()["fleet"].(*fleetView)
 	if len(hv.Members) != 2 {
@@ -97,6 +119,9 @@ func TestSanitizeStatus(t *testing.T) {
 	if sanitizeStatus(json.RawMessage(strings.Repeat(" ", fleetStatusMax+1))) != nil {
 		t.Fatal("oversize status kept")
 	}
+	if got := string(sanitizeStatus(json.RawMessage(`{"loc":["Lor\u202eville"],"ship":"Gl\u200badius"}`))); strings.Contains(got, "\u202e") || strings.Contains(got, "\u200b") || !strings.Contains(got, "Gladius") {
+		t.Fatal("format characters kept: " + got)
+	}
 }
 
 func TestNormAddr(t *testing.T) {
@@ -115,5 +140,70 @@ func TestFriendlyNetErrUnreachable(t *testing.T) {
 	v4 := errors.New(`dial tcp 203.0.113.7:47650: connect: network is unreachable`)
 	if got := friendlyNetErr(v4); !strings.Contains(got, "no route to that address") {
 		t.Fatalf("IPv4 unreachable: %q", got)
+	}
+}
+
+func TestCleanSquadName(t *testing.T) {
+	cases := map[string]string{
+		"Marines":                   "Marines",
+		"  Navy   Air  Wing ":       "Navy Air Wing",
+		"<script>alert(1)</script>": "scriptalert1/scr",
+		"Logi\u202eSTICS\u200b":     "LogiSTICS",
+		"Civilian 🚀":                "Civilian",
+		"Sixteen chars!!!X":         "Sixteen chars!!!",
+		"ab cdefghijklmn op":        "ab cdefghijklmn",
+		"Морская пехота":            "Морская пехота",
+		"Dad's \"Army\"":            "Dad's Army",
+		"\x00\x07":                  "",
+	}
+	for in, want := range cases {
+		if got := cleanSquadName(in); got != want {
+			t.Errorf("cleanSquadName(%q) = %q, want %q", in, got, want)
+		}
+		if n := len([]rune(cleanSquadName(in))); n > squadNameMax {
+			t.Errorf("%q: %d characters", in, n)
+		}
+	}
+	if got := cleanNames(map[string]string{"a": "<b>X</b>", "Z": "no", "": "none"}); len(got) != 1 || got["A"] != "bX/b" {
+		t.Errorf("cleanNames = %v", got)
+	}
+}
+
+func TestSquadNameHostOnly(t *testing.T) {
+	f := &fleet{mode: "member"}
+	if err := f.squadName("A", "Marines"); err == nil {
+		t.Fatal("a member named a squad")
+	}
+	f = &fleet{mode: "host", lives: map[string]*liveConn{}}
+	if err := f.squadName("A", "  Marines "); err != nil || f.sqNames["A"] != "Marines" {
+		t.Fatalf("name: %v %v", err, f.sqNames)
+	}
+	if v := f.viewLocked("x"); v.SquadNames["A"] != "Marines" {
+		t.Fatalf("view: %v", v.SquadNames)
+	}
+	if err := f.squadName("Q", "x"); err == nil {
+		t.Fatal("unknown squad took a name")
+	}
+	if err := f.squadName("a", ""); err != nil || len(f.sqNames) != 0 {
+		t.Fatalf("clear: %v %v", err, f.sqNames)
+	}
+}
+
+// 12-21 drill: names that hide, reverse or pile up characters are cleaned
+func TestCleanNameTricks(t *testing.T) {
+	for in, want := range map[string]string{
+		"Kina\u202eammi":            "Kinaammi",      // a right-to-left override would show it backwards
+		"\u200b\u200b\u200b":        "Pilot",         // all invisible
+		"Ki\u200dna":                "Kina",          // a zero-width joiner hiding in the middle
+		"Z\u0301\u0302\u0303\u0304": "Z\u0301\u0302", // a tower of accents
+		"  A    B  ":                "A B",
+		"<script>":                  "script",
+		"~~~":                       "Pilot",
+		"Пилот":                     "Пилот",
+		"\u2066Host\u2069":          "Host",
+	} {
+		if got := cleanName(in); got != want {
+			t.Errorf("cleanName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

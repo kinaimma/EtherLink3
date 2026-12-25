@@ -23,6 +23,8 @@ type afkController struct {
 	sent        int
 	skipped     int
 	startedAt   time.Time
+	testAt      time.Time // when the last test press was asked for
+	testing     bool      // a test press is waiting
 	wake        chan struct{}
 	quit        chan struct{}
 }
@@ -57,10 +59,24 @@ func (c *afkController) handle(w http.ResponseWriter, r *http.Request) {
 		case "stop":
 			c.stop()
 		case "test":
+			// one test press at a time, and not more often than every few seconds (stress test 12-20: 30 clicks
+			// on Test queued 30 Alt+X presses into the game)
+			c.mu.Lock()
+			busy := c.testing || time.Since(c.testAt) < 3*time.Second
+			if !busy {
+				c.testing, c.testAt = true, time.Now()
+			}
+			c.mu.Unlock()
+			if busy {
+				break
+			}
 			delay := time.Duration(clamp(req.DelaySec, 1, 30) * float64(time.Second))
 			go func() {
 				time.Sleep(delay)
 				c.fire(true)
+				c.mu.Lock()
+				c.testing = false
+				c.mu.Unlock()
 			}()
 		default:
 			http.Error(w, "unknown action", 400)
@@ -74,6 +90,9 @@ func (c *afkController) start(req afkRequest) {
 	c.stop()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.running { // another start got in between stop and here: its loop ends, or two would press Alt+X (stress test 12-20)
+		close(c.quit)
+	}
 	c.interval = time.Duration(clamp(req.IntervalSec, 30, 3600) * float64(time.Second))
 	c.jitter = time.Duration(clamp(req.JitterSec, 0, 120) * float64(time.Second))
 	c.onlyFocused = req.OnlyFocused == nil || *req.OnlyFocused

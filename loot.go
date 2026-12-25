@@ -15,9 +15,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 //go:embed lootdata/loot.min.json.gz
@@ -52,7 +54,9 @@ type lootNear struct {
 
 type lootStore struct {
 	dir    string
-	once   sync.Once
+	mu     sync.Mutex // data, source, err; released after lootIdle without a request (perf pass 12-24: ~40 MB)
+	used   time.Time
+	janny  bool
 	data   *lootData
 	source string
 	err    error
@@ -79,8 +83,13 @@ func parseLoot(raw []byte) (*lootData, error) {
 }
 
 // current: the loot index to answer from. The game's own (built in the background the first time, then cached per
-// game build) when the game files can be read; building=true while that runs; the built-in 4.10.3 copy otherwise.
+// game build) when the game files can be read; building=true while that runs; the built-in copy (5.0.205.33738) otherwise.
+// lootIdle: the loot index (tens of MB once read) is let go this long after the last loot request, and read again on
+// the next (a fraction of a second)
+const lootIdle = 10 * time.Minute
+
 func (l *lootStore) current() (d *lootData, src string, building bool, err error) {
+	l.touch()
 	if l.game != nil {
 		if key := l.game.cacheKey(); key != "" {
 			l.gmu.Lock()
@@ -104,33 +113,59 @@ func (l *lootStore) current() (d *lootData, src string, building bool, err error
 			}
 		}
 	}
-	l.load()
-	return l.data, l.source, false, l.err
+	return l.load()
 }
 
-func (l *lootStore) load() {
-	l.once.Do(func() {
-		raw, src := embeddedLoot, "built-in"
-		if b, err := os.ReadFile(filepath.Join(l.dir, "loot-data.json.gz")); err == nil && len(b) > 0 {
-			raw, src = b, "loot-data.json.gz"
+// touch notes a loot request; the first one starts the janitor that lets the index go when it's idle
+func (l *lootStore) touch() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.used = time.Now()
+	if !l.janny {
+		l.janny = true
+		go l.janitor()
+	}
+}
+
+func (l *lootStore) janitor() {
+	for {
+		time.Sleep(time.Minute)
+		l.mu.Lock()
+		idle := time.Since(l.used) > lootIdle
+		freed := idle && l.data != nil
+		if idle {
+			l.data, l.err = nil, nil
 		}
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
-		if err != nil {
-			l.err = err
-			return
+		l.mu.Unlock()
+		if idle {
+			l.gmu.Lock()
+			freed = freed || l.gdata != nil
+			l.gkey, l.gdata = "", nil
+			l.gmu.Unlock()
 		}
-		b, err := io.ReadAll(zr)
-		if err != nil {
-			l.err = err
-			return
+		if freed {
+			debug.FreeOSMemory() // back to Windows now, not whenever the runtime gets to it
 		}
-		var d lootData
-		if err := json.Unmarshal(b, &d); err != nil {
-			l.err = err
-			return
-		}
-		l.data, l.source = &d, src
-	})
+	}
+}
+
+func (l *lootStore) load() (*lootData, string, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.data != nil || l.err != nil {
+		return l.data, l.source, false, l.err
+	}
+	raw, src := embeddedLoot, "built-in"
+	if b, err := os.ReadFile(filepath.Join(l.dir, "loot-data.json.gz")); err == nil && len(b) > 0 {
+		raw, src = b, "loot-data.json.gz"
+	}
+	d, err := parseLoot(raw)
+	if err != nil {
+		l.err = err
+		return nil, "", false, err
+	}
+	l.data, l.source = d, src
+	return d, src, false, nil
 }
 
 type lootSite struct {
@@ -277,6 +312,11 @@ func (l *lootStore) handleNear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, place, sys := strings.TrimSpace(q.Get("body")), strings.TrimSpace(q.Get("place")), strings.TrimSpace(q.Get("system"))
+	// 5.0 telemetry gives a path (system › planet › moon › place, as deep as it goes): the deepest entry that is a
+	// planet or moon in the loot data is the body, and the last entry below it is the place
+	if path := q.Get("path"); path != "" && body == "" && place == "" {
+		body, place = l.pathBodyPlace(d, sys, strings.Split(path, "|"), strings.Split(q.Get("ids"), "|"))
+	}
 	// "Lorville (Hurston)" from Game.log: the city is the place, the planet is the body
 	if i := strings.LastIndex(body, " ("); i > 0 && strings.HasSuffix(body, ")") {
 		if place == "" {
@@ -326,4 +366,54 @@ func (l *lootStore) handleNear(w http.ResponseWriter, r *http.Request) {
 		sites = []nearSite{}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"body": body, "place": place, "system": sys, "sites": sites, "items": items, "cats": d.Near.Cats, "version": d.Version})
+}
+
+// pathBodyPlace picks the body (planet or moon) and place from a telemetry location path. A city counts as a place
+// on its planet. Names are matched the same way as Game.log's.
+//
+// The names are in the player's game language. When none of them is a known planet or moon (a translated game), the
+// ids (the game's own record names) are read the way Game.log's location names are.
+func (l *lootStore) pathBodyPlace(d *lootData, sys string, path, ids []string) (body, place string) {
+	bodies := map[string]bool{}
+	for _, L := range d.Locations {
+		if sys == "" || L.System == "" || strings.EqualFold(sys, L.System) {
+			bodies[normPlace(L.Body)] = true
+		}
+	}
+	isBody := func(n string) bool {
+		nb := normPlace(n)
+		if nb == "" { // a name in another alphabet: nothing to match
+			return false
+		}
+		if v, ok := pyroNames[nb]; ok {
+			nb = normPlace(v)
+		}
+		return bodies[nb]
+	}
+	bi := -1
+	for i, p := range path {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if _, city := cityPlanet[normPlace(p)]; city {
+			return p, "" // the city is given as the body; handleNear turns it into place + planet
+		}
+		if isBody(p) {
+			bi = i
+		}
+	}
+	if bi < 0 {
+		for i := len(ids) - 1; i >= 0; i-- {
+			if _, b, _, ok := placeFromName(strings.TrimSpace(ids[i])); ok && b != "" {
+				return b, "" // e.g. "Lorville (Hurston)" or "Pyro Vc": handleNear reads both forms
+			}
+		}
+		return "", strings.TrimSpace(path[len(path)-1])
+	}
+	body = strings.TrimSpace(path[bi])
+	if bi < len(path)-1 {
+		place = strings.TrimSpace(path[len(path)-1])
+	}
+	return body, place
 }

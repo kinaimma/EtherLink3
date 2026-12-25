@@ -37,6 +37,7 @@ type Archive struct {
 	byHash map[uint64]int32
 	more   map[uint64][]int32 // the rare names whose hash another name already has
 	names  []byte             // every entry's name, back to back (Entries[i].Name points into it)
+	size   int64              // the archive's length: no entry reaches past it
 }
 
 // keyHash: FNV-1a of a name as Key would write it (lower case, forward slashes), without making that string.
@@ -109,6 +110,7 @@ func (a *Archive) readDirectory() error {
 		return err
 	}
 	size := st.Size()
+	a.size = size
 	tl := int64(1 << 20)
 	if tl > size {
 		tl = size
@@ -118,7 +120,7 @@ func (a *Archive) readDirectory() error {
 		return err
 	}
 	e := bytes.LastIndex(tail, le32(sigEOCD))
-	if e < 0 {
+	if e < 0 || e+22 > len(tail) {
 		return errors.New("p4k: end of central directory not found")
 	}
 	total := int64(binary.LittleEndian.Uint16(tail[e+10:]))
@@ -126,7 +128,7 @@ func (a *Archive) readDirectory() error {
 	cdOff := int64(binary.LittleEndian.Uint32(tail[e+16:]))
 	if cdOff == 0xFFFFFFFF || total == 0xFFFF {
 		l := bytes.LastIndex(tail[:e], le32(sigLoc64))
-		if l < 0 {
+		if l < 0 || l+16 > len(tail) {
 			return errors.New("p4k: zip64 locator not found")
 		}
 		abs := int64(binary.LittleEndian.Uint64(tail[l+8:]))
@@ -134,9 +136,19 @@ func (a *Archive) readDirectory() error {
 		if rel < 0 || rel+56 > int64(len(tail)) || binary.LittleEndian.Uint32(tail[rel:]) != sigEOCD64 {
 			rel = int64(bytes.LastIndex(tail[:l], le32(sigEOCD64)))
 		}
+		if rel < 0 || rel+56 > int64(len(tail)) {
+			return errors.New("p4k: zip64 end of central directory not found")
+		}
 		total = int64(binary.LittleEndian.Uint64(tail[rel+32:]))
 		cdSize = int64(binary.LittleEndian.Uint64(tail[rel+40:]))
 		cdOff = int64(binary.LittleEndian.Uint64(tail[rel+48:]))
+	}
+	// (stress test 12-20: sizes from a damaged tail must not ask for more than the file holds)
+	if cdOff < 0 || cdSize < 0 || cdOff > size || cdSize > size-cdOff {
+		return errors.New("p4k: central directory outside the file")
+	}
+	if total < 0 || total > cdSize/46 {
+		total = cdSize / 46 // only a capacity hint: each entry takes at least 46 bytes
 	}
 	cd := make([]byte, cdSize)
 	if _, err := a.f.ReadAt(cd, cdOff); err != nil && err != io.EOF {
@@ -163,6 +175,9 @@ func (a *Archive) readDirectory() error {
 		clen := int(binary.LittleEndian.Uint16(cd[p+32:]))
 		disk := binary.LittleEndian.Uint16(cd[p+34:])
 		off := int64(binary.LittleEndian.Uint32(cd[p+42:]))
+		if p+46+nlen+xlen+clen > len(cd) {
+			return errors.New("p4k: central directory entry runs past its end")
+		}
 		at := len(a.names)
 		a.names = append(a.names, cd[p+46:p+46+nlen]...)
 		name := unsafe.String(unsafe.SliceData(a.names[at:]), nlen) // shares the buffer: never written again
@@ -173,18 +188,31 @@ func (a *Archive) readDirectory() error {
 			sz := int(binary.LittleEndian.Uint16(x[q+2:]))
 			switch tag {
 			case 0x0001:
+				// q moves past the fields read, not by sz: that is what the real archive is proven with (CIG's
+				// block lengths don't all count the same way, see 0x5000); it always moves forward
 				r := q + 4
-				if usz == 0xFFFFFFFF {
-					usz = int64(binary.LittleEndian.Uint64(x[r:]))
+				u64 := func(v *int64) error {
+					if r+8 > len(x) {
+						return errors.New("p4k: zip64 extra field too short")
+					}
+					*v = int64(binary.LittleEndian.Uint64(x[r:]))
 					r += 8
+					return nil
+				}
+				if usz == 0xFFFFFFFF {
+					if err := u64(&usz); err != nil {
+						return err
+					}
 				}
 				if csz == 0xFFFFFFFF {
-					csz = int64(binary.LittleEndian.Uint64(x[r:]))
-					r += 8
+					if err := u64(&csz); err != nil {
+						return err
+					}
 				}
 				if off == 0xFFFFFFFF {
-					off = int64(binary.LittleEndian.Uint64(x[r:]))
-					r += 8
+					if err := u64(&off); err != nil {
+						return err
+					}
 				}
 				if disk == 0xFFFF {
 					r += 4
@@ -193,6 +221,9 @@ func (a *Archive) readDirectory() error {
 			case 0x5000:
 				q += 4 + max(0, sz-4)
 			case 0x5002:
+				if q+6 > len(x) {
+					return errors.New("p4k: encryption extra field too short")
+				}
 				enc = binary.LittleEndian.Uint16(x[q+4:]) == 1
 				q += 4 + sz
 			default:
@@ -242,6 +273,9 @@ func (a *Archive) Raw(e *Entry) ([]byte, error) {
 	}
 	nlen := int64(binary.LittleEndian.Uint16(h[26:]))
 	xlen := int64(binary.LittleEndian.Uint16(h[28:]))
+	if err := a.inFile(e, e.Offset+30+nlen+xlen); err != nil {
+		return nil, err
+	}
 	raw := make([]byte, e.CSize)
 	if _, err := a.f.ReadAt(raw, e.Offset+30+nlen+xlen); err != nil && err != io.EOF {
 		return nil, err
@@ -249,8 +283,23 @@ func (a *Archive) Raw(e *Entry) ([]byte, error) {
 	return raw, nil
 }
 
+// inFile: an entry's data starting at at lies inside the archive (stress test 12-20: a damaged directory entry must not
+// ask for a negative or larger-than-the-file buffer).
+func (a *Archive) inFile(e *Entry, at int64) error {
+	if e.Offset < 0 || e.CSize < 0 || at > a.size || e.CSize > a.size-at {
+		return fmt.Errorf("p4k: %s lies outside the archive", e.Name)
+	}
+	return nil
+}
+
+// MaxUSize: the largest decoded entry Decode makes (the game's biggest files are a few hundred MB).
+const MaxUSize = 4 << 30
+
 // Decode turns stored bytes into the file's contents.
 func Decode(e *Entry, raw []byte) ([]byte, error) {
+	if e.USize < 0 || e.USize > MaxUSize {
+		return nil, fmt.Errorf("p4k: %s: implausible size %d", e.Name, e.USize)
+	}
 	if e.Encrypted {
 		n := len(raw) - len(raw)%16
 		blk, _ := aes.NewCipher(key)
@@ -262,18 +311,27 @@ func Decode(e *Entry, raw []byte) ([]byte, error) {
 			}
 			return plain, nil
 		}
-		raw = bytes.TrimRight(plain, "\x00")
+		// the zstd decoder skips the zero padding after the last frame itself: trimming here would also cut a frame's
+		// own trailing zero bytes (stress test 12-20)
+		raw = plain
 		if e.Method == 100 && !bytes.HasPrefix(raw, []byte{0x28, 0xB5, 0x2F, 0xFD}) {
-			return raw, nil
+			return bytes.TrimRight(raw, "\x00"), nil
 		}
 	}
 	switch e.Method {
 	case 0:
 		return raw, nil
 	case 100:
-		return zstd.Decode(make([]byte, 0, e.USize), raw)
+		// sized from the directory in one go (growing by doubling made flat textures ~2x slower and ~4x the memory:
+		// regression check 12-20); past preallocMax it grows as the output really arrives, so a damaged size can't
+		// claim gigabytes up front
+		return zstd.DecodeLimit(make([]byte, 0, min(e.USize, preallocMax)), raw, int(e.USize))
 	case 8:
-		return io.ReadAll(flate.NewReader(bytes.NewReader(raw)))
+		b, err := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(raw)), e.USize+1))
+		if err == nil && int64(len(b)) > e.USize {
+			return nil, fmt.Errorf("p4k: %s decodes to more than its size", e.Name)
+		}
+		return b, err
 	}
 	return nil, fmt.Errorf("p4k: compression method %d", e.Method)
 }
@@ -305,6 +363,9 @@ func (a *Archive) Read(e *Entry) ([]byte, error) {
 
 var retryMu sync.Mutex
 
+// preallocMax: the largest output buffer made up front from a size the file states (real entries are far smaller)
+const preallocMax = 256 << 20
+
 // Under lists the entries whose path starts with prefix (any case, either slash).
 func (a *Archive) Under(prefix string) []*Entry {
 	var out []*Entry
@@ -328,5 +389,8 @@ func (a *Archive) Section(e *Entry) (*io.SectionReader, error) {
 	}
 	nlen := int64(binary.LittleEndian.Uint16(h[26:]))
 	xlen := int64(binary.LittleEndian.Uint16(h[28:]))
+	if err := a.inFile(e, e.Offset+30+nlen+xlen); err != nil {
+		return nil, err
+	}
 	return io.NewSectionReader(a.f, e.Offset+30+nlen+xlen, e.CSize), nil
 }

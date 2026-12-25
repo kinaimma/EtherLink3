@@ -7,6 +7,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,16 +24,21 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 //go:embed web
 var webFS embed.FS
 
+// appVersion is the version shown in the app and sent to FrontierNav. A release built from a git tag sets it
+// (tools/release/build.sh: -X main.appVersion=3.1.0-RC2); a build-3.ps1 build keeps this one.
+var appVersion = "3.0.0"
+
 const (
-	appVersion     = "3.0.0"
 	saveFileName   = "wikelo-tracker-save.md"
 	legacySettings = "sc-companion-settings.json" // read once if the new file doesn't exist yet
 	maxBody        = 8 << 20
@@ -44,6 +51,8 @@ type app struct {
 	token                                            string
 	port                                             int
 
+	closing atomic.Bool // shutting down: /api/hello stops answering, so a new launch doesn't hand over to this copy
+
 	mu       sync.Mutex
 	backedUp bool
 	lastPing time.Time
@@ -52,12 +61,17 @@ type app struct {
 
 	afk   *afkController
 	tele  *telemetry
+	ttool *teleTools // Raw data test tools (teletools.go)
 	glog  *gameLog
 	wiki  *wikiProxy
 	uex   *uexProxy
 	loot  *lootStore
 	sig   *sigScan
 	fleet *fleet
+	fnav  *fnavApp  // FrontierNav: friends, fleet invites, party pop-ups (fnav.go)
+	dacts *deckActs // Interlink's ship switches, shared with the Stream Deck (deckactions.go)
+	deck  *deckLink // the Stream Deck plugin's link (streamdeck.go)
+	fnavQ chan struct{}
 	comp  *companion // the phone link (Ether Link only)
 	gloc  *gameLocator
 	game  *gameFiles
@@ -78,7 +92,26 @@ func main() {
 	}
 	dir := filepath.Dir(exe)
 
-	if url, ok := existingInstance(); ok {
+	// one copy at a time (stress test 12-20: two copies building one game cache and signing in to FrontierNav twice):
+	// a second launch opens the running copy's window and exits. The lock settles launches at the same moment; the
+	// port file finds a copy that couldn't get the usual port. A copy still starting gets a few seconds to answer.
+	// A copy that is closing still holds the lock but no longer answers: once it's gone this launch carries on as the
+	// first copy, instead of exiting with no window (regression check 12-20).
+	if !firstInstance() {
+		first := false
+		for i := 0; i < 80 && !first; i++ { // 20 s: a closing copy takes up to ~10 s
+			if url, ok := existingInstance(); ok {
+				openWindow(url)
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+			first = firstInstance()
+		}
+		if !first {
+			fatal(errors.New("another copy of Ether Link is still running but not answering. Wait a moment and open it again, or end it in Task Manager"))
+		}
+	}
+	if url, ok := existingInstance(); ok { // an older Ether Link without the lock
 		openWindow(url)
 		return
 	}
@@ -95,14 +128,27 @@ func main() {
 	}
 	a.afk = newAFK()
 	a.tele = newTelemetry()
+	a.ttool = newTeleTools(a.tele, appDataDir())
 	a.glog = newGameLog()
+	a.glog.remember(filepath.Join(appDataDir(), "handle.txt")) // (12-21) the name everywhere: the game's handle, kept for when it isn't running
 	a.wiki = newWikiProxy(a.cacheDir)
 	a.uex = newUEXProxy(a.cacheDir)
 	a.fleet = newFleet()
+	a.fleet.nameFn = a.glog.myHandle // (12-21) your fleet name is your game handle, whatever the page sends
 	a.gloc = &gameLocator{settingsPath: a.settingsPath, glog: a.glog}
+	rememberSettingsPath(a.settingsPath) // Portable: so Ether Link can bring its settings over (migrate.go)
+	a.fnav, a.fnavQ = newFnavApp(appDataDir(), a.glog, a.fleet), make(chan struct{})
+	a.tele.passFor = func() []passCandidate { // the telemetry passphrase from the game Ether Link uses (telepass.go)
+		if cur := a.gloc.install(false); cur != nil {
+			return passphrases(cur.Root)
+		}
+		return nil
+	}
 	a.glog.prefer = a.gloc.preferredRoot
 	a.game = newGameFiles(a.gloc, filepath.Join(appDataDir(), "gamecache"))
+	setPlaceNameSource(a.game)
 	a.game.exportDir = filepath.Join(dir, "exports")
+	a.game.cache.cleanLeftovers(a.game.exportDir) // before the server starts: no export or import can be running yet
 	if !interlinkOnly() {
 		a.comp = newCompanion(filepath.Join(appDataDir(), "companion"), a.fleet, a.tele, a.game)
 		a.comp.glog, a.comp.gcfg = a.glog, &gameCfg{glog: a.glog, loc: a.gloc, cache: a.cacheDir}
@@ -117,8 +163,12 @@ func main() {
 		}
 	}
 	a.port = ln.Addr().(*net.TCPAddr).Port
+	_ = writeAtomic(filepath.Join(appDataDir(), "instance.port"), []byte(strconv.Itoa(a.port)))
+	startShared() // (12-24) Ether Link and Interlink Portable: the first started runs the HUD, Stream Deck and FrontierNav
+	a.dacts = &deckActs{t: a.tele}
+	a.deck = newDeckLink(appDataDir(), dir, a.port, a.tele, a.glog, a.dacts)
 
-	srv := &http.Server{Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fatal(err)
@@ -126,20 +176,31 @@ func main() {
 	}()
 
 	url := a.url()
-	if os.Getenv("SCC_HEADLESS") != "" { // testing: serve only
+	a.fnav.start(a.fnavQ)
+	hudStart(fmt.Sprintf("http://127.0.0.1:%d/hud.html?t=%s", a.port, a.token)) // the window is only made when the HUD is turned on
+	if os.Getenv("SCC_HEADLESS") != "" {                                        // testing: serve only
 		fmt.Println(url)
 		select {}
 	}
 	browserExtra = gpuArgs(a.settingsPath)
 	proc := openWindow(url)
 	a.lifecycle(proc)
+	a.closing.Store(true)
+	a.deck.close()
 	a.afk.stop()
+	a.ttool.shutdown() // a telemetry recording is written out, not cut off (stress test 12-20)
 	a.tele.setEnabled(false, "")
+	close(a.fnavQ)
 	a.fleet.stop()
 	if a.comp != nil {
 		a.comp.stop()
 	}
-	_ = srv.Close()
+	// requests in flight (a save, a settings write) get a moment to finish; streams that never end are then cut
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if srv.Shutdown(ctx) != nil {
+		_ = srv.Close()
+	}
+	cancel()
 }
 
 // browserExtra: extra flags for the app window (Settings → 3D graphics "off" turns
@@ -174,7 +235,24 @@ func (a *app) mergeSettings(part []byte) ([]byte, error) {
 	}
 	cur := map[string]json.RawMessage{}
 	if b, err := os.ReadFile(a.settingsPath); err == nil {
-		_ = json.Unmarshal(b, &cur)
+		m, ok := settingsObject(b)
+		if !ok {
+			// never merge over a file that won't parse: only the new sections would be left (stress test 12-20).
+			// The last good copy, as GET /api/settings does, or refuse.
+			_ = os.WriteFile(a.settingsPath+".broken", b, 0o644)
+			bak, berr := os.ReadFile(a.settingsPath + ".bak")
+			if m, ok = settingsObject(bak); berr != nil || !ok {
+				// no good copy either: start over from this save (the broken file is kept as .broken), as before;
+				// refusing here left settings unsaveable until the file was deleted by hand (regression check 12-20)
+				m = map[string]json.RawMessage{}
+				log.Printf("settings: %s was unreadable and had no good backup; starting over (the broken one is kept as .broken)", filepath.Base(a.settingsPath))
+			} else {
+				log.Printf("settings: %s was unreadable; merged into the last good copy (the broken one is kept as .broken)", filepath.Base(a.settingsPath))
+			}
+		}
+		cur = m
+	} else if !os.IsNotExist(err) {
+		return nil, err // can't read it now (locked by antivirus...): don't replace it with only the new sections
 	} else if b, err := os.ReadFile(filepath.Join(a.dir, legacySettings)); err == nil && !interlinkOnly() {
 		_ = json.Unmarshal(b, &cur)
 	}
@@ -190,6 +268,17 @@ func (a *app) mergeSettings(part []byte) ([]byte, error) {
 	}
 	return json.MarshalIndent(cur, "", " ")
 }
+
+// settingsObject: b parsed as a JSON object (the settings file is always one; an array, a scalar or null is not)
+func settingsObject(b []byte) (map[string]json.RawMessage, bool) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil || m == nil {
+		return nil, false
+	}
+	return m, true
+}
+
+func isSettingsObject(b []byte) bool { _, ok := settingsObject(b); return ok }
 
 func (a *app) url() string { return fmt.Sprintf("http://127.0.0.1:%d/?t=%s", a.port, a.token) }
 
@@ -279,6 +368,9 @@ func allWindowsClosed(ws map[string]*appWindow, now time.Time, busy bool) bool {
 // ---------------------------------------------------------------- routes
 
 func (a *app) routes() http.Handler {
+	if a.dacts == nil { // tests build the routes alone
+		a.dacts = &deckActs{t: a.tele}
+	}
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(webFS, "web")
 	static := http.FileServer(http.FS(sub))
@@ -291,7 +383,16 @@ func (a *app) routes() http.Handler {
 			a.pinged = true // the page pings with its window id right after loading
 			a.mu.Unlock()
 		}
-		w.Header().Set("Cache-Control", "no-store")
+		// pages are never cached; their scripts, styles and pictures are, checked by content (KinaImma 12-24, snappy):
+		// a reload asks "still this?" and gets "304 Not Modified", and the browser keeps their compiled code between starts
+		if p := r.URL.Path; p == "/" || strings.HasSuffix(p, ".html") {
+			w.Header().Set("Cache-Control", "no-store")
+		} else if tag := webETag(sub, p); tag != "" {
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("ETag", tag)
+		} else {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		if interlinkOnly() && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
 			r = r.Clone(r.Context()) // Interlink Portable: its own page (only Interlink's scripts)
 			r.URL.Path = "/portable.html"
@@ -302,6 +403,10 @@ func (a *app) routes() http.Handler {
 		static.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("/api/hello", func(w http.ResponseWriter, r *http.Request) {
+		if a.closing.Load() {
+			http.Error(w, "closing", http.StatusServiceUnavailable)
+			return
+		}
 		writeJSON(w, map[string]string{"app": appID, "url": a.url()})
 	})
 	mux.HandleFunc("/api/info", a.auth(func(w http.ResponseWriter, r *http.Request) {
@@ -367,16 +472,24 @@ func (a *app) routes() http.Handler {
 	// App settings (JSON) ---------------------------------------------------
 	mux.HandleFunc("/api/settings", a.auth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			body, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
-			if err != nil || !json.Valid(body) {
-				http.Error(w, "invalid JSON", 400)
+			body, ok := readBody(w, r)
+			if !ok {
 				return
 			}
+			if _, ok := settingsObject(body); !ok { // (stress test 12-20) an array or a scalar would replace every setting
+				http.Error(w, "settings must be a JSON object", 400)
+				return
+			}
+			var err error
 			a.mu.Lock()
 			if r.URL.Query().Get("merge") == "1" {
 				body, err = a.mergeSettings(body)
 			}
 			if err == nil {
+				// the last good settings stay beside them (.bak): a file broken by a crash or a full disk is recovered from it
+				if old, rerr := os.ReadFile(a.settingsPath); rerr == nil && len(old) > 2 && isSettingsObject(old) {
+					_ = writeAtomic(a.settingsPath+".bak", old)
+				}
 				err = writeAtomic(a.settingsPath, body)
 			}
 			a.mu.Unlock()
@@ -391,7 +504,25 @@ func (a *app) routes() http.Handler {
 		if os.IsNotExist(err) && !interlinkOnly() {
 			b, err = os.ReadFile(filepath.Join(a.dir, legacySettings))
 		}
-		if err != nil {
+		if err != nil && !os.IsNotExist(err) {
+			// (stress test 12-20) a file we can't read right now (locked) is not "no settings": the page would start from
+			// defaults and save them over the real ones
+			http.Error(w, "could not read settings: "+err.Error(), 500)
+			return
+		}
+		if err == nil && !isSettingsObject(b) { // broken (a crash mid-write, a full disk, a hand edit): the last good copy
+			a.mu.Lock()
+			if bak, berr := os.ReadFile(a.settingsPath + ".bak"); berr == nil && isSettingsObject(bak) {
+				_ = os.WriteFile(a.settingsPath+".broken", b, 0o644)
+				log.Printf("settings: %s was unreadable; restored the last good copy (the broken one is kept as .broken)", filepath.Base(a.settingsPath))
+				_ = writeAtomic(a.settingsPath, bak)
+				b = bak
+			} else {
+				b = nil
+			}
+			a.mu.Unlock()
+		}
+		if err != nil || b == nil {
 			b = []byte("{}")
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -418,14 +549,34 @@ func (a *app) routes() http.Handler {
 	// Feature backends ---------------------------------------------------------
 	// Interlink (both editions): telemetry, Fleet, the game files and their cache, Game.log
 	mux.HandleFunc("/api/telemetry/state", a.auth(a.tele.handleState))
+	mux.HandleFunc("/api/hud", a.auth(a.handleHud))
 	mux.HandleFunc("/api/fleet", a.auth(a.fleet.handle))
+	mux.HandleFunc("/api/fnav", a.auth(a.fnav.handle))
+	mux.HandleFunc("/api/move", a.auth(a.handleMove)) // from Interlink Portable to Ether Link (migrate.go)
 	mux.HandleFunc("/api/telemetry/config", a.auth(a.tele.handleConfig))
 	mux.HandleFunc("/api/telemetry/actions", a.auth(a.tele.handleActions))
+	mux.HandleFunc("/api/telemetry/test", a.auth(a.ttool.handleTest))
+	mux.HandleFunc("/api/telemetry/record", a.auth(a.ttool.handleRecord))
+	mux.HandleFunc("/api/telemetry/action", a.auth(a.dacts.handle)) // Interlink switches (deckactions.go)
+	mux.HandleFunc("/api/streamdeck", a.auth(a.deck.handle))        // the Stream Deck app's status and settings (streamdeck.go)
+	mux.HandleFunc("/api/deck/state", a.deck.deckAuth(a.deck.handleState))
+	mux.HandleFunc("/api/deck/action", a.deck.deckAuth(a.deck.handleAction))
+	mux.HandleFunc("/api/telemetry/setup", a.auth(a.handleTeleSetup))
 	mux.HandleFunc("/api/m3d", a.auth((&m3dData{dir: a.dir, game: a.game}).handle))
 	mux.HandleFunc("/api/game", a.auth(a.game.handle))
 	mux.HandleFunc("/api/game/cache", a.auth(a.game.pb.handle))
 	mux.HandleFunc("/api/gamelog", a.auth(a.glog.handle))
 	mux.HandleFunc("/api/game/build", a.auth(a.glog.handleBuild))
+	if interlinkOnly() { // Portable: only the names Interlink uses (On foot's item names, station names)
+		gd := &gameData{dir: a.dir, game: a.game}
+		mux.HandleFunc("/api/gamedata", a.auth(func(w http.ResponseWriter, r *http.Request) {
+			if n := r.URL.Query().Get("name"); n != "gearnames" && n != "places" {
+				http.Error(w, "unknown data set", 404)
+				return
+			}
+			gd.handle(w, r)
+		}))
+	}
 	if !interlinkOnly() { // the rest of Ether Link (Interlink Portable has none of it)
 		mux.HandleFunc("/api/afk", a.auth(a.afk.handle))
 		mux.HandleFunc("/api/wiki", a.auth(a.wiki.handle))
@@ -500,13 +651,30 @@ func (a *app) post(h func(http.ResponseWriter, *http.Request, []byte)) http.Hand
 			return
 		}
 		a.seen()
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
-		if err != nil {
-			http.Error(w, err.Error(), 400)
+		body, ok := readBody(w, r)
+		if !ok {
 			return
 		}
 		h(w, r, body)
 	}
+}
+
+// readBody: the request body, at most maxBody; a bigger one is refused (413) rather than cut short and saved as if whole
+// (stress test 12-20)
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	// (12-21 drill) a body sent a byte at a time held its connection forever: a minute is plenty for a local body
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(time.Minute))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, err.Error(), 400)
+		}
+		return nil, false
+	}
+	return body, true
 }
 
 // guardHost rejects requests whose Host isn't our loopback address (blocks
@@ -541,26 +709,56 @@ func (a *app) auth(h http.HandlerFunc) http.HandlerFunc {
 
 // ---------------------------------------------------------------- helpers
 
+// existingInstance: a running copy's URL: on the usual port, or the one it wrote down (instance.port)
 func existingInstance() (string, bool) {
+	ports := []int{preferredPort}
+	if b, err := os.ReadFile(filepath.Join(appDataDir(), "instance.port")); err == nil {
+		if p, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && p > 0 && p < 65536 && p != preferredPort {
+			ports = append(ports, p)
+		}
+	}
 	c := http.Client{Timeout: 800 * time.Millisecond}
-	resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/hello", preferredPort))
-	if err != nil {
-		return "", false
+	for _, port := range ports {
+		resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/hello", port))
+		if err != nil {
+			continue
+		}
+		var j struct{ App, URL string }
+		ok := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&j) == nil && j.App == appID && j.URL != ""
+		resp.Body.Close()
+		if ok {
+			return j.URL, true
+		}
 	}
-	defer resp.Body.Close()
-	var j struct{ App, URL string }
-	if json.NewDecoder(resp.Body).Decode(&j) != nil || j.App != appID || j.URL == "" {
-		return "", false
-	}
-	return j.URL, true
+	return "", false
 }
 
-func writeAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+// writeAtomic: the whole file or the old one, never half (stress test 12-20): a temp file of its own (two writes of one
+// path can't trample each other's), flushed to disk before it replaces the old file
+func writeAtomic(path string, data []byte) error { return writeFileAtomic(path, data, true) }
+
+// writeFileAtomic: as writeAtomic; sync=false skips the flush to disk (the game cache writes tens of thousands of files
+// and lists each in its record only after it's written, so a lost file is simply built again)
+func writeFileAtomic(path string, data []byte, sync bool) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil && sync {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

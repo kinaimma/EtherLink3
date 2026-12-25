@@ -9,7 +9,7 @@ import (
 // Interlink Portable: an older patch's (or another channel's) ships are shown until this build's are built
 func TestUseOlderShips(t *testing.T) {
 	root := t.TempDir()
-	c := newGameCache(filepath.Join(root, "gc"))
+	c := newTestCache(t, filepath.Join(root, "gc"))
 	c.open(&gameInstall{Channel: "LIVE", Key: "4.10.201-aaaaaaaa", Version: "4.10.201"})
 	c.begin("item/ship.A.json.gz", []string{"item/ship.A.json.gz"}, nil)
 	c.put("item/ship.A.json.gz", []byte("old A"))
@@ -52,7 +52,7 @@ func TestUseOlderShips(t *testing.T) {
 // a cache zip with another ship-model version: Interlink Portable refuses it, with a reason
 func TestImportShipVersion(t *testing.T) {
 	root := t.TempDir()
-	c := newGameCache(filepath.Join(root, "a"))
+	c := newTestCache(t, filepath.Join(root, "a"))
 	c.open(&gameInstall{Channel: "LIVE", Key: "4.10.201-abcdef12", Version: "4.10.201"})
 	c.begin("item/ship.A.json.gz", []string{"item/ship.A.json.gz"}, nil)
 	c.put("item/ship.A.json.gz", []byte("A"))
@@ -67,7 +67,7 @@ func TestImportShipVersion(t *testing.T) {
 	defer func() { cacheSetVersions["ships"] = old }()
 	edition = "interlink"
 	defer func() { edition = "" }()
-	d := newGameCache(filepath.Join(root, "b"))
+	d := newTestCache(t, filepath.Join(root, "b"))
 	if _, err := d.importZip(out, &cacheIOState{}); err == nil || !strings.Contains(err.Error(), "different Ether Link") {
 		t.Fatalf("imported a cache of another ship-model version: %v", err)
 	}

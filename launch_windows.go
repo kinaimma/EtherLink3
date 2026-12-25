@@ -99,6 +99,9 @@ func localAppData() string {
 
 func openFolder(dir string) { _ = exec.Command("explorer", dir).Start() }
 
+// openFile opens a file with the app Windows gives its kind (the Stream Deck plugin file: the Stream Deck app installs it)
+func openFile(path string) { _ = exec.Command("rundll32", "url.dll,FileProtocolHandler", path).Start() }
+
 func fatal(err error) {
 	msg := "SC Ether Link couldn't start:\n\n" + err.Error()
 	if exe, e := os.Executable(); e == nil {

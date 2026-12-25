@@ -36,6 +36,40 @@ var foldAnims = map[string]foldSpec{
 
 const foldFrames = 32
 
+// foldSpec: a ship's fold clip. The four above are hand-picked (Hull A, B and the Railen have no fragment that names
+// theirs). Any other ship whose Mannequin database has a Body/Deploy fragment (Hull C's kind: the whole hull changes
+// shape) folds with that clip, so a new ship like it needs no update (12-19 survey: only Hull C has one on LIVE 5.0).
+func (s *Source) foldSpec(id string) (foldSpec, bool) {
+	if f, ok := foldAnims[id]; ok {
+		return f, true
+	}
+	s.foldMu.Lock()
+	defer s.foldMu.Unlock()
+	if s.foldRule == nil {
+		s.foldRule = map[string]*foldSpec{}
+	}
+	if f, ok := s.foldRule[id]; ok {
+		if f == nil {
+			return foldSpec{}, false
+		}
+		return *f, true
+	}
+	var spec *foldSpec
+	for _, f := range s.adbFragments(id, func(t string) bool { return t == "body" }) {
+		tag, rest, _ := strings.Cut(f, ": ")
+		fs := strings.Fields(rest)
+		if strings.EqualFold(tag, "Body/Deploy") && len(fs) == 2 && fs[1] == "x1" {
+			spec = &foldSpec{clip: fs[0]}
+			break
+		}
+	}
+	s.foldRule[id] = spec
+	if spec == nil {
+		return foldSpec{}, false
+	}
+	return *spec, true
+}
+
 type rigPart struct {
 	item, cdf, port, path string
 	place                 [16]float64
@@ -76,7 +110,7 @@ func (s *Source) findClip(clip string) *clipRef {
 }
 
 func (s *Source) foldRig(id string) (*nodeRig, []anim.M4, error) {
-	spec, ok := foldAnims[id]
+	spec, ok := s.foldSpec(id)
 	if !ok {
 		return nil, nil, nil
 	}
@@ -104,7 +138,7 @@ func (s *Source) foldRig(id string) (*nodeRig, []anim.M4, error) {
 // livePose: the node world matrices the hull is built at (pose.py: the clip's last keys; the first for a reversed ship),
 // only nodes that move. Falls back to the shipped pose file when the clip can't be read.
 func (s *Source) livePose(id string) {
-	spec, ok := foldAnims[id]
+	spec, ok := s.foldSpec(id)
 	if !ok {
 		return
 	}
@@ -139,7 +173,7 @@ func (s *Source) foldAnim(id string, ship map[string]any, parts *[]map[string]an
 			log.Printf("live: %s fold animation skipped: %v", id, r)
 		}
 	}()
-	spec, ok := foldAnims[id]
+	spec, ok := s.foldSpec(id)
 	if !ok {
 		return
 	}
@@ -296,7 +330,7 @@ func (s *Source) PoseFor(id string) map[int][12]float64 {
 // Flex's thrusters, the Reliant's nozzles, the M50, Merlin/P-72, Buccaneer, Cutter and Corsair main thrusters, the
 // Gladiator's joints, the Talon's glass, the Prospector's drill arm (KinaImma, 2026-12-06).
 func (s *Source) staticRigs(id string, ship map[string]any, parts *[]map[string]any) {
-	if _, ok := foldAnims[id]; ok || len(s.rigs) == 0 || s.intMode {
+	if _, ok := s.foldSpec(id); ok || len(s.rigs) == 0 || s.intMode {
 		return
 	}
 	have := map[string]bool{}
@@ -351,4 +385,10 @@ func (s *Source) staticRigs(id string, ship map[string]any, parts *[]map[string]
 		}
 		*parts = append(*parts, x)
 	}
+}
+
+// FoldClip (tools): the clip a ship folds with, by hand or by rule.
+func (s *Source) FoldClip(id string) (string, bool) {
+	f, ok := s.foldSpec(id)
+	return f.clip, ok
 }

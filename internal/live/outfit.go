@@ -19,6 +19,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"sccompanion/internal/anim"
@@ -43,6 +44,19 @@ var outfitBodies = []struct{ id, skin string }{
 	{"protos_human_female_face_t1_pu_head__f", "Objects/Characters/Human/heads/female/pu/protos_human_female_face_t1_pu/protos_human_female_face_t1_pu_head.skin"},
 	{"protos_human_female_face_t1_pu_eyes__f", "Objects/Characters/Human/heads/female/pu/protos_human_female_face_t1_pu/protos_human_female_face_t1_pu_eyes.skin"},
 	{"protos_human_female_face_t1_pu_eyedetails__f", "Objects/Characters/Human/heads/female/pu/protos_human_female_face_t1_pu/protos_human_female_face_t1_pu_eyedetails.skin"},
+	// the game's anatomy skeleton, one piece per injury part (Interlink On foot: an injured part's bones light up)
+	{"m_skeleton_head", "Objects/Characters/Human/male_v7/body/anatomy/m_skeleton_head.skin"},
+	{"m_skeleton_torso", "Objects/Characters/Human/male_v7/body/anatomy/m_skeleton_torso.skin"},
+	{"m_skeleton_armL", "Objects/Characters/Human/male_v7/body/anatomy/m_skeleton_armL.skin"},
+	{"m_skeleton_armR", "Objects/Characters/Human/male_v7/body/anatomy/m_skeleton_armR.skin"},
+	{"m_skeleton_legL", "Objects/Characters/Human/male_v7/body/anatomy/m_skeleton_legL.skin"},
+	{"m_skeleton_legR", "Objects/Characters/Human/male_v7/body/anatomy/m_skeleton_legR.skin"},
+	{"f_skeleton_head__f", "Objects/Characters/Human/female_v2/body/anatomy/f_skeleton_head.skin"},
+	{"f_skeleton_torso__f", "Objects/Characters/Human/female_v2/body/anatomy/f_skeleton_torso.skin"},
+	{"f_skeleton_armL__f", "Objects/Characters/Human/female_v2/body/anatomy/f_skeleton_armL.skin"},
+	{"f_skeleton_armR__f", "Objects/Characters/Human/female_v2/body/anatomy/f_skeleton_armR.skin"},
+	{"f_skeleton_legL__f", "Objects/Characters/Human/female_v2/body/anatomy/f_skeleton_legL.skin"},
+	{"f_skeleton_legR__f", "Objects/Characters/Human/female_v2/body/anatomy/f_skeleton_LegR.skin"},
 }
 
 // OutfitBodyIDs: the bodies' and heads' document ids
@@ -309,7 +323,7 @@ func rotBetween(a, b [3]float64) m3 {
 }
 
 // outfitStandPose: linear-blend skinning of pos into the standing pose (skel.stand, no curl / shift)
-func outfitStandPose(B []anim.Bone, ref map[string][3]float64, pos [][3]float32, bi [][8]int, bw [][8]float64) [][3]float32 {
+func outfitStandPose(B []anim.Bone, ref map[string][3]float64, pos [][3]float32, bi [][8]int, bw [][8]float64) ([][3]float32, []anim.M4) {
 	n := len(B)
 	names := map[string]int{}
 	for i, b := range B {
@@ -378,7 +392,12 @@ func outfitStandPose(B []anim.Bone, ref map[string][3]float64, pos [][3]float32,
 			out[v] = p
 		}
 	}
-	return out
+	S := make([]anim.M4, n) // bind -> stand, per bone (where attach helpers go)
+	for i := range S {
+		r := R[i]
+		S[i] = anim.M4{r[0], r[1], r[2], T[i][0], r[3], r[4], r[5], T[i][1], r[6], r[7], r[8], T[i][2], 0, 0, 0, 1}
+	}
+	return out, S
 }
 
 // the backpack host: the Sabine undersuit's backpack bone (mass_attach.py), in the bind pose (the back doesn't move)
@@ -407,59 +426,32 @@ func (s *Source) outfitPackPlace(female bool) (rot m3, t [3]float64, ok bool) {
 }
 
 // outfitMesh: a piece's mesh (posed when skinned; a backpack placed on the back), under key
-func (s *Source) outfitMesh(key, file string, female, pack bool) *ivo.Static {
+func (s *Source) outfitMesh(key, file string, female, pack bool, pose string) *ivo.Static {
 	if st, ok := s.static[key]; ok {
 		return st
 	}
-	b, bm := s.read(file), s.read(file+"m")
-	if b == nil || bm == nil {
+	r, R, t, packed := s.outfitRest(file, female, pack)
+	if r == nil {
 		return nil
 	}
-	ms, err := ivo.ReadMesh(bm)
-	if err != nil {
-		log.Printf("live: outfit %s: %v", file, err)
-		return nil
+	if packed {
+		s.packAttach(key, file, R, t)
 	}
-	idx := append([]uint32(nil), ms.Idx...)
-	for _, sb := range ms.Subs { // sub-mesh indices local to the sub-mesh's first vertex
-		if sb.Count == 0 || sb.First+sb.Count > len(idx) {
-			continue
+	pos := r.Pos
+	if r.Bones != nil {
+		var at map[string]any
+		pos, at = poseRest(r, s.outfitPoseWorld(female, pose), s.outfitRef(female))
+		if s.oattach == nil {
+			s.oattach = map[string]map[string]any{}
 		}
-		ii := idx[sb.First : sb.First+sb.Count]
-		lo, hi := ii[0], ii[0]
-		for _, v := range ii {
-			lo, hi = min(lo, v), max(hi, v)
-		}
-		if int(hi) < sb.FirstVertex || int(lo) < sb.FirstVertex {
-			d := uint32(sb.FirstVertex) - lo
-			for i := range ii {
-				ii[i] += d
-			}
-		}
+		s.oattach[key] = at
 	}
-	pos := ms.Pos
-	if pack {
-		if R, t, ok := s.outfitPackPlace(female); ok {
-			pos = make([][3]float32, len(ms.Pos))
-			for i, p := range ms.Pos {
-				v := m3v(R, [3]float64{float64(p[0]), float64(p[1]), float64(p[2])})
-				pos[i] = [3]float32{float32(v[0] + t[0]), float32(v[1] + t[1]), float32(v[2] + t[2])}
-			}
-		}
-	}
-	if strings.HasSuffix(strings.ToLower(file), ".skin") {
-		if B, err := anim.Bones(b); err == nil && len(B) > 0 {
-			if bi, bw := anim.Weights(bm, ms.NV); bi != nil {
-				pos = outfitStandPose(B, s.outfitRef(female), ms.Pos, bi, bw)
-			}
-		}
-	}
-	st := &ivo.Static{Pos: pos, UV: ms.UV, Col: ms.Col, Idx: idx}
+	st := &ivo.Static{Pos: pos, UV: r.UV, Col: r.Col, Idx: r.Idx}
 	if st.Col == nil {
 		st.Col = make([][4]uint8, len(pos))
 	}
-	for _, sb := range ms.Subs {
-		st.Groups = append(st.Groups, [3]int{sb.First, sb.Count, sb.Mat})
+	for _, g := range r.Groups {
+		st.Groups = append(st.Groups, g)
 	}
 	s.static[key] = st
 	s.meshes[key] = em3c(st, nil)
@@ -518,6 +510,11 @@ func (s *Source) Outfit(id string) (*ShipFiles, error) {
 	if f, ok := s.files[key]; ok {
 		return f, nil
 	}
+	whole := id
+	id, pose, _ := strings.Cut(id, "@") // "<piece>@aim": the piece in one of the game's own poses (Interlink On foot)
+	if pose != "" && !IsPose(pose) {
+		return nil, fmt.Errorf("no pose %s", pose)
+	}
 	base, female := strings.CutSuffix(id, "__f")
 	var file, mtlp, pal, typ, label string
 	var wear float64
@@ -569,7 +566,14 @@ func (s *Source) Outfit(id string) (*ShipFiles, error) {
 	if female {
 		mesh = "f__" + mesh
 	}
-	st := s.outfitMesh(mesh, file, female, pack)
+	if s.orest == nil {
+		s.orest = map[string]restInfo{}
+	}
+	s.orest[mesh] = restInfo{file, female, pack} // the model at rest, for the armour pack (outfitpack.go)
+	if pose != "" {
+		mesh += "@" + pose
+	}
+	st := s.outfitMesh(mesh, file, female, pack, pose)
 	if st == nil {
 		return nil, fmt.Errorf("no mesh for %s", id)
 	}
@@ -588,10 +592,25 @@ func (s *Source) Outfit(id string) (*ShipFiles, error) {
 	if pal != "" {
 		palette = s.palette(pal)
 	}
-	doc := map[string]any{"id": id, "label": label, "type": typ, "mesh": mesh, "nv": len(st.Pos), "ni": len(st.Idx), "groups": groups,
+	doc := map[string]any{"id": whole, "label": label, "type": typ, "mesh": mesh, "nv": len(st.Pos), "ni": len(st.Idx), "groups": groups,
 		"materials": mats, "palette": palette, "wear": wear}
 	for k, v := range extra {
 		doc[k] = v
+	}
+	if at := s.oattach[mesh]; len(at) > 0 {
+		doc["attach"] = at
+	}
+	if pose != "" && (id == "m_body" || id == "f_body__f") { // where the hands' weapon bones are in the pose (Interlink puts the gun there)
+		if PW := s.outfitPoseWorld(female, pose); PW != nil {
+			at := map[string]any{}
+			for n, w := range PW {
+				ln := strings.ToLower(n)
+				if strings.Contains(ln, "weapon") || strings.Contains(ln, "hand") && !strings.Contains(ln, "finger") {
+					at[n] = w[:]
+				}
+			}
+			doc["bones"] = at
+		}
 	}
 	part := map[string]any{"materials": mats, "palette": palette}
 	texs := s.roleTextures([]map[string]any{part})
@@ -692,4 +711,368 @@ func (s *Source) outfitHasLoadout(id string) bool {
 		}
 	}
 	return false
+}
+
+// outfitPoses: the game's own clips the pieces can be built in (id "<piece>@<pose>"), frame 0. Interlink On foot:
+// "aim" = standing ready with a rifle (the pistol's own stand idle is only an additive layer), "idle" = the character select screen's standing idle.
+var outfitPoses = map[string]struct{ dba, clip, fdba, odba, oclip, ofdba string }{
+	"aim": {"Animations/Characters/Human/male_v7/weapons/stocked/locomotion/stand.dba", "stocked_alerted_stand_idle_01",
+		"Animations/Characters/Human/female_v2/weapons/stocked/locomotion/stand.dba", "", "", ""},
+	"idle": {"Animations/Characters/Human/male_v7/character_select_screen.dba", "char_customizer_stand_idle_01",
+		"Animations/Characters/Human/female_v2/character_select_screen.dba", "", "", ""},
+	// the pistol's stand idle is only an upper-body layer; its melee clip starts from the full-body pistol-ready stance
+	"pistol": {"Animations/Characters/Human/male_v7/weapons/pistol/melee.dba", "pistol_alerted_stand_melee_01",
+		"Animations/Characters/Human/female_v2/weapons/pistol/melee.dba", "", "", ""},
+	// launchers (the weapon's animation database tags it "shouldered": Animus, Kahix, boomtube, grenade launcher…)
+	"shoulder": {"Animations/Characters/Human/male_v7/weapons/shouldered/locomotion/stand.dba", "shouldered_alerted_stand_idle_01",
+		"Animations/Characters/Human/female_v2/weapons/shouldered/locomotion/stand.dba", "", "", ""},
+	// the Vendetta ("heavyhip"): the superheavy armour's own set, a loose clip
+	"hmg": {"Animations/Characters/Human/male_v7/locomotion_sets/superheavy_hmg/idle/superheavy_hmg_stand_idle_3p_01.caf", "superheavy_hmg_stand_idle_3p_01",
+		"Animations/Characters/Human/female_v2/locomotion_sets/superheavy_hmg/idle/superheavy_hmg_stand_idle_3p_01.caf", "", "", ""},
+}
+
+// IsPose: p is one of the game poses a piece can be built in (<id>@<pose>): a stance, or a frame of drawing a
+// weapon into it (draw-<stance>.<0…4>)
+func IsPose(p string) bool {
+	p, _ = splitGrip(p) // "<stance>~<gun>": the stance with the left hand on that gun's grip (grip.go)
+	if _, ok := outfitPoses[p]; ok {
+		return true
+	}
+	_, _, ok := drawPose(p)
+	return ok
+}
+
+// the game's draw clips per stance (select_deselect.dba; the Vendetta's own set has only its holster clip, played
+// backwards). "add" clips hold each bone's turn relative to the stance; the pistol's is an upper-body clip.
+var drawClips = map[string]struct {
+	dba, clip, fdba string
+	add, reverse    bool
+}{
+	"aim": {"Animations/Characters/Human/male_v7/weapons/select_deselect.dba", "stocked_alerted_stand_select_back_add",
+		"Animations/Characters/Human/female_v2/weapons/select_deselect.dba", true, false},
+	"pistol": {"Animations/Characters/Human/male_v7/weapons/select_deselect.dba", "pistol_alerted_stand_select_upperbody_01",
+		"Animations/Characters/Human/female_v2/weapons/select_deselect.dba", false, false},
+	"shoulder": {"Animations/Characters/Human/male_v7/weapons/select_deselect.dba", "shouldered_alerted_stand_select_back_add",
+		"Animations/Characters/Human/female_v2/weapons/select_deselect.dba", true, false},
+	"hmg": {"Animations/Characters/Human/male_v7/locomotion_sets/superheavy_hmg/select_deselect/superheavy_hmg_stand_deselect_01_3p_add.caf", "superheavy_hmg_stand_deselect_01_3p_add",
+		"Animations/Characters/Human/female_v2/locomotion_sets/superheavy_hmg/select_deselect/superheavy_hmg_stand_deselect_01_3p_add.caf", true, true},
+}
+
+// DrawFrames: how many frames of a draw a piece is built in (draw-<stance>.0 … .DrawFrames-1)
+const DrawFrames = 5
+
+// drawPose: "draw-aim.3" -> "aim", 3
+func drawPose(p string) (string, int, bool) {
+	rest, ok := strings.CutPrefix(p, "draw-")
+	if !ok {
+		return "", -1, false
+	}
+	st, ks, ok := strings.Cut(rest, ".")
+	if _, have := drawClips[st]; !ok || !have {
+		return "", -1, false
+	}
+	k, err := strconv.Atoi(ks)
+	if err != nil || k < 0 || k >= DrawFrames {
+		return "", -1, false
+	}
+	return st, k, true
+}
+
+// drawPoseWorld: a frame of drawing a weapon: the stance with the game's draw clip at that point on top
+func (s *Source) drawPoseWorld(female bool, pose string) map[string]anim.M4 {
+	st, k, ok := drawPose(pose)
+	if !ok {
+		return nil
+	}
+	P, D := outfitPoses[st], drawClips[st]
+	key := pose + "/m"
+	body, dba, ddba := outfitBodies[0].skin, P.dba, D.dba
+	if female {
+		key, body = pose+"/f", outfitBodies[4].skin
+		if P.fdba != "" && s.read(P.fdba) != nil {
+			dba = P.fdba
+		}
+		if D.fdba != "" && s.read(D.fdba) != nil {
+			ddba = D.fdba
+		}
+	}
+	if w, ok := s.opose[key]; ok {
+		return w
+	}
+	if s.opose == nil {
+		s.opose = map[string]map[string]anim.M4{}
+	}
+	s.opose[key] = nil
+	clipOf := func(f, c string) map[uint32]*anim.Track {
+		b := s.read(f)
+		if b == nil {
+			return nil
+		}
+		A, err := anim.ReadDBA(b, f)
+		if err != nil {
+			return nil
+		}
+		return anim.Pick(A, c)
+	}
+	base, draw := clipOf(dba, P.clip), clipOf(ddba, D.clip)
+	bs := s.read(body)
+	if base == nil || draw == nil || bs == nil {
+		log.Printf("live: draw pose %s: missing clip or body", pose)
+		return nil
+	}
+	rig, err := anim.NewRig(bs)
+	if err != nil {
+		return nil
+	}
+	posed := func(R *anim.Rig) []anim.M4 {
+		bt, dt := R.Tracks(base), R.Tracks(draw)
+		end := anim.End(dt)
+		f := end * float64(k) / float64(DrawFrames-1)
+		if D.reverse {
+			f = end - f
+		}
+		if D.add {
+			return R.WorldAdd(bt, dt, 0, f, false)
+		}
+		tr := map[int]*anim.Track{}
+		for i, t := range bt {
+			if len(t.Rot) > 0 {
+				tr[i] = &anim.Track{Rot: [][4]float64{anim.RotAt(t, 0)}, RT: []float64{0}}
+			}
+		}
+		for i, t := range dt {
+			if len(t.Rot) > 0 {
+				tr[i] = &anim.Track{Rot: [][4]float64{anim.RotAt(t, f)}, RT: []float64{0}}
+			}
+		}
+		return R.World(tr, 0)
+	}
+	W := posed(rig)
+	out := map[string]anim.M4{}
+	for i, b := range rig.B {
+		if _, dup := out[b.Name]; !dup {
+			out[b.Name] = W[i]
+		}
+	}
+	s.weaponBonesBy(female, posed, out)
+	s.opose[key] = out
+	return out
+}
+
+// outfitPoseWorld: every body bone's world matrix in a pose: the default body's rig posed by the clip. Pieces are
+// skinned by bone name against it, so armour that carries only some of the bones still moves with the body.
+func (s *Source) outfitPoseWorld(female bool, pose string) map[string]anim.M4 {
+	if base, cls := splitGrip(pose); cls != "" {
+		return s.gripPoseWorld(female, pose, base, cls)
+	}
+	if strings.HasPrefix(pose, "draw-") {
+		return s.drawPoseWorld(female, pose)
+	}
+	P, ok := outfitPoses[pose]
+	if pose == "" || !ok {
+		return nil
+	}
+	k := pose + "/m"
+	body, dba := outfitBodies[0].skin, P.dba
+	if female {
+		k, body = pose+"/f", outfitBodies[4].skin
+		if P.fdba != "" && s.read(P.fdba) != nil {
+			dba = P.fdba
+		}
+	}
+	if w, ok := s.opose[k]; ok {
+		return w
+	}
+	if s.opose == nil {
+		s.opose = map[string]map[string]anim.M4{}
+	}
+	s.opose[k] = nil
+	bs, db := s.read(body), s.read(dba)
+	if bs == nil || db == nil {
+		return nil
+	}
+	rig, err := anim.NewRig(bs)
+	if err != nil {
+		return nil
+	}
+	A, err := anim.ReadDBA(db, dba)
+	if err != nil {
+		return nil
+	}
+	clip := anim.Pick(A, P.clip)
+	if clip == nil {
+		log.Printf("live: pose %s: no clip %s in %s", pose, P.clip, dba)
+		return nil
+	}
+	// rotations only: a pose keeps the body's own bone lengths (and the clip's position keys can sit in another space)
+	tr := rig.Tracks(clip)
+	if P.oclip != "" { // an upper-body layer over the base: its bones replace the base's
+		od := P.odba
+		if female && P.ofdba != "" && s.read(P.ofdba) != nil {
+			od = P.ofdba
+		}
+		if ob := s.read(od); ob != nil {
+			if OA, err := anim.ReadDBA(ob, od); err == nil {
+				if oc := anim.Pick(OA, P.oclip); oc != nil {
+					for i, t := range rig.Tracks(oc) {
+						tr[i] = t
+					}
+				}
+			}
+		}
+	}
+	for i, t := range tr {
+		tr[i] = &anim.Track{Rot: t.Rot, RT: t.RT}
+	}
+	W := rig.World(tr, 0)
+	out := map[string]anim.M4{}
+	for i, b := range rig.B {
+		if _, dup := out[b.Name]; !dup {
+			out[b.Name] = W[i]
+		}
+	}
+	s.weaponBones(female, clip, out)
+	s.opose[k] = out
+	return out
+}
+
+// gripPoseWorld: the stance (or draw frame) with the left hand brought to the gun's grip (grip.go). In a draw the hand
+// gets there as the gun does: none of the way at the first frame, all of it at the last (the stance itself).
+func (s *Source) gripPoseWorld(female bool, pose, base, cls string) map[string]anim.M4 {
+	k := pose + "/m"
+	if female {
+		k = pose + "/f"
+	}
+	if w, ok := s.opose[k]; ok {
+		return w
+	}
+	if s.opose == nil {
+		s.opose = map[string]map[string]anim.M4{}
+	}
+	s.opose[k] = nil
+	PW := s.outfitPoseWorld(female, base)
+	if PW == nil {
+		return nil
+	}
+	out := make(map[string]anim.M4, len(PW))
+	for n, M := range PW {
+		out[n] = M
+	}
+	w := 1.0
+	if _, f, ok := drawPose(base); ok {
+		u := float64(f) / float64(DrawFrames-1)
+		w = u * u
+	}
+	s.gripIK(female, out, cls, w)
+	s.opose[k] = out
+	return out
+}
+
+// the full player skeleton (the body skin has 84 of its 220 bones): the weapon bones a gun in hand hangs from
+// (RightWeaponBone: the body's weapon_attach_hand_right port) and the IK targets, posed by the same clip
+var fullSkeleton = [2]string{"Objects/Characters/Human/male_v7/export/bhm_skeleton_v7.chr", "Objects/Characters/Human/female_v2/export/bhf_skeleton_v2.chr"}
+
+// weaponBones adds the full skeleton's weapon bones to a pose, each kept where it sits relative to its nearest
+// ancestor the body has (so they follow the body's own bone lengths, as the pieces do)
+func (s *Source) weaponBones(female bool, clip map[uint32]*anim.Track, out map[string]anim.M4) {
+	if clip == nil {
+		return
+	}
+	s.weaponBonesBy(female, func(R *anim.Rig) []anim.M4 {
+		tr := R.Tracks(clip)
+		for i, t := range tr {
+			if t != nil {
+				tr[i] = &anim.Track{Rot: t.Rot, RT: t.RT}
+			}
+		}
+		return R.World(tr, 0)
+	}, out)
+}
+
+// weaponBonesBy: as weaponBones, the full skeleton posed by any function
+func (s *Source) weaponBonesBy(female bool, posed func(*anim.Rig) []anim.M4, out map[string]anim.M4) {
+	f := fullSkeleton[0]
+	if female {
+		f = fullSkeleton[1]
+	}
+	b := s.read(f)
+	if b == nil {
+		return
+	}
+	R, err := anim.NewRig(b)
+	if err != nil {
+		return
+	}
+	W := posed(R)
+	for i, bn := range R.B {
+		ln := strings.ToLower(bn.Name)
+		if _, have := out[bn.Name]; have || !strings.Contains(ln, "weapon") {
+			continue
+		}
+		// parents come from the file: at most len(R.B) steps, a loop finds nothing (stress test 12-20)
+		a := bn.Parent
+		for steps := 0; a >= 0 && a < len(R.B); steps++ {
+			if _, ok := out[R.B[a].Name]; ok {
+				break
+			}
+			if steps >= len(R.B) {
+				a = -1
+				break
+			}
+			a = R.B[a].Parent
+		}
+		if a < 0 || a >= len(R.B) {
+			continue
+		}
+		out[bn.Name] = anim.Mul(out[R.B[a].Name], anim.Mul(anim.Inv(W[a]), W[i]))
+	}
+}
+
+// outfitPosed: linear-blend skinning of a piece into a pose: each of its bones goes where the body's bone of that name
+// is (S = W_posed · W_bind⁻¹); a bone the body lacks follows its parent.
+func outfitPosed(B []anim.Bone, PW map[string]anim.M4, pos [][3]float32, bi [][8]int, bw [][8]float64) ([][3]float32, []anim.M4) {
+	S := make([]anim.M4, len(B))
+	for j, b := range B {
+		if W, ok := PW[b.Name]; ok {
+			S[j] = anim.Mul(W, anim.Inv(anim.QMat(b.QW, b.TW)))
+		} else if b.Parent >= 0 && b.Parent < j {
+			S[j] = S[b.Parent]
+		} else {
+			S[j] = anim.Ident()
+		}
+	}
+	p := anim.Skin(S, pos, bi, bw)
+	out := make([][3]float32, len(p))
+	for i, v := range p {
+		out[i] = [3]float32{float32(v[0]), float32(v[1]), float32(v[2])}
+	}
+	return out, S
+}
+
+// packAttach: a backpack's own holster helpers (its model's *_attach* nodes: wep_stocked_attach_2/3_override,
+// gadget_attach_1_override; every backpack has its own), placed where the pack sits on the standing body. With a
+// backpack on, a rifle on the back hangs from the pack's helpers, not the core armour's (KinaImma 12-20).
+func (s *Source) packAttach(key, file string, R m3, t [3]float64) {
+	nodes := map[string]anim.M4{}
+	s.fpsNodes(file, nodes)
+	P := anim.M4{R[0], R[1], R[2], t[0], R[3], R[4], R[5], t[1], R[6], R[7], R[8], t[2], 0, 0, 0, 1}
+	at := map[string]any{}
+	for n, W := range nodes {
+		if !strings.Contains(n, "attach") {
+			continue
+		}
+		w := anim.Mul(P, W)
+		r := make([]float64, 16)
+		for i, v := range w {
+			r[i] = math.Round(v*1e5) / 1e5
+		}
+		at[n] = r
+	}
+	if len(at) == 0 {
+		return
+	}
+	if s.oattach == nil {
+		s.oattach = map[string]map[string]any{}
+	}
+	s.oattach[key] = at
 }

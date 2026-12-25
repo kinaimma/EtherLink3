@@ -76,8 +76,8 @@ function shipRow(v){
 function shipsFor(q){ if (!SH.list) return []; return SH.list.filter(v => shipMatch(v, q) && (!UI.sold || shipSys(v.buy).length || shipSys(v.rent).length)); }
 function viewShips(){
   loadShips();
-  let h = UIx.head("Universal item finder · ships", "Ships & Vehicles", SH.list ? `<span class="muted mono" style="font-size:12px">${SH.list.length} sold or rented in game</span>` : "");
-  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Ship or maker: Cutlass, Prospector, Anvil, Nursa…" value="${esc(SH.q)}" data-fkey="shq" data-input="shq" autocomplete="off"></div>
+  let h = UIx.head("Item Finder", "Ships & vehicles", SH.list ? `<span class="muted mono" style="font-size:12px">${SH.list.length} sold or rented in game</span>` : "");
+  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search ships and vehicles  ( / )" value="${esc(SH.q)}" data-fkey="shq" data-input="shq" autocomplete="off"></div>
     <div class="toolbar mt"><div class="chips">${SYS.map(x => `<button class="chip sys-chip ${x !== "All" ? "c-" + x.toLowerCase() : ""} ${UI.sys === x ? "on" : ""}" data-sys="${x}">${x}</button>`).join("")}</div>
     <select class="inp" data-shsort>${[["name","Name"],["buy","Cheapest to buy"],["rent","Cheapest to rent"]].map(([v, l]) => `<option value="${v}" ${SH.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     <button class="chip ${SH.rent ? "on" : ""}" data-act="shrent">Rentable only</button></div>`;
@@ -178,7 +178,7 @@ function lootHtml(it){
   let sites = UI.sys === "All" ? all : all.filter(s => s.system === UI.sys);
   const shown = L.all ? sites : sites.slice(0, 10);
   const label = s => s.name?.trim() ? esc(s.name.trim()) : `<span class="muted">Unmarked ${esc(s.kind.toLowerCase())}</span>`;
-  let h = `<div class="loot-box"><div class="lbl">Where it drops <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">· ${d.source === "game files" ? `from your game files${d.version ? ` (${esc(d.version)})` : ""}` : `built-in 4.10.3 copy: your game files couldn't be read`}</span></div>`;
+  let h = `<div class="loot-box"><div class="lbl">Where it drops ${UIx.help("Spawn spots are the places at a location where a container of the right kind appears. Chance per pick is the odds that one item rolled there is this one. Locations are sorted by expected finds.")} <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">· ${d.source === "game files" ? `from your game files${d.version ? ` (${esc(d.version)})` : ""}` : `built-in ${esc((String(d.version || "").match(/^(\d+\.\d+)\./) || [])[1] || "")} copy: your game files couldn't be read`}</span></div>`;
   if (all.length){
     h += sites.length ? `<div class="tbl-wrap"><table class="tbl loot-tbl"><thead><tr><th>Location</th><th>Type</th><th>Planet / moon</th><th>System</th><th class="num" title="Places at this location where a crate or rack of the right kind can spawn">Spawn spots</th><th class="num" title="Chance that one item rolled at such a spot is this one">Chance per pick</th></tr></thead><tbody>
       ${shown.map(s => `<tr><td>${label(s)}${s.area ? ` <span class="tag warn" title="Only in this part of the site: at Onyx facilities, Site B is the science wing reached by the long elevator below the facility">${esc(s.area)}</span>` : ""}${s.est ? ` <span class="tag" title="This location's loot preset isn't in the files scanned, so the station / generic preset was assumed">estimate</span>` : ""}</td><td class="muted">${esc(s.kind)}</td><td>${esc((s.body || "").trim() || "—")}</td><td>${s.system ? UIx.sys(s.system) : "—"}</td><td class="num">${fmtNum(s.spots, s.spots < 10 && s.spots % 1 ? 1 : 0)}</td><td class="num">${pctTxt(s.p)}</td></tr>`).join("")}
@@ -187,7 +187,7 @@ function lootHtml(it){
       : `<p class="hint" style="margin:4px 0">No loot spots in ${esc(UI.sys)}. Pick All to see the other systems.</p>`;
   }
   if (npc.length) h += `<div class="lbl" style="margin-top:12px">Carried by NPCs</div><div class="chips">${npc.slice(0, 10).map(([n, p]) => `<span class="chip" style="cursor:default">${esc(n)} <span class="muted" style="font-size:11px">${pctTxt(p)}</span></span>`).join("")}</div>`;
-  h += `<p class="hint" style="margin:8px 0 0">Spawn spots are the places at each location where a container of the right kind appears; chance per pick is the odds that one item rolled there is this one. Locations are sorted by expected finds.</p>${crossCheck(it)}</div>`;
+  h += `${crossCheck(it)}</div>`;
   return h;
 }
 const LOOT_SITES = {lootverse: "https://loot-verse.com/", csg: "https://citizen-starter-guide.com/star-citizen-item-finder/"};
@@ -212,13 +212,13 @@ function shopTable(it){
 function viewSearch(){
   let list = I.results;
   if (UI.sold) list = list.filter(it => filteredShops(it).length);
-  let h = UIx.head("Universal item finder · live", "Item Finder", I.meta ? `<span class="muted mono" style="font-size:12px">${fmtNum(I.meta.total)} item${I.meta.total === 1 ? "" : "s"}</span>` : "");
-  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="What do you need? Pembroke, P4-AR, Medpen, Quantum drive, Cutlass…" value="${esc(UI.q)}" data-fkey="itq" data-input="q" autocomplete="off"></div>
+  let h = UIx.head("Item Finder", "Search", I.meta ? `<span class="muted mono" style="font-size:12px">${fmtNum(I.meta.total)} item${I.meta.total === 1 ? "" : "s"}</span>` : "");
+  h += `<div class="search big"><input class="inp" id="searchBox" placeholder="Search items  ( / )" value="${esc(UI.q)}" data-fkey="itq" data-input="q" autocomplete="off"></div>
     <div class="toolbar mt"><div class="chips">${sysChips()}</div>
-    <button class="chip ${UI.sold ? "on" : ""}" data-act="sold">Only items sold in shops</button></div>`;
+    <button class="chip ${UI.sold ? "on" : ""}" data-act="sold">Sold in shops</button></div>`;
   if (UI.q.trim().length < 2){
     h += `<div class="panel"><div class="panel-title">Quick search</div><div class="chips">${(cfg.recent.length ? cfg.recent : ["Pembroke","Medpen","P4-AR","Arrowhead","Multi-Tool","Tractor","Helix","Novikov"]).map(r => `<button class="chip" data-q="${esc(r)}">${esc(r)}</button>`).join("")}</div>
-      <p class="hint mt">Type an item name to see every shop that sells it, sorted cheapest first, with location, system and when the price was reported. Star items you buy often to keep them under <b>Saved</b>.</p></div>`;
+      <p class="hint mt">Type an item name to see every shop that sells it, cheapest first. Star items to keep them under Saved items.</p></div>`;
     return h;
   }
   loadShips();
@@ -227,13 +227,13 @@ function viewSearch(){
   if (I.loading) return h + UIx.loading("Searching shops…");
   if (I.error) return h + `<div class="note-box bad">${esc(I.error)} <button class="btn sm ghost" data-research="1">Retry</button></div>`;
   if (!list.length && ships.length) return h + `<p class="muted">No items match “${esc(UI.q)}”${UI.sold && I.results.length ? " that are sold in shops" : ""}.</p>`;
-  if (!list.length) return h + UIx.empty("∅", "Nothing found", UI.sold && I.results.length ? `${I.results.length} item${I.results.length === 1 ? "" : "s"} matched, but none are sold in shops${UI.sys !== "All" ? " in " + esc(UI.sys) : ""}. Turn off <b>Only items sold in shops</b> to see them.` : `No items matched “${esc(UI.q)}”.`);
+  if (!list.length) return h + UIx.empty("∅", "Nothing found", UI.sold && I.results.length ? `${I.results.length} item${I.results.length === 1 ? "" : "s"} matched, but none are sold in shops${UI.sys !== "All" ? " in " + esc(UI.sys) : ""}. Turn off <b>Sold in shops</b> to see them.` : `No items matched “${esc(UI.q)}”.`);
   h += `<div class="plist">${list.map(itemRow).join("")}</div>`;
   if (I.meta && I.meta.current_page < I.meta.last_page) h += `<div style="text-align:center;margin-top:14px"><button class="btn" data-more="1" ${I.loadingMore ? "disabled" : ""}>${I.loadingMore ? '<span class="spin"></span>' : "Load more"}</button></div>`;
   return h;
 }
 function viewSaved(){
-  let h = UIx.head("Universal item finder", "Saved Items", cfg.saved.length ? `<button class="btn ghost" data-act="refreshSaved">⟳ Refresh</button>` : "");
+  let h = UIx.head("Item Finder", "Saved items", cfg.saved.length ? `<button class="btn ghost" data-act="refreshSaved">⟳ Refresh</button>` : "");
   if (!cfg.saved.length) return h + UIx.empty("☆", "No saved items", "Click ☆ on an item in search to keep its shop list one click away.", `<p class="mt"><button class="btn primary" data-nav-go="search">Find items</button></p>`);
   const items = cfg.saved.map(s => I.saved[s.uuid] || {uuid: s.uuid, name: s.name, _pending: true});
   h += `<div class="toolbar"><div class="chips">${sysChips()}</div></div>`;
@@ -241,10 +241,10 @@ function viewSaved(){
   return h;
 }
 function viewAbout(){
-  return UIx.head("Universal item finder", "About") + `<div class="panel"><div class="panel-title">Data source</div>
-    <p class="hint" style="margin-top:0">Shop prices and locations are community-reported <b>UEX</b> data, published through the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a> together with 4.10.3 item data. Each listing shows when it was last reported. Prices drift, so treat old entries as a guide.</p>
+  return UIx.head("Item Finder", "Data Source") + `<div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Shop prices and places are player reports from <b>UEX</b>, through the <a href="https://api.star-citizen.wiki/developers">Star Citizen Wiki API</a>. Each shows when it was last reported; treat old ones as a guide.</p>
     <p class="hint">Ships and vehicles come straight from <b>UEX</b>: the vehicle list plus purchase and rental prices per terminal (cached for 2 hours). Rental prices are for one day.</p>
-    <p class="hint">You suggested Cornerstone's Universal Item Finder and Star Compendium. Neither offers a public feed this app can query, but this data covers the same "who sells it, where, for how much" question. Results are cached on your PC for 12 hours. Clear the cache under Systems → Settings.</p></div>`;
+    <p class="hint">Loot locations come from your game files. Downloads are kept for 12 hours. To get fresh data now, use <a href="#" data-feature-go="systems" data-view="settings">Systems › Settings &amp; Files</a> › Clear web cache.</p></div>`;
 }
 
 /* ---------------- by crafting material: every blueprint that uses it ----------------
@@ -273,8 +273,8 @@ const bpQty = i => i.quantity_scu != null ? fmtNum(i.quantity_scu, 3) + " SCU" :
 function viewMaterial(){
   loadBlueprints();
   const q = (UI.mq || "").trim(), ql = q.toLowerCase();
-  let h = UIx.head("Universal item finder", "By crafting material", BX.list ? `<span class="muted mono" style="font-size:12px">${fmtNum(BX.list.length)} blueprints · ${fmtNum(BX.names.length)} materials</span>` : "");
-  h += `<div class="search big"><input class="inp" id="searchBox" list="itMatList" placeholder="A material or part: Titanium, Ladle, Quantanium…" value="${esc(q)}" data-fkey="itmq" data-input="mq" autocomplete="off"></div>
+  let h = UIx.head("Item Finder", "By crafting material", BX.list ? `<span class="muted mono" style="font-size:12px">${fmtNum(BX.list.length)} blueprints · ${fmtNum(BX.names.length)} materials</span>` : "");
+  h += `<div class="search big"><input class="inp" id="searchBox" list="itMatList" placeholder="Search materials and parts  ( / )" value="${esc(q)}" data-fkey="itmq" data-input="mq" autocomplete="off"></div>
     <datalist id="itMatList">${BX.names.map(n => `<option value="${esc(n)}">`).join("")}</datalist>`;
   if (!App.desktop) return h + `<div class="note-box">Open this through SCEtherLink.exe to read the blueprints.</div>`;
   if (BX.err) return h + `<div class="note-box bad">${esc(BX.err)} <button class="btn sm ghost" data-act="bxretry">Retry</button></div>`;
@@ -312,6 +312,14 @@ async function nearList(){
 }
 function nearWhere(){
   if (nearFollow()){
+    // 5.0: the game's own location (system, planet, moon, then the local place), else Game.log
+    const tw = App.byId.telemetry?.liveWhere?.();
+    if (tw && tw.path.length >= 2){
+      // Ether Link works out which entry is the planet or moon; the names shown come back with the results
+      const key = tw.path.join("|");
+      const d = NL.data?.path === key ? NL.data : null;
+      return {body: d?.body || tw.path[tw.path.length - 1], place: d?.place || "", system: tw.system, path: tw.path.slice(1).join("|"), ids: tw.ids.slice(1).join("|"), from: "telemetry"};
+    }
     const st = NL.gl?.state || {};
     return {body: st.Body || st.body || "", system: st.System || st.system || "", place: "", from: "log"};
   }
@@ -319,11 +327,12 @@ function nearWhere(){
   return {body: p.body || "", system: p.system || "", place: p.place || "", from: "pick"};
 }
 async function nearLoad(){
-  const w = nearWhere(), key = [w.body, w.place, w.system].join("|");
+  const w = nearWhere(), key = w.path != null ? "path|" + w.system + "|" + w.path : [w.body, w.place, w.system].join("|");
   if (!App.desktop || (!w.body && !w.place) || key === NL.key) return;
   NL.key = key; NL.loading = true; NL.err = ""; NL.site = -1; rrI();
   try {
-    const d = await App.api("/api/loot/near?" + new URLSearchParams({body: w.body, place: w.place, system: w.system}));
+    const d = await App.api("/api/loot/near?" + new URLSearchParams(w.path != null ? {path: w.path, ids: w.ids, system: w.system} : {body: w.body, place: w.place, system: w.system}));
+    if (w.path != null && d && !d.error) d.path = [w.system, w.path].join("|");
     if (NL.key !== key) return;
     if (d.building){ NL.key = ""; NL.building = true; setTimeout(nearLoad, 10000); return; }   // the index is being built: try again
     NL.building = false;
@@ -380,7 +389,7 @@ function nearPicker(){
   return h + `</select>`;
 }
 function viewNearby(){
-  let h = UIx.head("Universal item finder", "Nearby loot");
+  let h = UIx.head("Item Finder", "Nearby loot");
   if (!App.desktop) return h + UIx.empty("◎", "Needs the desktop app", "Nearby loot reads the loot data built into SCEtherLink.exe and your Game.log.");
   nearList();
   if (nearFollow() && !NL.glTimer) NL.glTimer = setTimeout(nearPoll, 0);
@@ -389,16 +398,16 @@ function viewNearby(){
   const st = NL.gl?.state || {};
   let where;
   if (nearFollow()){
-    if (NL.gl?.error) where = `<span class="muted">Can't read your Game.log: ${esc(NL.gl.error)}</span>`;
+    if (w.from === "telemetry") where = `<b style="font-size:16px">${esc(w.place || w.body)}</b>${w.place && w.body ? ` <span class="muted">· ${esc(w.body)}</span>` : ""}${w.system ? ` ${UIx.sys(w.system)}` : ""} ${UIx.help("Your location, from the game's telemetry.")}`;
+    else if (NL.gl?.error) where = `<span class="muted">Can't read your Game.log: ${esc(NL.gl.error)}</span>`;
     else if (!NL.gl) where = `<span class="muted"><span class="spin"></span> Reading your Game.log…</span>`;
     else if (!w.body) where = `<span class="muted">No location in your Game.log yet. Start the game (or move somewhere), or pick a place.</span>`;
-    else where = `<b style="font-size:16px">${esc(w.body)}</b>${w.system ? ` ${UIx.sys(w.system)}` : ""}${st.BodyType || st.bodyType ? ` <span class="tag">${esc(st.BodyType || st.bodyType)}</span>` : ""} <span class="muted" style="font-size:12px">from your Game.log</span>`;
+    else where = `<b style="font-size:16px">${esc(w.body)}</b>${w.system ? ` ${UIx.sys(w.system)}` : ""}${st.BodyType || st.bodyType ? ` <span class="tag">${esc(st.BodyType || st.bodyType)}</span>` : ""} ${UIx.help("Your location, read from the game's Game.log.")}`;
   } else where = w.body || w.place ? `<b style="font-size:16px">${esc(w.place || w.body)}</b>${w.place && w.body ? ` <span class="muted">· ${esc(w.body)}</span>` : ""}${w.system ? ` ${UIx.sys(w.system)}` : ""}` : `<span class="muted">Pick a place below.</span>`;
-  h += `<div class="panel"><div class="panel-title">Where you are</div>
+  h += `<div class="panel"><div class="panel-title">Where you are ${UIx.help("Shows what can spawn as loot at the sites on this planet or moon, or at the site you're at, from your game files. The chance is per item picked at a spawn spot. More spots at a site means more rolls.")}</div>
     <div class="toolbar" style="gap:12px;flex-wrap:wrap"><div class="chips"><button class="chip ${nearFollow() ? "on" : ""}" data-nearfollow="1">Follow my location</button><button class="chip ${nearFollow() ? "" : "on"}" data-nearfollow="0">Pick a place</button></div>
       <div style="flex:1;min-width:240px">${where}</div></div>
-    ${nearFollow() ? "" : `<div class="mt">${nearPicker()}</div>`}
-    <p class="hint" style="margin:8px 0 0">What can spawn as loot at the sites on this planet or moon (or at the site you're at), from your game files. The chance is per item picked at a spawn spot; more spots at a site means more rolls.</p></div>`;
+    ${nearFollow() ? "" : `<div class="mt">${nearPicker()}</div>`}</div>`;
   if (NL.err) return h + `<div class="note-box bad mt">${esc(NL.err)}</div>`;
   if (NL.loading && !d) return h + `<div class="panel mt"><span class="spin"></span> ${NL.building ? "Reading the loot data from your game files (once per game build, about a minute)…" : "Reading the loot data…"}</div>`;
   if (!d) return h;
@@ -560,8 +569,8 @@ const termPlace = t => [t.city_name || t.space_station_name || t.outpost_name, t
 function viewPlace(){
   loadPlaces();
   const q = (UI.pq || "").trim(), ql = q.toLowerCase(), f = (UI.pf || "").trim().toLowerCase();
-  let h = UIx.head("Universal item finder", "By location");
-  h += `<div class="search big"><input class="inp" id="searchBox" list="itPlaceList" placeholder="A city, station, outpost, moon or planet: Lorville, Area18, Port Tressler…" value="${esc(q)}" data-fkey="itpq" data-input="pq" autocomplete="off"></div>
+  let h = UIx.head("Item Finder", "By location");
+  h += `<div class="search big"><input class="inp" id="searchBox" list="itPlaceList" placeholder="Search places  ( / )" value="${esc(q)}" data-fkey="itpq" data-input="pq" autocomplete="off"></div>
     <datalist id="itPlaceList">${PL.places.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
     ${q.length < 2 ? "" : `<div class="toolbar mt"><div class="chips">${[["all", "Everything"], ["items", "Items"], ["coms", "Commodities"]].map(([k, l]) => `<button class="chip ${(UI.pk || "all") === k ? "on" : ""}" data-pk="${k}">${l}</button>`).join("")}</div>
     <input class="inp" style="max-width:260px" placeholder="Filter the list…" value="${esc(UI.pf || "")}" data-fkey="itpf" data-input="pf"></div>`}`;
@@ -654,7 +663,7 @@ App.register({
   id: "items", name: "Item Finder", tagline: "Where to buy it", icon: "⌖", theme: "items", rgb: "47,230,160",
   desc: "Search any item and see every shop that sells it, cheapest first. Or find what a material is used for, and everything sold at a place.",
   ui: UI, init,
-  nav: () => [["Find"], ["search","⌕","Search"], ["material","⌬","By crafting material"], ["place","⌂","By location"], ["nearby","◎","Nearby loot"], ["ships","⬡","Ships & Vehicles"], ["saved","★","Saved Items", cfg.saved.length], ["About"], ["about","ⓘ","Data Source"]],
+  nav: () => [["Find"], ["search","⌕","Search"], ["material","⌬","By crafting material"], ["place","⌂","By location"], ["nearby","◎","Nearby loot"], ["ships","⬡","Ships & vehicles"], ["saved","★","Saved items", cfg.saved.length], ["About"], ["about","ⓘ","Data Source"]],
   onNav: key => { UI.view = key; if (key === "saved") setTimeout(loadSaved, 0); if (key === "nearby"){ clearTimeout(NL.glTimer); NL.glTimer = 0; } },
   render: () => ({search:viewSearch, material:viewMaterial, place:viewPlace, nearby:viewNearby, ships:viewShips, saved:viewSaved, about:viewAbout}[UI.view] || viewSearch)(),
   prefetch: () => Promise.all([loadBlueprints(), loadPlaces().then(warmPlaces), loadShips()]),

@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sccompanion/internal/dcb"
@@ -41,6 +42,7 @@ const liveIdleClose = 3 * time.Minute
 type gameFiles struct {
 	loc   *gameLocator
 	cache *gameCache
+	upl   atomic.Bool // a cache zip is being uploaded (one at a time)
 
 	mu      sync.Mutex
 	inst    *gameInstall // install the cache is open for
@@ -61,7 +63,55 @@ type gameFiles struct {
 	openMu    sync.Mutex           // one opening of Data.p4k at a time; g.mu stays free meanwhile (status calls)
 	io        cacheIOState         // a cache export or import running in the background (cacheio.go)
 	exportDir string               // where exports go (exports\ next to the exe)
+	exclMu    sync.Mutex           // taking or checking excl together with starting the cache build (lockCache, prebuild.start)
+	excl      string               // (g.mu) the cache is busy: "import", "export", "clear" or "rebuild" has it to itself
 }
+
+// lockCache (stress test 12-20): an import, export, clear or rebuild has the game cache to itself. While one runs the
+// cache build doesn't start, Detect doesn't switch caches, Data.p4k isn't opened and nothing new is built into the cache
+// (an import ran beside a cache build that a status call started, and its swap left the set marked built but empty).
+// later: the end of the refusal message when the cache build is running ("import once that's done").
+func (g *gameFiles) lockCache(what, later string) error {
+	g.exclMu.Lock()
+	if cur := g.cacheBusy(); cur != "" {
+		g.exclMu.Unlock()
+		return fmt.Errorf("The game cache is busy (%s): try again once that's done", cacheBusyText[cur])
+	}
+	if g.pb.busy() {
+		g.exclMu.Unlock()
+		return fmt.Errorf("The game cache is being built: %s", later)
+	}
+	g.mu.Lock()
+	g.excl = what
+	g.mu.Unlock()
+	g.exclMu.Unlock()
+	// builds already under way finish first (an import closes Data.p4k under them), for a few seconds at most
+	for t0 := time.Now(); time.Since(t0) < 5*time.Second; time.Sleep(100 * time.Millisecond) {
+		g.mu.Lock()
+		n := g.busy
+		g.mu.Unlock()
+		if n == 0 {
+			break
+		}
+	}
+	return nil
+}
+
+func (g *gameFiles) unlockCache() {
+	g.mu.Lock()
+	g.excl = ""
+	g.mu.Unlock()
+}
+
+// cacheBusy: what has the cache to itself ("" when nothing)
+func (g *gameFiles) cacheBusy() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.excl
+}
+
+var cacheBusyText = map[string]string{"import": "a cache is being imported", "export": "the cache is being exported",
+	"clear": "it's being cleared", "rebuild": "it's being started over"}
 
 type flight struct {
 	done chan struct{}
@@ -101,6 +151,11 @@ func (g *gameFiles) start() {
 func (g *gameFiles) refresh(force bool) *gameInstall {
 	inst := g.loc.install(force)
 	g.mu.Lock()
+	if g.excl != "" { // an import or a clear has the cache: the switch waits for the next Detect or request
+		cur := g.inst
+		g.mu.Unlock()
+		return cur
+	}
 	same := inst != nil && g.inst != nil && inst.Root == g.inst.Root && inst.Key == g.inst.Key && inst.P4kSize == g.inst.P4kSize && inst.P4kMod == g.inst.P4kMod
 	first := !g.warm
 	g.warm = true
@@ -157,6 +212,13 @@ func (g *gameFiles) closeLocked() {
 // not g.mu: the cache status (cacheKey) and everything else that only reads g's fields stay quick meanwhile.
 func (g *gameFiles) source() (*live.Source, error) {
 	g.mu.Lock()
+	// an export only reads the cache: ships and outfits not cached yet still build meanwhile (it took minutes of
+	// "busy" for every new model: regression check 12-20); an import, clear or rebuild has it to itself
+	if g.excl != "" && g.excl != "export" {
+		what := g.excl
+		g.mu.Unlock()
+		return nil, fmt.Errorf("The game cache is busy (%s): try again once that's done", cacheBusyText[what])
+	}
 	inst := g.inst
 	if inst != nil && !inst.stillSame() {
 		g.mu.Unlock()
@@ -387,6 +449,11 @@ func (g *gameFiles) read(n string) ([]byte, bool) {
 	if b, ok := g.cache.read(n); ok {
 		return b, true
 	}
+	if interlinkOnly() {
+		if b, ok := packMemGet(n); ok { // a piece posed from the armour pack (outfitpack.go)
+			return b, true
+		}
+	}
 	if n == "item/weapons.json.gz" || n == "item/components.json.gz" { // the library indexes: {uuid: [class, kind]}
 		pre := "wpn"
 		if strings.Contains(n, "components") {
@@ -401,7 +468,7 @@ func (g *gameFiles) read(n string) ([]byte, bool) {
 	}
 	if n == "item/cargo.json.gz" { // every ship's grids: a background job; the shipped copy until it's done
 		if !g.pb.busy() { // the cache build makes it in its turn
-			go g.buildCargo()
+			go func() { defer recoverLog("cargo grids"); g.buildCargo() }()
 		}
 		return nil, false
 	}
@@ -428,9 +495,13 @@ func (g *gameFiles) read(n string) ([]byte, bool) {
 		return g.cache.read(n)
 	}
 	if id, ok := outfitDoc(n); ok && g.isOutfit(id) {
-		if g.pb.busy() { // nothing is built beside the cache build: this piece comes in its turn
-			return nil, false
+		if g.fromPack() { // Interlink Portable on a cache file, without the game: posed from the armour pack
+			b, err := g.once(n, func() ([]byte, error) { return g.buildFromPack(id) })
+			return b, err == nil && b != nil
 		}
+		// built even beside the cache build: one armour piece is small, and the person is looking at it. Refusing them
+		// left the On foot figure without its draw frames for the whole build, so drawing a gun just flipped the pose
+		// (KinaImma 12-24). Ships still wait their turn (below).
 		b, err := g.once(n, func() ([]byte, error) { return g.buildShip("outfit." + id) })
 		return b, err == nil && b != nil
 	}
@@ -518,7 +589,7 @@ func (g *gameFiles) buildShipMode(key string, wait bool) ([]byte, error) {
 	if wait {
 		g.finishShip(doc, f.Textures)
 	} else {
-		go g.finishShip(doc, f.Textures)
+		go func() { defer recoverLog("ship textures"); g.finishShip(doc, f.Textures) }()
 	}
 	return f.Doc, nil
 }
@@ -670,10 +741,10 @@ func gzBytes(b []byte) []byte {
 
 // gameBuiltSets: the small data sets built from the player's game files (/api/gamedata), cached per build in the
 // "gamedata" set. Wikelo and Mining have no built-in copy: without the game the page keeps its baked data.
-var gameBuiltSets = map[string]bool{"keybinds": true, "wikelo": true, "mining": true, "factions": true, "loot": true}
+var gameBuiltSets = map[string]bool{"keybinds": true, "wikelo": true, "mining": true, "factions": true, "loot": true, "gearnames": true, "places": true}
 
 // slowDataSets: built in the background (the page asks again while building=true)
-var slowDataSets = map[string]bool{"wikelo": true, "mining": true, "factions": true, "loot": true}
+var slowDataSets = map[string]bool{"wikelo": true, "mining": true, "factions": true, "loot": true, "gearnames": true, "places": true}
 
 // dataSet: a small game-data set (/api/gamedata) built from the game and cached.
 // Wikelo and Mining are asked for by their pages at launch and take a while to build (Mining reads every system
@@ -733,7 +804,7 @@ func (g *gameFiles) buildDataSet(name, n string) ([]byte, error) {
 		switch name {
 		case "keybinds":
 			b, err = src.Keybinds(build)
-		case "wikelo", "mining", "factions", "loot":
+		case "wikelo", "mining", "factions", "loot", "gearnames", "places":
 			var doc map[string]any
 			switch name {
 			case "loot":
@@ -744,6 +815,10 @@ func (g *gameFiles) buildDataSet(name, n string) ([]byte, error) {
 				}
 				g.mu.Unlock()
 				doc = src.Loot(build, ver, nil)
+			case "gearnames":
+				doc = src.GearNames()
+			case "places":
+				doc = src.Places()
 			case "wikelo":
 				doc = src.Wikelo()
 			case "mining":
@@ -772,7 +847,7 @@ const starMapDoc = "item/starmap.json.gz"
 // planetCodes: the bodies with a Star Map globe texture (tex/planet.<code>.webp; PNG inside, as every live texture)
 var planetCodes = []string{"stanton1", "stanton1a", "stanton1b", "stanton1c", "stanton1d", "stanton2", "stanton2a", "stanton2b", "stanton2c",
 	"stanton3", "stanton3a", "stanton3b", "stanton4", "stanton4a", "stanton4b", "stanton4c",
-	"pyro1", "pyro2", "pyro3", "pyro4", "pyro5", "pyro5a", "pyro5b", "pyro5c", "pyro5d", "pyro5e", "pyro5f", "pyro6", "delamar"}
+	"pyro1", "pyro2", "pyro3", "pyro4", "pyro5", "pyro5a", "pyro5b", "pyro5c", "pyro5d", "pyro5e", "pyro5f", "pyro6", "delamar", "nyx1"}
 
 // buildStarMap: the star map document or one globe texture, built from the game files and cached per build.
 func (g *gameFiles) buildStarMap(n string) ([]byte, error) {
@@ -940,7 +1015,10 @@ func outfitDoc(n string) (string, bool) {
 		return "", false
 	}
 	id := strings.TrimSuffix(strings.TrimPrefix(n, "item/"), ".json.gz")
-	return id, id != "" && !strings.ContainsAny(id, "./")
+	// a draw frame's pose has a dot ("<piece>@draw-aim.3"): allowed there only (KinaImma 12-24: every draw frame was refused
+	// here, so drawing or holstering never animated, it just flipped)
+	base, pose, _ := strings.Cut(id, "@")
+	return id, base != "" && !strings.ContainsAny(base, "./") && !strings.Contains(pose, "/") && !strings.Contains(pose, "..")
 }
 
 var (
@@ -958,6 +1036,12 @@ func outfitIndexIDs() []string {
 
 // isOutfit: id is an outfit document (from the cached index; built once if it isn't cached yet)
 func (g *gameFiles) isOutfit(id string) bool {
+	if base, pose, ok := strings.Cut(id, "@"); ok { // a piece in one of the game's poses (live.outfitPoses)
+		if !live.IsPose(pose) {
+			return false
+		}
+		id = base
+	}
 	outfitMu.Lock()
 	set := outfitSet
 	outfitMu.Unlock()
@@ -1066,16 +1150,18 @@ func (g *gameFiles) finishShip(doc string, texs []string) {
 	defer release()
 	work := make(chan string)
 	var wg sync.WaitGroup
-	n := max(1, runtime.NumCPU()/2)
+	n := buildWorkers(max(1, runtime.NumCPU()/2))
 	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer buildThread()()
 			for t := range work {
 				name := "tex/" + strings.TrimSuffix(t, ".png") + ".webp"
 				if g.cache.has(name) {
 					continue
 				}
+				buildPause() // the cache build: not while you play
 				if _, err := g.once(name, func() ([]byte, error) { return g.buildFile(doc, name) }); err != nil {
 					log.Printf("game data: %s: %s not made: %v", doc, name, err)
 					g.cache.drop(doc, name)
@@ -1192,14 +1278,19 @@ func (g *gameFiles) handle(w http.ResponseWriter, r *http.Request) {
 		case "detect":
 			g.refresh(true)
 		case "clear":
-			if g.pb.busy() { // never under the cache build (it would write into a folder being deleted)
-				writeJSON(w, map[string]any{"error": "The game cache is being built: clear it once that's done"})
+			// never under the cache build (it would write into a folder being deleted), an import or an export
+			if err := g.lockCache("clear", "clear it once that's done"); err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
 				return
 			}
-			g.mu.Lock()
-			g.closeLocked()
-			g.mu.Unlock()
-			if err := g.cache.clear(); err != nil {
+			err := func() error {
+				defer g.unlockCache() // a panic in clear mustn't leave the cache busy until restart
+				g.mu.Lock()
+				g.closeLocked()
+				g.mu.Unlock()
+				return g.cache.clear()
+			}()
+			if err != nil {
 				writeJSON(w, map[string]any{"error": "Some files couldn't be deleted: " + err.Error()})
 				return
 			}
@@ -1283,4 +1374,11 @@ func portableDiskStale() {
 	portableDiskMemo.Lock()
 	portableDiskMemo.at = time.Time{}
 	portableDiskMemo.Unlock()
+}
+
+// recoverLog: a background build that panics (a game file this build can't read) is logged, not the end of the app
+func recoverLog(what string) {
+	if r := recover(); r != nil {
+		log.Printf("game data: %s failed: %v", what, r)
+	}
 }

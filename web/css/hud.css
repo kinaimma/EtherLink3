@@ -1,0 +1,83 @@
+/* The HUD's items (hud-core.js): over the game (hud.html) and in the HUD app's previews. Interlink's look: cyan
+   lines, corner brackets, Bahnschrift. Every size is a multiple of --hk (the screen's height / 1080 × the HUD's size)
+   and --is (the item's own size). Warning colors never change with the text color. */
+.hud-root{position:absolute;inset:0;overflow:hidden;font-family:"Bahnschrift","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:var(--htext,#dff6ff);
+  --hk:1;--hbox:.55;--hto:1;--hc:#5fe3ff;--hw:#ffb547;--hr:#ff4d5e;--hg:#5ee08a;pointer-events:none;user-select:none;-webkit-font-smoothing:antialiased}
+.hud-root .hi{position:absolute;width:max-content;font-size:calc(13px * var(--hk) * var(--is,1));line-height:1.2;white-space:nowrap;opacity:var(--hto)}
+/* the tile: label over value */
+.hud-root .hi.tile{display:flex;flex-direction:column;gap:.15em;padding:.45em .75em .5em;min-width:5.5em}
+.hud-root .hi.tile.row{flex-direction:row;align-items:baseline;gap:.5em}
+/* after .tile (display:flex), or a hidden box still shows as an empty frame or a "—" (KinaImma 12-24) */
+.hud-root .hi.hide,.hud-root .hi.tile.hide{display:none}
+.hud-root .hl{font-style:normal;font-size:.68em;font-weight:600;letter-spacing:.16em;text-transform:uppercase;opacity:.82}
+.hud-root .hv{font-size:1.55em;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.hud-root .hv.sm{font-size:1.05em;max-width:18em;overflow:hidden;text-overflow:ellipsis}
+.hud-root .hi u,.hud-root .hv u{text-decoration:none;font-size:.6em;font-weight:600;margin-left:.15em;opacity:.8;letter-spacing:.06em}
+.hud-root .hi.row>b{font-size:1.4em;font-weight:700;font-variant-numeric:tabular-nums}
+.hud-root .hbig{font-size:1.6em;font-weight:800;letter-spacing:.14em}
+.hud-root s.hb{display:block;text-decoration:none;height:.28em;min-width:6em;background:rgba(255,255,255,.12);overflow:hidden}
+.hud-root s.hb i{display:block;height:100%;background:var(--hc);transition:width .4s}
+.hud-root s.hb.s i{background:#7fb8ff}.hud-root s.hb.hp i{background:var(--hg)}
+.hud-root s.hb.warn i{background:var(--hw)}.hud-root s.hb.crit i{background:var(--hr)}
+.hud-root .hpair{display:grid;grid-template-columns:auto 7em auto;align-items:center;gap:.25em .55em}
+.hud-root .hpair b{font-variant-numeric:tabular-nums;font-weight:700;text-align:right}
+.hud-root .hring{width:2.6em;height:2.6em;align-self:center}
+.hud-root .hring path{fill:none;stroke-width:4;stroke:var(--hc)}.hud-root .hring .warn{stroke:var(--hw)}.hud-root .hring .crit{stroke:var(--hr)}
+.hud-root .hlamp{font-size:.75em;font-weight:700;letter-spacing:.12em;padding:.2em .5em;border:1px solid rgba(255,255,255,.25);opacity:.6}
+.hud-root .hlamp.warn{opacity:1;color:#1a1000;background:var(--hw);border-color:var(--hw)}
+.hud-root .hlamp.crit{opacity:1;color:#fff;background:var(--hr);border-color:var(--hr)}
+.hud-root .hlamp.blink{animation:hblink .7s steps(1) infinite}
+.hud-root .hpips{display:flex;gap:.25em}.hud-root .hpips i{width:.8em;height:.8em;border:1px solid currentColor;opacity:.5}.hud-root .hpips i.on{background:var(--hw);border-color:var(--hw);opacity:1}
+.hud-root .st-crit .hpips i.on{background:var(--hr);border-color:var(--hr)}
+.hud-root .hi.st-warn .hv,.hud-root .hi .warn{color:var(--hw)}
+.hud-root .hi.st-crit .hv,.hud-root .hi .crit{color:var(--hr)}
+.hud-root .hi.st-crit.tile{animation:hpulse 1.2s ease-in-out infinite}
+.hud-root .hi.st-na{opacity:calc(var(--hto) * .55)}
+/* looks: Glass (default), Box, Text only */
+.hud-root .hi.tile,.hud-root .hu{position:relative;background:rgba(8,22,34,calc(var(--ibox,var(--hbox)) * .8));border:1px solid rgba(95,227,255,calc(.18 + var(--ibox,var(--hbox)) * .3))}
+.hud-root .hi.tile::before,.hud-root .hi.tile::after,.hud-root .hu::before,.hud-root .hu::after{content:"";position:absolute;width:.55em;height:.55em;pointer-events:none}
+.hud-root .hi.tile::before,.hud-root .hu::before{left:-1px;top:-1px;border-left:2px solid var(--hc);border-top:2px solid var(--hc)}
+.hud-root .hi.tile::after,.hud-root .hu::after{right:-1px;bottom:-1px;border-right:2px solid var(--hc);border-bottom:2px solid var(--hc)}
+.hud-root[data-bg="box"] .hi.tile,.hud-root[data-bg="box"] .hu,.hud-root .hi.bg-box.tile,.hud-root .hi.bg-box .hu{background:rgba(5,13,20,var(--ibox,var(--hbox)));border-color:rgba(95,227,255,.4)}
+.hud-root[data-bg="text"] .hi.tile,.hud-root[data-bg="text"] .hu,.hud-root .hi.bg-text.tile,.hud-root .hi.bg-text .hu{background:none;border-color:transparent}
+.hud-root[data-bg="text"] .hi.tile::before,.hud-root[data-bg="text"] .hi.tile::after,.hud-root .hi.bg-text.tile::before,.hud-root .hi.bg-text.tile::after{display:none}
+/* the outline keeps text readable over a bright sky; Text only uses the strong one */
+.hud-root[data-outline="soft"] .hi{text-shadow:0 0 .2em rgba(0,0,0,.85),0 1px 1px rgba(0,0,0,.7)}
+.hud-root[data-outline="strong"] .hi,.hud-root[data-bg="text"] .hi,.hud-root .hi.bg-text{text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 0 .3em #000}
+/* ---------- the party: one box per ship or player ---------- */
+.hud-root .hparty{display:flex;gap:.5em;align-items:flex-start}
+.hud-root .hparty.row{flex-direction:column}
+.hud-root .hpc{display:flex;flex-direction:column;gap:.45em}
+.hud-root .hparty.row .hpc{flex-direction:row}
+.hud-root .hu{width:17em;padding:.45em .7em .55em;overflow:hidden;border-left:.2em solid var(--hc);isolation:isolate}
+.hud-root .hu.st-warn{border-left-color:var(--hw)}.hud-root .hu.st-crit{border-left-color:var(--hr);box-shadow:0 0 .6em rgba(255,77,94,.35)}
+.hud-root .hu-h{display:flex;align-items:baseline;gap:.5em}
+.hud-root .hu-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:1.05em;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.hud-root .hu.you .hu-n{color:#ffd08a}
+.hud-root .hu-tag{flex:none;text-transform:uppercase;font-size:.62em;font-weight:700;letter-spacing:.14em;padding:.1em .4em;background:rgba(95,227,255,.16);color:#bff3ff;border:1px solid rgba(95,227,255,.45)}
+.hud-root .hu-tag.off{background:rgba(255,181,71,.2);color:#ffe2b0;border-color:rgba(255,181,71,.6)}
+.hud-root .hu-loc{font-size:.86em;font-weight:700;overflow:hidden;text-overflow:ellipsis;margin-top:.1em}
+.hud-root .hu-act{font-size:.8em;font-weight:400;opacity:.85;letter-spacing:.03em;margin:.1em 0 .25em;overflow:hidden;text-overflow:ellipsis}
+.hud-root .hu-b{display:grid;grid-template-columns:2.6em 1fr 2.8em;align-items:center;gap:.45em;font-size:.78em;margin-top:.15em}
+.hud-root .hu-b i{font-style:normal;font-weight:600;letter-spacing:.12em;opacity:.8}.hud-root .hu-b b{text-align:right;font-variant-numeric:tabular-nums}
+.hud-root .hu-b s.hb{min-width:0}
+.hud-root .hu-crew{margin-top:.35em;border-top:1px solid rgba(95,227,255,.2);padding-top:.25em}
+.hud-root .hu-cr{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) 2.6em;gap:.5em;font-size:.8em;align-items:baseline}
+.hud-root .hu-cr b{font-weight:700;overflow:hidden;text-overflow:ellipsis;max-width:8em}.hud-root .hu-cr.you b{color:#ffd08a}
+.hud-root .hu-cr span{font-weight:400;opacity:.8;overflow:hidden;text-overflow:ellipsis}.hud-root .hu-cr em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.hud-root .hu-cr.dead{color:var(--hr)}
+.hud-root .hu-pic{position:absolute;right:.6em;top:1.6em;width:3.6em;height:3.6em;background:var(--hc);opacity:.3;z-index:-1;-webkit-mask:var(--pic) center/contain no-repeat;mask:var(--pic) center/contain no-repeat}
+.hud-root .hu.st-warn .hu-pic{background:var(--hw)}.hud-root .hu.st-crit .hu-pic{background:var(--hr)}
+/* off site: faded, dashed, hatched; no contact: dimmer still; destroyed / down: red hatch and a stamp that flashes until respawn */
+.hud-root .hu.off{opacity:.74;border-style:dashed;background-image:repeating-linear-gradient(135deg,rgba(255,181,71,.07) 0 .35em,transparent .35em .9em)}
+.hud-root .hu.st-lost{opacity:.5;filter:grayscale(.7)}
+.hud-root .hu.st-dead{border-color:var(--hr);border-left-color:var(--hr);background:rgba(60,6,12,calc(var(--hbox) * .9 + .2));background-image:repeating-linear-gradient(135deg,rgba(255,77,94,.22) 0 .4em,transparent .4em .9em)}
+.hud-root .hu.st-dead .hu-b,.hud-root .hu.st-dead .hu-loc,.hud-root .hu.st-dead .hu-act{opacity:.45}
+.hud-root .hu-stamp{position:absolute;left:50%;top:55%;transform:translate(-50%,-50%) rotate(-4deg);font-size:1.15em;font-weight:800;letter-spacing:.18em;color:#fff;background:var(--hr);
+  padding:.15em .6em;box-shadow:0 0 .8em rgba(255,77,94,.8);animation:hflash 1s steps(1) infinite;text-shadow:none}
+@keyframes hflash{50%{background:#7a0b17;box-shadow:none}}
+@keyframes hblink{50%{opacity:.25}}
+@keyframes hpulse{50%{box-shadow:0 0 .9em rgba(255,77,94,.55)}}
+@media (prefers-reduced-motion:reduce){.hud-root .hu-stamp,.hud-root .hlamp.blink,.hud-root .hi.st-crit.tile{animation:none}}
+/* HUD setup: the selected item */
+.hud-root .hi.sel{outline:2px solid #ff5fd2;outline-offset:3px}

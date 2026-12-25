@@ -95,8 +95,11 @@ function creditsBox(){
       <span>Telemetry</span><a href="https://github.com/SpartanWolf723/sc-telemetry-api">sc-telemetry-api</a>
       <span>FPS DPS</span><a href="https://citizen-starter-guide.com/star-citizen-fps-weapon-dps-calculator/" title="Method and reload timing">Citizen Starter Guide</a>
       <span>Signature reader</span><a href="https://github.com/loggood22/sc-signature" title="Auto scan: the HUD reader and its digit data (MIT)">sc-signature</a>
+      <span>HUD space picture</span><a href="https://images.nasa.gov/details/PIA26385" title="NEOWISE's last image: NASA/JPL-Caltech/IPAC/UCLA">NASA/JPL-Caltech</a>
     </div>
-    <div class="ch-ver">v${esc(v)} · Alpha 4.10.3</div>
+    <div class="ch-h">Thanks</div>
+    <div class="ch-src"><span>On foot model</span><b title="For sharing Spooner Systems' on foot model files and attach points">CitizenSpooner</b></div>
+    <div class="ch-ver">v${esc(v)} · Alpha ${esc(document.getElementById("verTag")?.textContent || "5.0")}</div>
   </div>`;
 }
 function creditsHero(){
@@ -125,7 +128,7 @@ async function uploadArt(file){
 }
 function viewCredits(){
   if (!ART.info && App.desktop && !BAKED) loadArtInfo();
-  return UIx.head("Ether Link", "Credits") + `<div class="panel"><div class="panel-title">Credits & sources</div>
+  return UIx.head("About", "Credits") + `<div class="panel"><div class="panel-title">Credits & sources</div>
     ${creditsHero()}${artControls()}
     <p class="hint">SC · Ether Link is a fan-made tool and isn't affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen® is a trademark of Cloud Imperium Rights LLC.</p></div>`;
 }
@@ -137,9 +140,9 @@ function fitCredits(){
   if (m.tagName === "VIDEO" && matchMedia("(prefers-reduced-motion: reduce)").matches) document.querySelectorAll(".ch-hero video").forEach(v => v.pause());
 }
 function viewFeatures(){
-  return UIx.head("Ether Link", "Features") + `<div class="panel"><div class="panel-title">Everything in Ether Link</div>
+  return UIx.head("About", "Features") + `<div class="panel"><div class="panel-title">Everything in Ether Link</div>
     <div class="ab-feats">${App.features.filter(f => f.id !== "about" && !f.hidden).map(f => `<button class="ab-feat" data-feature-go="${f.id}" style="--f-rgb:${f.rgb}"><span class="fi">${f.icon}</span><span class="ab-ft"><b>${esc(f.name)}</b><small>${esc(f.tagline || "")}</small><span>${esc(f.desc)}</span></span></button>`).join("")}</div></div>
-    <div class="panel mt"><div class="panel-title">Version</div><div class="kv"><b>App</b><span class="mono">SC · Ether Link ${esc(App.info?.version || "dev")}${BAKED ? " · custom build" : ""}</span><b>Game data</b><span class="mono">Alpha 4.10.3</span></div></div>`;
+    <div class="panel mt"><div class="panel-title">Version</div><div class="kv"><b>App</b><span class="mono">SC · Ether Link ${esc(App.info?.version || "dev")}${BAKED ? " · custom build" : ""}</span><b>Game data</b><span class="mono">Alpha ${esc(document.getElementById("verTag")?.textContent || "5.0")}</span></div></div>`;
 }
 function onClick(e){
   const a = e.target.closest("[data-act]"); if (!a) return;

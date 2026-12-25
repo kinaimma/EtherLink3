@@ -2,12 +2,15 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,10 +19,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
-const userAgent = "SC-EtherLink/" + appVersion + " (personal desktop tool)"
+var userAgent = "SC-EtherLink/" + appVersion + " (personal desktop tool)"
 
 var httpClient = &http.Client{Timeout: 25 * time.Second}
 
@@ -30,16 +34,19 @@ var httpClient = &http.Client{Timeout: 25 * time.Second}
 // a small rate limit.
 type wikiProxy struct {
 	dir   string
-	mu    sync.Mutex
-	last  time.Time
 	ttl   time.Duration
 	pathR *regexp.Regexp
+	gate  *upstreamGate // spacing, one call per address, a pause after failures (upstream.go)
 }
 
 func newWikiProxy(dir string) *wikiProxy {
 	_ = os.MkdirAll(dir, 0o755)
-	return &wikiProxy{dir: dir, ttl: 12 * time.Hour, pathR: regexp.MustCompile(`^/api/[A-Za-z0-9._~/-]+$`)}
+	return &wikiProxy{dir: dir, ttl: 12 * time.Hour, pathR: regexp.MustCompile(`^/api/[A-Za-z0-9._~/-]+$`), gate: newUpstreamGate("The Star Citizen Wiki API", 350*time.Millisecond)}
 }
+
+// wikiMissTTL: how long a "not found" is remembered (12-21 drill: pages asked again for the same missing locations on
+// every visit)
+const wikiMissTTL = time.Hour
 
 func (p *wikiProxy) handle(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -69,30 +76,40 @@ func (p *wikiProxy) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p.mu.Lock()
-	if wait := 350*time.Millisecond - time.Since(p.last); wait > 0 {
-		time.Sleep(wait)
-	}
-	p.last = time.Now()
-	p.mu.Unlock()
-
-	req, _ := http.NewRequestWithContext(r.Context(), "GET", upstream, nil)
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/json")
-	resp, err := httpClient.Do(req)
-	var body []byte
-	if err == nil {
-		body, err = io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-		resp.Body.Close()
-		if err == nil && resp.StatusCode != 200 {
-			err = fmt.Errorf("Star Citizen Wiki API answered %d", resp.StatusCode)
-			if resp.StatusCode == 404 || resp.StatusCode == 422 {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(resp.StatusCode)
-				_, _ = w.Write(body)
-				return
-			}
+	miss := strings.TrimSuffix(file, ".json") + ".miss"
+	if st, err := os.Stat(miss); err == nil && !fresh && time.Since(st.ModTime()) < wikiMissTTL {
+		if b, err := os.ReadFile(miss); err == nil && len(b) > 3 {
+			w.Header().Set("X-Cache", "hit")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(int(b[0]-'0')*100 + int(b[1]-'0')*10 + int(b[2]-'0'))
+			_, _ = w.Write(b[3:])
+			return
 		}
+	}
+	body, code, err := p.gate.do(r.Context(), upstream, func(ctx context.Context) ([]byte, int, error) {
+		req, _ := http.NewRequestWithContext(ctx, "GET", upstream, nil)
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("Accept", "application/json")
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		if err != nil {
+			return nil, 0, err
+		}
+		if resp.StatusCode != 200 {
+			return b, resp.StatusCode, fmt.Errorf("Star Citizen Wiki API answered %d", resp.StatusCode)
+		}
+		return b, 200, nil
+	})
+	if code == 404 || code == 422 { // not found: pass it on, and remember it for a while
+		_ = writeFileAtomic(miss, append([]byte(strconv.Itoa(code)), body...), false)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_, _ = w.Write(body)
+		return
 	}
 	if err != nil {
 		// Serve a stale copy if we have one.
@@ -105,7 +122,7 @@ func (p *wikiProxy) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Couldn't reach the Star Citizen Wiki API: "+err.Error(), 502)
 		return
 	}
-	_ = writeAtomic(file, body)
+	_ = writeFileAtomic(file, body, false) // a cache: no need to wait for the disk
 	w.Header().Set("X-Cache", "miss")
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(body)
@@ -210,6 +227,52 @@ func handleRadioDiscover(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"candidates": out, "scanned": scanned, "errors": errs})
 }
 
+// The radio URL is typed or pasted by the player (or comes from a scan), so the app must not become a way for a page
+// to reach this PC's or the LAN's own services (router pages, other local apps) (stress test 12-20). The address is
+// checked after the name is resolved, at every connection (redirects too), so a name that points home is caught.
+var radioDialer = &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: publicOnly}
+
+var radioTransport = &http.Transport{
+	Proxy: nil, // a local proxy would itself be refused by publicOnly
+	DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return radioDialer.DialContext(ctx, network, addr)
+	},
+	TLSHandshakeTimeout: 15 * time.Second,
+	MaxIdleConns:        8,
+	IdleConnTimeout:     60 * time.Second,
+	ForceAttemptHTTP2:   true, // as the default transport does (a custom DialContext turns it off otherwise)
+}
+
+var radioCGNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+func publicOnly(network, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || radioCGNAT.Contains(ip) {
+		return fmt.Errorf("%s is a local or private address: radio streams must be on the internet", ip)
+	}
+	return nil
+}
+
+// radioType: the stream's Content-Type if it is a media type; anything else (an HTML page, a script) is served as
+// audio, never as something the app window would run
+func radioType(ct string) string {
+	mt := strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
+	switch {
+	case strings.HasPrefix(mt, "audio/"), mt == "application/ogg",
+		mt == "application/vnd.apple.mpegurl", mt == "application/x-mpegurl":
+		return ct
+	}
+	return "audio/mpeg"
+}
+
 type icyCache struct {
 	at    time.Time
 	value map[string]string
@@ -239,6 +302,19 @@ func handleRadioMeta(w http.ResponseWriter, r *http.Request) {
 	icyMu.Unlock()
 	res := readICY(u)
 	icyMu.Lock()
+	if len(icyStore) >= 64 { // (stress test 12-20) one entry per URL ever asked about: kept small
+		var oldest string
+		for k, c := range icyStore {
+			if time.Since(c.at) > 20*time.Second {
+				delete(icyStore, k)
+			} else if oldest == "" || c.at.Before(icyStore[oldest].at) {
+				oldest = k
+			}
+		}
+		if len(icyStore) >= 64 {
+			delete(icyStore, oldest)
+		}
+	}
 	icyStore[u] = icyCache{time.Now(), res}
 	icyMu.Unlock()
 	writeJSON(w, res)
@@ -246,7 +322,7 @@ func handleRadioMeta(w http.ResponseWriter, r *http.Request) {
 
 func readICY(u string) map[string]string {
 	out := map[string]string{}
-	c := &http.Client{Timeout: 8 * time.Second}
+	c := &http.Client{Timeout: 8 * time.Second, Transport: radioTransport}
 	req, _ := http.NewRequest("GET", u, nil)
 	req.Header.Set("Icy-MetaData", "1")
 	req.Header.Set("User-Agent", userAgent)
@@ -294,7 +370,7 @@ func handleRadioStream(w http.ResponseWriter, r *http.Request) {
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", u, nil)
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := (&http.Client{}).Do(req) // no timeout: live stream
+	resp, err := (&http.Client{Transport: radioTransport}).Do(req) // no timeout: live stream
 	if err != nil {
 		http.Error(w, err.Error(), 502)
 		return
@@ -304,11 +380,8 @@ func handleRadioStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "stream answered "+resp.Status, 502)
 		return
 	}
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" || strings.Contains(ct, "text/html") {
-		ct = "audio/mpeg"
-	}
-	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Type", radioType(resp.Header.Get("Content-Type")))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	fl, _ := w.(http.Flusher)
 	buf := make([]byte, 16<<10)
@@ -366,7 +439,7 @@ func handleHCNNews(cacheDir string) http.HandlerFunc {
 			return
 		}
 		b, _ := json.Marshal(out)
-		_ = writeAtomic(file, b)
+		_ = writeFileAtomic(file, b, false) // a cache: no need to wait for the disk
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(b)
 	}

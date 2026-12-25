@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -27,9 +28,8 @@ import (
 
 type uexProxy struct {
 	dir   string
-	mu    sync.Mutex
-	last  time.Time
 	pathR *regexp.Regexp
+	gate  *upstreamGate // spacing, one call per address, a pause after failures (upstream.go)
 
 	hmu  sync.Mutex
 	hist *uexHistory
@@ -55,7 +55,7 @@ var uexTTL = map[string]time.Duration{
 
 func newUEXProxy(dir string) *uexProxy {
 	_ = os.MkdirAll(dir, 0o755)
-	p := &uexProxy{dir: dir, pathR: regexp.MustCompile(`^/[a-z_]+/?$`)}
+	p := &uexProxy{dir: dir, pathR: regexp.MustCompile(`^/[a-z_]+/?$`), gate: newUpstreamGate("UEX", 600*time.Millisecond)}
 	p.hist = loadUEXHistory(filepath.Join(dir, "uex-history.json"))
 	return p
 }
@@ -116,7 +116,7 @@ func (p *uexProxy) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 502)
 		return
 	}
-	_ = writeAtomic(file, body)
+	_ = writeFileAtomic(file, body, false) // a cache: no need to wait for the disk
 	if resource == "commodities_prices_all" {
 		p.record(body)
 	}
@@ -124,14 +124,12 @@ func (p *uexProxy) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *uexProxy) fetch(r *http.Request, upstream, token string) ([]byte, error) {
-	p.mu.Lock()
-	if wait := 600*time.Millisecond - time.Since(p.last); wait > 0 {
-		time.Sleep(wait)
-	}
-	p.last = time.Now()
-	p.mu.Unlock()
+	body, _, err := p.gate.do(r.Context(), upstream+"\x00"+token, func(ctx context.Context) ([]byte, int, error) { return p.call(ctx, upstream, token) })
+	return body, err
+}
 
-	req, _ := http.NewRequestWithContext(r.Context(), "GET", upstream, nil)
+func (p *uexProxy) call(ctx context.Context, upstream, token string) ([]byte, int, error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", upstream, nil)
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
@@ -139,12 +137,12 @@ func (p *uexProxy) fetch(r *http.Request, upstream, token string) ([]byte, error
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't reach UEX: %v", err)
+		return nil, 0, fmt.Errorf("couldn't reach UEX: %v", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 48<<20))
 	if err != nil {
-		return nil, fmt.Errorf("UEX connection dropped: %v", err)
+		return nil, 0, fmt.Errorf("UEX connection dropped: %v", err)
 	}
 	var env struct {
 		Status  string `json:"status"`
@@ -159,12 +157,14 @@ func (p *uexProxy) fetch(r *http.Request, upstream, token string) ([]byte, error
 		if msg == "" {
 			msg = resp.Status
 		}
+		code := resp.StatusCode
 		if env.Status == "requests_limit_reached" {
 			msg = "UEX request limit reached for now; try again in a minute"
+			code = 429
 		}
-		return nil, fmt.Errorf("UEX answered %d (%s)", resp.StatusCode, msg)
+		return nil, code, fmt.Errorf("UEX answered %d (%s)", resp.StatusCode, msg)
 	}
-	return body, nil
+	return body, 200, nil
 }
 
 func (p *uexProxy) clear() int {
@@ -253,7 +253,7 @@ func (p *uexProxy) record(body []byte) {
 		p.hist.Points[code] = s[i:]
 	}
 	if b, err := json.Marshal(p.hist); err == nil {
-		_ = writeAtomic(p.hist.path, b)
+		_ = writeFileAtomic(p.hist.path, b, false) // a cache: no need to wait for the disk
 	}
 }
 

@@ -1,0 +1,302 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>FrontierNav admin</title><style>
+:root{--acc:#29d3ff;--acc-rgb:41,211,255;--text:#d3ebf7;--dim:#7497ab;--dim2:#4d6b7e;--line:#143a55;--green:#3ef0a0;--red:#ff5468;--amber:#ffb547;
+--font:"Bahnschrift","Segoe UI",system-ui,sans-serif;--mono:"Cascadia Mono","Consolas",monospace}
+*{box-sizing:border-box}body{margin:0;font-family:var(--font);color:var(--text);background:radial-gradient(1200px 700px at 85% -10%,rgba(27,126,216,.16),transparent 60%),linear-gradient(#02060b,#061019);min-height:100vh}
+.top{display:flex;align-items:center;gap:18px;padding:16px 28px;border-bottom:1px solid var(--line);background:rgba(7,20,33,.97)}
+.logo{font-size:19px;letter-spacing:.22em;font-weight:700;color:#fff}.logo i{font-style:normal;color:var(--acc);margin:0 8px}.logo span{font-weight:400;letter-spacing:.18em}
+.host{font:12px var(--mono);color:var(--dim)}.sp{flex:1}
+.btn{white-space:nowrap;font:600 12px/1 var(--font);letter-spacing:.12em;text-transform:uppercase;color:#fff;background:rgba(var(--acc-rgb),.12);border:1px solid rgba(var(--acc-rgb),.55);border-radius:4px;padding:9px 13px;cursor:pointer}
+.btn.ghost{background:transparent;border-color:rgba(var(--acc-rgb),.3);color:var(--text)}.btn.xs{padding:6px 9px;font-size:10.5px}
+.btn.red{border-color:rgba(255,84,104,.6);color:#ffc1c9;background:rgba(255,84,104,.08)}.btn.on{background:rgba(var(--acc-rgb),.3);border-color:var(--acc)}
+.wrap{padding:22px 28px;display:grid;grid-template-columns:420px 1fr;gap:18px}
+.panel{position:relative;background:rgba(9,22,36,.86);border:1px solid var(--line);border-radius:4px;padding:16px 18px}
+.panel:before,.panel:after{content:"";position:absolute;width:10px;height:10px;border:2px solid var(--acc)}
+.panel:before{left:-1px;top:-1px;border-right:0;border-bottom:0}.panel:after{right:-1px;bottom:-1px;border-left:0;border-top:0}
+.pt{display:flex;align-items:center;gap:10px;font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:#fff;margin-bottom:12px}
+.pt:before{content:"";width:7px;height:7px;background:var(--acc)}.pt em{font-style:normal;color:var(--dim);letter-spacing:.1em;margin-left:auto;font-size:11px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.stat{border:1px solid var(--line);border-radius:4px;padding:10px 12px}.stat span{display:block;font-size:10.5px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase}.stat b{font:700 24px/1.2 var(--mono);color:#fff}
+.lbl{font-size:10.5px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase;margin:12px 0 6px;display:block}
+.inp{width:100%;background:rgba(2,8,14,.7);border:1px solid var(--line);border-radius:4px;color:#fff;padding:10px 12px;font:14px var(--font)}
+.seg{display:flex;gap:6px}
+.hint{font-size:12.5px;color:var(--dim);line-height:1.45;margin:8px 0 0}
+.newkey{margin-top:14px;border:1px solid rgba(62,240,160,.5);background:rgba(62,240,160,.06);border-radius:4px;padding:12px}
+.newkey .k{font:700 20px var(--mono);letter-spacing:.08em;color:var(--green);margin:6px 0}
+.newkey small{color:var(--amber);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-weight:500;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid rgba(20,58,85,.6);vertical-align:middle}
+td.m{font-family:var(--mono);font-size:12.5px;color:var(--dim)}
+.h{color:#fff;font-weight:600}
+.tag{font:600 10px/1 var(--mono);letter-spacing:.1em;padding:4px 6px;border-radius:3px;border:1px solid rgba(var(--acc-rgb),.5);color:#8eeaff;white-space:nowrap}
+.tag.g{border-color:rgba(62,240,160,.55);color:var(--green)}.tag.r{border-color:rgba(255,84,104,.6);color:var(--red)}.tag.a{border-color:rgba(255,181,71,.6);color:var(--amber)}.tag.d{border-color:var(--dim2);color:var(--dim)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:var(--dim2)}.dot.on{background:var(--green);box-shadow:0 0 8px var(--green)}.dot.b{background:#4fb8ff;box-shadow:0 0 8px #4fb8ff}
+.q{display:inline-grid;place-items:center;width:17px;height:17px;border-radius:50%;border:1px solid rgba(var(--acc-rgb),.6);color:var(--acc);font:700 11px/1 var(--font);margin-left:8px;vertical-align:1px}
+tr.ban td{opacity:.55}tr.flag td{background:rgba(255,181,71,.06)}
+.acts{display:flex;gap:6px;justify-content:flex-end}
+.col{display:flex;flex-direction:column;gap:18px}
+.log div{display:flex;gap:10px;font-size:12.5px;padding:5px 0;border-bottom:1px solid rgba(20,58,85,.5)}.log span{font-family:var(--mono);color:var(--dim2);flex:none}
+.filters{display:flex;gap:6px;margin-left:auto}
+
+.center{max-width:460px;margin:90px auto}.center .panel{padding:24px}
+.qr{background:#fff;padding:8px;border-radius:4px;width:220px;margin:12px 0}
+.secret{font:600 15px var(--mono);letter-spacing:.1em;color:var(--green);margin:6px 0 14px}
+.err{color:var(--red);font-size:13px;min-height:18px;margin-top:8px}
+.modal{position:fixed;inset:0;background:rgba(2,6,10,.75);display:grid;place-items:center;z-index:50}
+.modal .panel{width:440px}
+.row{display:flex;gap:8px;align-items:center;margin-top:12px}
+.small{font-size:12px;color:var(--dim)}
+.hd{display:inline-block;max-width:17ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.alert{border-color:rgba(255,181,71,.6)}.alert .pt{color:#ffcf80}
+.scroll{max-height:520px;overflow:auto}
+textarea.inp{min-height:70px;resize:vertical;font:13px var(--mono)}
+a{color:var(--acc)}
+/* (12-21) emails stay hidden unless View › Show email is on (demos); email boxes type as dots then too */
+.mask{-webkit-text-security:disc}
+.hid{color:var(--dim2);font-style:italic}
+.vm{position:absolute;right:28px;top:56px;z-index:60;background:rgba(7,20,33,.98);border:1px solid var(--line);border-radius:4px;padding:6px;min-width:180px}
+.vm label{display:flex;align-items:center;gap:10px;padding:8px 10px;font-size:13px;cursor:pointer}.vm label:hover{background:rgba(var(--acc-rgb),.08)}
+.arow{display:grid;grid-template-columns:1fr 1.4fr 28px;gap:6px;margin-top:6px}.arow .inp{padding:8px 10px;font-size:13px}
+</style></head><body>
+<div class="top"><div class="logo">FRONTIERNAV<i>//</i><span id="role">ADMIN</span></div><div class="host" id="host"></div><div class="sp"></div>
+<span class="host" id="who"></span><button class="btn ghost xs" id="viewbtn" title="What this page shows">View ▾</button><button class="btn ghost xs" id="lock" style="display:none">Lock</button></div>
+<div id="app"></div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s), app = $("#app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const when = t => { if (!t) return "—"; const d = Date.now() / 1000 - t; if (d < 90) return "now"; if (d < 3600) return Math.round(d / 60) + " min ago"; if (d < 86400) return new Date(t * 1000).toTimeString().slice(0, 5); if (d < 7 * 86400) return Math.round(d / 86400) + " days ago"; return new Date(t * 1000).toDateString().slice(4, 10); };
+const day = t => t ? new Date(t * 1000).toDateString().slice(4, 10) : "—";
+const dot = s => `<span class="dot ${s === "game" ? "on" : s === "online" ? "b" : ""}"></span>`;
+let S = null, filter = "all", newKey = null;
+/* View menu: handles shown, emails hidden unless asked (remembered in this browser) */
+const VIEW = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem("fn_view") || "{}"); } catch {} return {handle: v.handle !== false, email: v.email === true}; })();
+const EMAIL_RE = /[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+/g;
+const em = e => VIEW.email ? esc(e) : `<span class="hid">email hidden</span>`;
+const noMail = t => VIEW.email ? esc(t) : esc(String(t ?? "").replace(EMAIL_RE, "•••"));
+const maskCls = () => VIEW.email ? "" : "mask";
+function setWho(){
+  const parts = [];
+  if (VIEW.handle && S?.myHandle) parts.push(esc(S.myHandle));
+  if (VIEW.email && (S?.email || window.helloEmail)) parts.push(esc(S?.email || window.helloEmail));
+  $("#who").innerHTML = parts.length ? "● " + parts.join(" · ") : (S || window.helloEmail ? "● Signed in" : "");
+}
+function viewMenu(){
+  const old = $(".vm"); if (old) return old.remove();
+  const m = document.createElement("div"); m.className = "vm";
+  m.innerHTML = `<label><input type="checkbox" data-v="handle" ${VIEW.handle ? "checked" : ""}> Show handle</label><label><input type="checkbox" data-v="email" ${VIEW.email ? "checked" : ""}> Show email</label>`;
+  m.onchange = e => { const k = e.target.dataset.v; VIEW[k] = e.target.checked; try { localStorage.setItem("fn_view", JSON.stringify(VIEW)); } catch {} setWho(); if (S) render(); };
+  document.body.appendChild(m);
+}
+document.addEventListener("click", e => { if (e.target.closest("#viewbtn")) return viewMenu(); if (!e.target.closest(".vm")) $(".vm")?.remove(); });
+/* group admins: a handle box and an email box per admin, + Add admin */
+function adminRows(list){
+  const rows = (list.length ? list : [{handle: "", email: ""}]).map(a => `<div class="arow"><input class="inp" data-ah placeholder="Handle" maxlength="40" value="${esc(a.handle || "")}"><input class="inp ${maskCls()}" data-ae placeholder="Sign-in email" type="text" autocomplete="off" spellcheck="false" value="${esc(a.email || "")}"><button class="btn ghost xs" data-arm title="Remove">✕</button></div>`).join("");
+  return `<div data-admins>${rows}</div><div class="row" style="margin-top:8px"><button class="btn ghost xs" data-aadd>+ Add admin</button></div>`;
+}
+function wireAdmins(root){
+  root.addEventListener("click", e => {
+    if (e.target.closest("[data-aadd]")){ root.querySelector("[data-admins]").insertAdjacentHTML("beforeend", `<div class="arow"><input class="inp" data-ah placeholder="Handle" maxlength="40"><input class="inp ${maskCls()}" data-ae placeholder="Sign-in email" type="text" autocomplete="off" spellcheck="false"><button class="btn ghost xs" data-arm title="Remove">✕</button></div>`); }
+    const x = e.target.closest("[data-arm]"); if (x){ const rows = root.querySelectorAll(".arow"); if (rows.length > 1) x.closest(".arow").remove(); else rows[0].querySelectorAll("input").forEach(i => { i.value = ""; }); }
+  });
+}
+const readAdmins = root => [...root.querySelectorAll(".arow")].map(r => ({handle: r.querySelector("[data-ah]").value.trim(), email: r.querySelector("[data-ae]").value.trim()})).filter(a => a.email);
+async function api(op, body = {}){
+  const r = await fetch("/admin/api", {method: "POST", headers: {"Content-Type": "application/json", "X-FN": "1"}, credentials: "same-origin", body: JSON.stringify({op, ...body})});
+  let j = {}; try { j = await r.json(); } catch {}
+  if (j.err === "SIGNED_OUT"){ start(); throw new Error("SIGNED_OUT"); }
+  return j;
+}
+const ERR = {BAD_CODE: "That code didn't match. Try the newest one.", LIMIT: "At the key limit for this group.", NOT_ALLOWED: "Not allowed.", PROTECTED: "Admins can't be banned here.", RATE: "Slow down a moment.", LOCKED: "Too many wrong codes. Try again in 15 minutes.", NAME: "Give the group a name.", VERSION: "Use a version like 3.1.0.", BAD_LOCKOUT: "That code didn't match, or it was already used.", NO_LOCKOUT: "No lockout code is set. Run relay\\reset-totp.ps1 first.", NETWORK: "Couldn't reach the server."};
+function modal(title, body, okText, fn, danger){
+  const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<div class="panel"><div class="pt">${esc(title)}</div>${body}<div class="err"></div><div class="row" style="justify-content:flex-end"><button class="btn ghost" data-x>Cancel</button><button class="btn ${danger ? "red" : ""}" data-ok>${esc(okText)}</button></div></div>`;
+  document.body.appendChild(m); const inp = m.querySelector("input"); if (inp) inp.focus();
+  m.querySelector("[data-x]").onclick = () => m.remove();
+  const go = async () => { const e = await fn(m); if (e) m.querySelector(".err").textContent = ERR[e] || e; else m.remove(); };
+  m.querySelector("[data-ok]").onclick = go; m.addEventListener("keydown", e => { if (e.key === "Enter") go(); if (e.key === "Escape") m.remove(); });
+}
+const codeField = `<span class="lbl">Authenticator code</span><input class="inp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" data-code>`;
+function confirmAct(title, text, okText, op, body, danger){ modal(title, `<p class="hint">${text}</p>`, okText, async () => { const j = await api(op, body); if (j.err) return j.err; if (j.key) newKey = {key: j.key, label: title}; await load(); }, danger); }
+// keys shown in their own row; one authenticator code lets that key be shown again for 6 minutes (server-side)
+const shown = {};
+async function showKey(id){
+  if (shown[id]){ delete shown[id]; return render(); }   // Hide key
+  const j = await api("showKey", {id});
+  if (j.key) return reveal(id, j);
+  if (j.err !== "NEED_CODE") return alert(ERR[j.err] || j.err);
+  modal("Show key", codeField, "Show", async m => { const r = await api("showKey", {id, code: m.querySelector("[data-code]").value}); if (r.err) return r.err; reveal(id, r); });
+}
+function reveal(id, j){ shown[id] = {key: j.key, until: Date.now() + (j.left || 0) * 1000}; render(); }
+const mmss = ms => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+function keyShow(k, cols){
+  const x = shown[k.id]; if (!x) return "";
+  return `<tr class="kshow"><td colspan="${cols}"><div class="newkey" style="margin:0 0 4px"><div class="k">${esc(x.key)}</div><div class="row" style="margin:0"><button class="btn xs" data-kcopy="${k.id}">⧉ Copy</button><small data-kleft="${k.id}">Hides in ${mmss(x.until - Date.now())} · no code needed until then</small><button class="btn ghost xs" data-show="${k.id}" style="margin-left:auto">Hide</button></div></div></td></tr>`;
+}
+setInterval(() => {
+  let gone = false;
+  for (const [id, x] of Object.entries(shown)){
+    const left = x.until - Date.now();
+    if (left <= 0){ delete shown[id]; gone = true; continue; }
+    const e = document.querySelector(`[data-kleft="${id}"]`); if (e) e.textContent = `Hides in ${mmss(left)} · no code needed until then`;
+  }
+  if (gone) render();
+}, 1000);
+
+async function start(){
+  $("#lock").style.display = "none";
+  const j = await fetch("/admin/api", {method: "POST", headers: {"Content-Type": "application/json", "X-FN": "1"}, body: JSON.stringify({op: "hello"})}).then(r => r.json()).catch(() => ({}));
+  window.helloEmail = j.email || ""; setWho(); $("#host").textContent = location.host;
+  if (j.stage === "in") return load();
+  const enroll = j.stage === "enroll";
+  app.innerHTML = `<div class="center"><div class="panel"><div class="pt">${enroll ? "Set up your authenticator" : "Authenticator code"}</div>
+    ${enroll ? `<p class="hint">Scan this with Google Authenticator, Microsoft Authenticator, Authy or your password manager, then enter the 6-digit code.</p>
+      <img class="qr" src="${j.qr}" alt="QR code"><div class="small">Or enter this setup key</div><div class="secret">${esc(j.secret)}</div>` : ""}
+    <input class="inp" id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456" style="font:700 22px var(--mono);letter-spacing:.3em;text-align:center">
+    <div class="err" id="cerr"></div><div class="row">${!enroll && j.owner ? `<button class="btn ghost xs" id="lost">Lost your authenticator?</button>` : ""}<span class="sp"></span><button class="btn" id="go">Sign in</button></div></div></div>`;
+  const lost = $("#lost"); if (lost) lost.onclick = () => modal("Lost your authenticator", `<p class="hint">Run <b>relay\\reset-totp.ps1</b> on your PC and enter the code it shows. Then set up a new authenticator.</p><span class="lbl">Lockout code</span><input class="inp" id="lo_c" autocomplete="off" spellcheck="false" style="font:600 16px var(--mono);letter-spacing:.08em">`, "Use code",
+    async m => { const r = await fetch("/admin/api", {method: "POST", headers: {"Content-Type": "application/json", "X-FN": "1"}, body: JSON.stringify({op: "lockout", code: m.querySelector("#lo_c").value})}).then(r => r.json()).catch(() => ({err: "NETWORK"}));
+      if (r.err) return r.err; setTimeout(start, 0); });
+  const go = async () => { const r = await fetch("/admin/api", {method: "POST", headers: {"Content-Type": "application/json", "X-FN": "1"}, body: JSON.stringify({op: "login", code: $("#code").value})}).then(r => r.json()); if (r.ok) load(); else $("#cerr").textContent = ERR[r.err] || "Couldn't sign in."; };
+  $("#go").onclick = go; $("#code").addEventListener("keydown", e => { if (e.key === "Enter") go(); }); $("#code").focus();
+}
+async function load(){ S = await api("state"); $("#lock").style.display = ""; $("#role").textContent = S.role === "owner" ? "ADMIN" : "GROUP ADMIN"; setWho(); render(); }
+$("#lock").onclick = async () => { await api("logout").catch(() => {}); start(); };
+
+/** a handle, shortened to fit (UppiesUppiesDown…), the whole one on hover */
+function hd(h){ return `<span class="hd" title="${esc(h)}">${esc(h)}</span>`; }
+function stats(list){ return `<div class="stats">${list.map(([k, v, c]) => `<div class="stat"><span>${k}</span><b ${c ? `style="color:${c}"` : ""}>${v}</b></div>`).join("")}</div>`; }
+function newKeyBox(){ return newKey ? `<div class="newkey"><span class="lbl" style="margin:0">${esc(newKey.label)}</span><div class="k">${esc(newKey.key)}</div><div class="row" style="margin:0"><button class="btn xs" data-copy>⧉ Copy</button><small>Show it again from Keys</small><button class="btn ghost xs" data-hide style="margin-left:auto">Hide</button></div></div>` : ""; }
+/* an activity line's admin: older lines named admins by email or its first part; shown as their handle unless Show email */
+function actorH(x){
+  if (VIEW.email) return hd(x);
+  const lx = String(x).toLowerCase(), all = [...(S?.admins || []), ...(S?.groups || []).flatMap(g => g.admins || [])];
+  if (S?.email && (lx === S.email.toLowerCase() || lx === S.email.toLowerCase().split("@")[0])) return "admin";
+  const a = all.find(a => a.email && (lx === a.email.toLowerCase() || lx === a.email.toLowerCase().split("@")[0]));
+  if (a) return a.handle ? hd(a.handle) : "group admin";
+  return x.includes("@") ? "•••" : hd(x);
+}
+/* (12-24) every line says who: the owner's own lines were stored as "admin" and shown with no name */
+function actorName(x){
+  if (!x) return "";
+  if (x === "admin") return S?.role === "owner" ? "You" : "FrontierNav admin";
+  if (x === "group admin") return "Group admin";
+  if (S?.myHandle && String(x).toLowerCase() === S.myHandle.toLowerCase()) return "You";
+  return actorH(x);
+}
+function activity(list, groups){ return `<div class="panel log"><div class="pt">Recent activity</div>${list.length ? list.map(a => `<div><span>${when(a.at)}</span>${a.actor ? `<b style="color:#d6bcff">${actorName(a.actor)}</b>&nbsp;` : ""}${noMail(a.text)}${groups && a.group_id ? ` <span>· ${esc(groups[a.group_id] || "")}</span>` : ""}</div>`).join("") : `<div class="small">Nothing yet</div>`}</div>`; }
+function keyActs(k){
+  const b = [];
+  if (k.state === "active") b.push(`<button class="btn ghost xs" data-show="${k.id}">${shown[k.id] ? "Hide key" : "Show key"}</button>`);
+  if (k.kind === "group" && k.state === "active") b.push(`<button class="btn ghost xs" data-reset="${k.id}" style="border-color:rgba(255,181,71,.6);color:#ffcf80">Reset</button><button class="btn red xs" data-regen="${k.id}">Regenerate</button>`);
+  if (S.role === "owner" && k.state === "active") b.push(`<button class="btn ghost xs" data-retire="${k.id}">Retire</button>`);
+  if (S.role === "owner" && k.kind === "user" && !k.used) b.push(`<button class="btn ghost xs" data-del="${k.id}">Delete</button>`);
+  return `<div class="acts">${b.join("")}</div>`;
+}
+function memberRows(list, group, owner){
+  if (!list.length) return `<tr><td colspan="4" class="small">${group ? "No members yet. Players join with this group's key." : "No accounts here."}</td></tr>`;   // (12-24)
+  return list.map(a => `<tr class="${a.banned ? "ban" : a.clash ? "flag" : ""}"><td class="h">${dot(a.s)}${hd(a.handle)}${a.was?.length ? ` <span class="small">was ${esc(a.was.join(", "))}</span>` : ""}${a.clash ? ` <span class="tag a">HANDLE CLASH</span>` : ""}${a.v ? ` <span class="tag" title="Verified">✓ VERIFIED</span>` : a.game && a.game.toLowerCase() !== String(a.handle).toLowerCase() ? ` <span class="small">in game as ${esc(a.game)}</span>` : ""}</td>
+    <td class="m">${day(a.first)}</td><td class="m">${a.s !== "off" ? (a.s === "game" ? "in game" : "online") : when(a.seen)}</td>
+    <td><div class="acts">${owner ? `${a.clash ? `<button class="btn ghost xs" data-keep="${a.id}">Keep</button>` : ""}<button class="btn ghost xs" data-sethandle="${a.id}">Set handle</button><button class="btn ghost xs" data-rkey="${a.id}">Reset key</button>${a.group ? `<button class="btn ghost xs" data-gban="${a.id}">Group ban</button>` : ""}${a.banned ? `<button class="btn ghost xs" data-unban="${a.id}">Unban</button>` : `<button class="btn red xs" data-ban="${a.id}">Ban</button>`}` : `<button class="btn red xs" data-gban="${a.id}">Ban</button>`}</div></td></tr>`).join("");
+}
+function groupPanel(g, owner){
+  const active = g.keys.filter(k => k.state === "active").length, quiet = g.quietUntil > Date.now() / 1000;
+  return `<div class="panel ${g.alert ? "alert" : ""}"><div class="pt">${esc(g.name)}<em>${g.members.length} members · admins ${esc(g.admins.map(a => a.handle || (VIEW.email ? a.email : "unnamed")).join(", ") || "none")}</em></div>
+    <div class="small" style="margin-bottom:10px">${g.alert ? `⚠ ${g.joins24} joins in the last day: has the key leaked?` : quiet ? `Join alerts quiet until ${day(g.quietUntil)} (${g.joins24} joins today)` : `${g.joins24} joins in the last day`}</div>
+    <table><tr><th>Key</th><th>Status</th><th>Members</th><th>Created</th><th></th></tr>${g.keys.map(k => `<tr><td class="h" style="font-family:var(--mono)">FNG-····-····-${esc(k.hint)}</td><td><span class="tag ${k.state === "active" ? "g" : "d"}">${k.state.toUpperCase()}</span></td><td>${k.members}</td><td class="m">${day(k.created)}</td><td>${keyActs(k)}</td></tr>${keyShow(k, 5)}`).join("")}</table>
+    <div class="row"><button class="btn xs" data-newgkey="${g.id}" ${active >= g.limit ? "disabled style='opacity:.4'" : ""}>+ Create key</button><span class="small">${active} of ${g.limit}</span>${owner ? `<button class="btn ghost xs" data-editg="${g.id}" style="margin-left:auto">Edit group</button>` : ""}</div>
+    ${owner ? "" : `<span class="lbl">Members</span><table><tr><th>Handle</th><th>Joined</th><th>Last seen</th><th></th></tr>${memberRows(g.members, g, false)}</table>`}
+    ${g.banned.length ? `<span class="lbl">Banned from ${esc(g.name)}</span><table>${g.banned.map(b => `<tr class="ban"><td class="h">${hd(b.handle)}</td><td class="m">${day(b.at)}</td><td><div class="acts" style="opacity:1"><button class="btn ghost xs" data-gunban="${b.id}" data-group="${g.id}">Unban</button></div></td></tr>`).join("")}</table>` : ""}
+    ${owner ? "" : activity(g.activity)}</div>`;
+}
+/** redraw, keeping whatever is typed in the boxes (and the cursor) */
+function render(){
+  const gaEl = $("#gadmins"), ga = gaEl ? [...gaEl.querySelectorAll(".arow")].map(r => ({handle: r.querySelector("[data-ah]").value, email: r.querySelector("[data-ae]").value})) : null;
+  const vals = {}; app.querySelectorAll("input[id], textarea[id], select[id]").forEach(e => { if (e.type !== "checkbox") vals[e.id] = e.value; });
+  const a = document.activeElement, aid = a && app.contains(a) ? a.id : "", ss = a?.selectionStart, se = a?.selectionEnd;
+  draw();
+  if (ga && $("#gadmins")) $("#gadmins").innerHTML = adminRows(ga);
+  for (const [id, v] of Object.entries(vals)){ const e = document.getElementById(id); if (e) e.value = v; }
+  if (aid){ const e = document.getElementById(aid); if (e){ e.focus(); try { if (ss != null) e.setSelectionRange(ss, se); } catch {} } }
+}
+function draw(){
+  if (!S) return;
+  if (S.role === "group"){
+    app.innerHTML = `<div class="wrap" style="grid-template-columns:1fr">${newKeyBox()}${S.groups.map(g => groupPanel(g, false)).join("")}</div>`;
+    return wire();
+  }
+  const gname = Object.fromEntries(S.groups.map(g => [g.id, g.name]));
+  const list = S.accounts.filter(a => filter === "all" || (filter === "game" && a.s === "game") || (filter === "online" && a.s === "online") || (filter === "flag" && a.clash) || (filter === "ban" && a.banned));
+  const v = S.version;
+  app.innerHTML = `<div class="wrap"><div class="col">
+    <div class="panel"><div class="pt">Overview</div>${stats([["Accounts", S.overview.accounts], ["In game", S.overview.game, "var(--green)"], ["Online", S.overview.online, "#7cc8ff"], ["Banned", S.overview.banned, "var(--red)"]])}</div>
+    <div class="panel"><div class="pt">Create a key</div>
+      <div class="seg"><button class="btn ${window.kind !== "group" ? "on" : "ghost"}" data-kind="user">User key</button><button class="btn ${window.kind === "group" ? "on" : "ghost"}" data-kind="group">Group key</button></div>
+      ${window.kind === "group" ? `<span class="lbl">Group name (members see it)</span><input class="inp" id="gname" maxlength="24">
+        <span class="lbl">Group admins</span><div id="gadmins">${adminRows([])}</div>
+        <span class="lbl">Key limit</span><input class="inp" id="glimit" value="1" style="width:90px">
+        <p class="hint">Also add each admin's email to the FrontierNav Admins policy in Cloudflare Zero Trust.</p>`
+      : `<span class="lbl">User: who it's for (only you see this)</span><input class="inp" id="ulabel" maxlength="40">`}
+      <div class="row"><button class="btn" id="mk">Create key</button></div>${newKeyBox()}</div>
+    <div class="panel"><div class="pt">App version</div><div style="font-size:14px;color:#fff">${v.min ? `Requires ${esc(v.min)} ${v.critical ? "now" : v.after ? "from " + day(v.after) : ""}` : "No minimum yet"}</div>
+      <div class="row"><input class="inp" id="vmin" placeholder="3.1.0" style="width:110px"><button class="btn xs" id="vset">Require in 3 days</button><button class="btn red xs" id="vcrit">Critical: now</button></div></div>
+    <div class="panel"><div class="pt">Admins</div>${S.admins.length ? S.admins.map(a => `<div class="row" style="margin-top:6px"><span style="flex:1">${a.handle ? `<b class="h">${hd(a.handle)}</b> ` : ""}${em(a.email)}</span><span class="tag ${a.enrolled ? "g" : "a"}">${a.enrolled ? "AUTHENTICATOR ✓" : "NOT SET UP"}</span>${a.enrolled ? `<button class="btn ghost xs" data-rtotp="${esc(a.email)}">Reset</button>` : ""}</div>`).join("") : `<div class="small">No group admins yet</div>`}
+      <span class="lbl">Your in-game handle (group admins can't ban it)</span><div class="row" style="margin-top:0"><input class="inp" id="ohandle" value="${esc(S.ownerHandle)}"><button class="btn xs" id="ohset">Save</button></div></div>
+    ${activity(S.activity, gname)}
+  </div><div class="col">
+    <div class="panel"><div class="pt">User keys</div><table><tr><th>User</th><th>Handle</th><th>Status</th><th>Created</th><th></th></tr>
+      ${S.keys.filter(k => k.kind === "user").map(k => `<tr><td class="h">${esc(k.label)} <span class="small">…${esc(k.hint)}</span></td><td>${k.used ? hd(k.used) : `<span class="small">not used yet</span>`}</td><td><span class="tag ${k.state === "active" ? "g" : "d"}">${k.state.toUpperCase()}</span></td><td class="m">${day(k.created)}</td><td>${keyActs(k)}</td></tr>${keyShow(k, 5)}`).join("") || `<tr><td class="small" colspan="5">None yet</td></tr>`}</table></div>
+    ${S.groups.map(g => groupPanel(g, true)).join("")}
+    <div class="panel"><div class="pt">Accounts<div class="filters">${[["all", "All"], ["game", "In game"], ["online", "Online"], ["flag", "Flagged"], ["ban", "Banned"]].map(([k, t]) => `<button class="btn xs ${filter === k ? "on" : "ghost"}" data-filter="${k}">${t}</button>`).join("")}</div></div>
+      <div class="scroll"><table><tr><th>Handle</th><th>First seen</th><th>Last seen</th><th></th></tr>${memberRows(list, null, true)}</table></div></div>
+  </div></div>`;
+  wire();
+}
+function wire(){
+  const on = (sel, fn) => app.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
+  on("[data-copy]", () => navigator.clipboard?.writeText(newKey.key)); on("[data-hide]", () => { newKey = null; render(); });
+  on("[data-show]", b => showKey(+b.dataset.show));
+  on("[data-kcopy]", b => { const x = shown[b.dataset.kcopy]; if (x) navigator.clipboard?.writeText(x.key).then(() => { b.textContent = "✓ Copied"; }); });
+  on("[data-reset]", b => confirmAct("Reset key", "Removes every member from the group. The key stays the same, so they can join again with it.", "Reset", "resetKey", {id: +b.dataset.reset}, true));
+  on("[data-regen]", b => confirmAct("Regenerate key", "Removes every member and retires this key forever. A new key is made.", "Regenerate", "regenKey", {id: +b.dataset.regen}, true));
+  on("[data-retire]", b => confirmAct("Retire key", "Nobody new can join with it. Accounts already in stay in.", "Retire", "retireKey", {id: +b.dataset.retire}, true));
+  on("[data-del]", b => confirmAct("Delete key", "Deletes this unused key.", "Delete", "deleteKey", {id: +b.dataset.del}, true));
+  on("[data-newgkey]", b => confirmAct("Create key", "Makes another key for this group.", "Create", "createKey", {kind: "group", group: +b.dataset.newgkey}));
+  on("[data-gban]", b => confirmAct("Ban from group", "Removes them from the group and blocks them from its keys. They can't see or reach its members.", "Ban", "gban", {acct: +b.dataset.gban}, true));
+  on("[data-gunban]", b => confirmAct("Unban", "They can join the group again with its key.", "Unban", "gunban", {acct: +b.dataset.gunban, group: +b.dataset.group}));
+  on("[data-ban]", b => confirmAct("Ban from FrontierNav", "Blocks the account and its handles everywhere. Deleting the account never lifts this.", "Ban", "ban", {acct: +b.dataset.ban}, true));
+  on("[data-unban]", b => confirmAct("Unban", "Lifts the FrontierNav ban.", "Unban", "unban", {acct: +b.dataset.unban}));
+  on("[data-rkey]", b => confirmAct("Reset key", "Signs the account out and lets it use a different key. Its user key is retired.", "Reset key", "resetAccountKey", {acct: +b.dataset.rkey}, true));
+  on("[data-sethandle]", b => { const a = S.accounts.find(x => x.id === +b.dataset.sethandle);
+    modal("Set handle", `<p class="hint">Only if RSI changed their handle.</p><span class="lbl">New handle</span><input class="inp" id="sh_h" value="${esc(a.game || a.handle)}">`, "Set handle",
+      async m => { const j = await api("setHandle", {acct: a.id, handle: m.querySelector("#sh_h").value}); if (j.err) return j.err; await load(); }); });
+  on("[data-keep]", b => confirmAct("Keep", "Clears the handle clash flag for this account.", "Keep", "keep", {acct: +b.dataset.keep}));
+  on("[data-rtotp]", b => confirmAct("Reset authenticator", `${(S.admins.find(a => a.email === b.dataset.rtotp)?.handle && esc(S.admins.find(a => a.email === b.dataset.rtotp).handle)) || "This admin"} sets up a new authenticator on their next visit.`, "Reset", "resetTotp", {email: b.dataset.rtotp}, true));
+  on("[data-filter]", b => { filter = b.dataset.filter; render(); });
+  on("[data-kind]", b => { window.kind = b.dataset.kind; render(); });
+  on("[data-editg]", b => { const g = S.groups.find(x => x.id === +b.dataset.editg);
+    modal("Edit group", `<span class="lbl">Name</span><input class="inp" id="eg_n" value="${esc(g.name)}"><span class="lbl">Group admins</span>${adminRows(g.admins)}<span class="lbl">Key limit</span><input class="inp" id="eg_l" value="${g.limit}" style="width:90px">`, "Save",
+      async m => { const j = await api("setGroup", {group: g.id, name: m.querySelector("#eg_n").value, limit: +m.querySelector("#eg_l").value, admins: readAdmins(m)}); if (j.err) return j.err; await load(); }); wireAdmins(document.querySelector(".modal:last-child") || document.body); });
+  if ($("#gadmins")) wireAdmins($("#gadmins"));
+  const mk = $("#mk"); if (mk) mk.onclick = async () => {
+    const body = window.kind === "group" ? {kind: "group", name: $("#gname").value, admins: readAdmins($("#gadmins")), limit: +$("#glimit").value} : {kind: "user", label: $("#ulabel").value};
+    const j = await api("createKey", body); if (j.err) return alert(ERR[j.err] || j.err);
+    newKey = {key: j.key, label: (window.kind === "group" ? "New group key · " + body.name : "New user key · " + (body.label || ""))};
+    for (const id of ["gname", "ulabel"]){ const e = $("#" + id); if (e) e.value = ""; } if ($("#gadmins")) $("#gadmins").innerHTML = adminRows([]); if ($("#glimit")) $("#glimit").value = "1";   // made: start the form over
+    await load(); };
+  const vs = (crit) => async () => { const j = await api("version", {min: $("#vmin").value, critical: crit}); if (j.err) return alert(ERR[j.err] || j.err); load(); };
+  if ($("#vset")) $("#vset").onclick = vs(false);
+  if ($("#vcrit")) $("#vcrit").onclick = () => modal("Critical update", `<p class="hint">Older Ether Links are refused right away.</p>`, "Require now", async () => { const j = await api("version", {min: $("#vmin").value, critical: true}); if (j.err) return j.err; await load(); }, true);
+  if ($("#ohset")) $("#ohset").onclick = async () => {
+    const b = $("#ohset"), r = await api("ownerHandle", {handle: $("#ohandle").value});
+    if (r.err){ b.textContent = r.err === "HANDLE" ? "Not a handle" : (ERR[r.err] || r.err); b.classList.add("red"); setTimeout(() => { b.textContent = "Save"; b.classList.remove("red"); }, 2500); return; }
+    await load(); const n = $("#ohset"); if (n){ n.textContent = "✓ Saved"; setTimeout(() => { n.textContent = "Save"; }, 2000); }
+  };
+}
+start();
+// refresh every 30 s, but not while someone is typing
+setInterval(() => {
+  const a = document.activeElement, typing = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
+  if (S && document.visibilityState === "visible" && !document.querySelector(".modal") && !typing) load().catch(() => {});
+}, 30000);
+</script></body></html>

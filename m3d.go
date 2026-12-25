@@ -32,7 +32,7 @@ type m3dData struct {
 	game *gameFiles // Ether Link 3: built from the player's Data.p4k (nil in tests)
 }
 
-var reM3D = regexp.MustCompile(`^(means\.json\.gz|item/[A-Za-z0-9_\-.]+\.json\.gz|mesh/[A-Za-z0-9_\-.]+\.m3d\.gz|tex/[A-Za-z0-9_\-.]+\.webp)$`)
+var reM3D = regexp.MustCompile(`^(means\.json\.gz|item/[A-Za-z0-9_\-.@]+\.json\.gz|mesh/[A-Za-z0-9_\-.@]+\.m3d\.gz|tex/[A-Za-z0-9_\-.]+\.webp)$`)
 
 // pictures the page draws from the cached models (core.js ShipPics): ships (3/4, top, under), FPS items, ship weapons,
 // components, Outfits' menu icons (oart.<id>)

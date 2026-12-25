@@ -18,7 +18,7 @@
 
   /* the floating OS button */
   const btn = h("button", "", `<span class="ob-hex"></span><span class="ob-ic"><i></i><i></i><i></i></span><span class="ob-scan"></span>`);
-  btn.id = "osBtn"; btn.title = "Ether Link OS: apps, search and settings (Ctrl+K)"; btn.setAttribute("aria-label", "Open the Ether Link menu");
+  btn.id = "osBtn"; btn.title = "App menu (Ctrl+K)"; btn.setAttribute("aria-label", "Open the app menu");
   btn.addEventListener("click", e => { e.stopPropagation(); App.toggleDrawer(); });
   B.appendChild(btn);
 
@@ -41,11 +41,12 @@
   bar.querySelector("[data-abpop]").addEventListener("click", () => App.popOut(App.cur.id, App.viewKey()));
 
   /* the taskbar */
-  const task = h("footer", "ch-task", `<span class="tk-os"><i></i>EL·OS</span><span class="tk-pin"></span><i class="tk-div"></i><span class="tk-apps"></span><span class="tk-sp"></span><span class="tk-tray"></span>`);
+  const task = h("footer", "ch-task", `<span class="tk-os" title="Home"><i></i>HOME</span><span class="tk-pin"></span><i class="tk-div"></i><span class="tk-apps"></span><span class="tk-sp"></span><span class="tk-tray"></span>`);
   B.appendChild(task);
   const tray = task.querySelector(".tk-tray");
   tray.innerHTML = `<span class="tk-link"></span><span class="tk-slot"></span><i class="tk-sep"></i><span>SESSION <b class="tk-sess">00:00:00</b></span>`;
   for (const id of ["afkChip", "saveStatus", "verTag"]){ const el = document.getElementById(id); if (el) tray.querySelector(".tk-slot").appendChild(el); }
+  window.FN?.placeBell?.();   // (12-24) a notification during start-up made the ! before this bar existed: bring it in
   task.querySelector(".tk-os").addEventListener("click", () => { App.closeDrawer?.(); if (App.cur?.id !== "home") App.switchTo("home"); });
 
   const PIN = ["telemetry"];   // always on the taskbar: Interlink (its Fleet tab included)
@@ -59,11 +60,11 @@
   function drawTasks(noFit){
     const cur = App.cur?.id, box = task.querySelector(".tk-apps");
     task.querySelector(".tk-pin").innerHTML = PIN.filter(id => App.byId[id]).map(id => { const f = App.byId[id];
-      return `<button class="tk pin ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span></button>`; }).join("");
+      return `<button class="tk pin ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(App.line(f))}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span></button>`; }).join("");
     const list = leaving ? [...tasks.slice(0, leaving.at), leaving.id, ...tasks.slice(leaving.at)].filter(id => id !== arriving) : tasks;
     box.innerHTML = list.filter(id => App.byId[id] && !PIN.includes(id) && !App.byId[id].hidden && !App.locked(id)).map(id => { const f = App.byId[id];
       const cls = leaving && id === leaving.id ? " tk-out" : id === arriving && !leaving ? " tk-in" : "";
-      return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(f.tagline || "")}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span><i class="tk-x" data-tkx="${id}" title="Close">✕</i></button>`; }).join("");
+      return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(App.line(f))}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span><i class="tk-x" data-tkx="${id}" title="Close">✕</i></button>`; }).join("");
     if (!noFit){ requestAnimationFrame(fit); if (arriving) setTimeout(fit, 500); }
   }
   /* never squeeze names: while any app's name is cut off, the app used longest ago leaves (KinaImma 2026-12-03) */
@@ -79,12 +80,14 @@
     }
   }
   addEventListener("resize", () => { clearTimeout(fit._t); fit._t = setTimeout(fit, 150); });
-  task.querySelector(".tk-pin").addEventListener("click", e => { const t = e.target.closest("[data-tk]"); if (t) App.switchTo(t.dataset.tk); });
+  // (12-24) the app you're already in: back to its main page (Interlink: the deck) instead of doing nothing
+  const tkGo = id => { const f = App.byId[id]; if (App.cur?.id === id && f?.homeView && (f.current ? f.current() : f.ui?.view) !== f.homeView){ App.closeDrawer?.(); return App.nav(f.homeView); } App.switchTo(id); };
+  task.querySelector(".tk-pin").addEventListener("click", e => { const t = e.target.closest("[data-tk]"); if (t) tkGo(t.dataset.tk); });
   task.querySelector(".tk-apps").addEventListener("click", e => {
     const x = e.target.closest("[data-tkx]"); if (x){ e.stopPropagation(); tasks = tasks.filter(t => t !== x.dataset.tkx); saveT();
       if (tid(App.cur?.id || "") === x.dataset.tkx) return App.switchTo("home");   // closing the app you're in: back to the home screen
       return drawTasks(); }
-    const t = e.target.closest("[data-tk]"); if (t) App.switchTo(t.dataset.tk);
+    const t = e.target.closest("[data-tk]"); if (t) tkGo(t.dataset.tk);
   });
 
   /* keep the title bar, running-app chip and taskbar in step with the app */
@@ -105,7 +108,7 @@
     B.style.setProperty("--app-rgb", f.rgb);
     bar.querySelector(".ab-ic").textContent = f.icon;
     bar.querySelector(".ab-nm b").textContent = f.name;
-    bar.querySelector(".ab-nm small").textContent = f.tagline || "";
+    bar.querySelector(".ab-nm small").textContent = App.line(f);
     const nav = f.nav?.().find(n => n.length > 1 && n[0] === App.viewKey());
     bar.querySelector(".ab-view").textContent = nav ? nav[2] : "";
     bar.querySelector("[data-abpop]").style.display = App.desktop ? "" : "none";

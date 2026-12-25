@@ -25,8 +25,13 @@ var selKinds = map[string][]selKind{
 	"cmp": {{"PowerPlant", "", "powr"}, {"Cooler", "", "cool"}, {"Radar", "MidRangeRadar", "radr"}, {"Shield", "", "shld"}, {"QuantumDrive", "", "qdrv"}, {"JumpDrive", "", "jdrv"}},
 	"fps": {{"WeaponPersonal", "Medium", "gun"}, {"WeaponPersonal", "Small", "gun"}, {"WeaponPersonal", "Large", "gun"}, {"WeaponPersonal", "Gadget", "gun"},
 		{"WeaponAttachment", "Magazine", "mag"}, {"WeaponAttachment", "Missile", "mag"}, {"AmmoBox", "Magazine", "mag"},
-		{"WeaponAttachment", "IronSight", "attach"}, {"WeaponAttachment", "Barrel", "attach"}, {"WeaponAttachment", "BottomAttachment", "attach"}, {"WeaponAttachment", "Utility", "attach"}},
+		{"WeaponAttachment", "IronSight", "attach"}, {"WeaponAttachment", "Barrel", "attach"}, {"WeaponAttachment", "BottomAttachment", "attach"}, {"WeaponAttachment", "Utility", "attach"},
+		// carried on the armour (Interlink's On foot hologram and fleet figures, 12-19): grenades, and medpens and oxypens
+		// (FPS_Consumable, taken by name below: the type also covers food and drink). Kind "gear": not guns for Armory.
+		{"WeaponPersonal", "Grenade", "gear"}},
 }
+
+var reSelPen = regexp.MustCompile(`(?i)medpen|oxypen|oxygen|heal`)
 
 var reSelBad = regexp.MustCompile(`(?i)test|_ai_|(^|_)ai(_|$)|_npc|npc_|template|dummy|_fake|placeholder|_ea_|prison|fps_balance|^carryable_|_tutorial|_unmanned`)
 
@@ -68,10 +73,13 @@ func (s *Source) SelRule(pre string) map[string][3]string {
 		}
 		kind := ""
 		for _, k := range ks {
-			if str(ad["Type"]) == k.typ && (k.sub == "" || str(ad["SubType"]) == k.sub) {
+			if str(ad["Type"]) == k.typ && (k.sub == "" || strings.EqualFold(str(ad["SubType"]), k.sub)) {
 				kind = k.kind
 				break
 			}
+		}
+		if kind == "" && pre == "fps" && str(ad["Type"]) == "FPS_Consumable" && reSelPen.MatchString(c) {
+			kind = "gear"
 		}
 		if kind == "" {
 			continue

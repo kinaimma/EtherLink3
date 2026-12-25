@@ -19,8 +19,9 @@ const isComp = k => KIND[k] && KIND[k][2] < 10;
 
 function init(){ cfg = App.sec("intel"); UI.slook = cfg.slook || "holo"; UI.tab = cfg.tab === "shoot" ? "shoot" : "board"; cfg.recent = Array.isArray(cfg.recent) ? cfg.recent : []; cfg.ship = cfg.ship || "AEGS_Reclaimer"; UI.look = cfg.look || "holo"; }
 function load(){
-  if (M.names || M.loading || !App.desktop) return; M.loading = true;
-  fetch(m3url("item/ships.json.gz")).then(r => r.ok ? r.json() : []).then(L => { M.names = new Map((L || []).map(x => [x.id, x.name])); })
+  // an empty list (no game files read yet) is asked for again after 30 s, not on every render
+  if ((M.names && (M.names.size || Date.now() - M.at < 30000)) || M.loading || !App.desktop) return; M.loading = true;
+  fetch(m3url("item/ships.json.gz")).then(r => r.ok ? r.json() : []).then(L => { M.names = new Map((Array.isArray(L) ? L : []).map(x => [x.id, x.name])); M.at = Date.now(); })
     .catch(e => { M.err = e.message; }).finally(() => { M.loading = false; if (here()) App.render(); });
 }
 const maker = id => ({AEGS: "Aegis", ANVL: "Anvil", ARGO: "Argo", BANU: "Banu", CNOU: "C.O.", CRUS: "Crusader", DRAK: "Drake", ESPR: "Esperia", GAMA: "Gatac", GLSN: "Gallant", GRIN: "Greycat",
@@ -40,7 +41,7 @@ function place(pos, B){
   const [x, y, z] = pos, len = B.max[1] - B.min[1] || 1, wid = B.max[0] - B.min[0] || 1, hgt = B.max[2] - B.min[2] || 1;
   const fy = (y - B.min[1]) / len, fx = (x - (B.min[0] + B.max[0]) / 2) / wid, fz = (z - B.min[2]) / hgt;
   const along = fy > .66 ? "fore" : fy < .33 ? "aft" : "midship";
-  const side = Math.abs(fx) < .08 ? "centreline" : fx > 0 ? "starboard" : "port";
+  const side = Math.abs(fx) < .08 ? "centerline" : fx > 0 ? "starboard" : "port";
   const deck = hgt < 4 ? "" : fz > .62 ? "upper" : fz < .38 ? "lower" : "middle";
   return [along, side, deck && deck + " level"].filter(Boolean).join(" · ");
 }
@@ -92,36 +93,39 @@ function groupCols(H, G){
 }
 function shootPanel(S){
   const H = M.hullFor === S ? M.hull : null;
-  if (!H) return `<div class="panel it-list"><p class="muted">${M.hullBusy || M.hullFor !== S ? "Loading damage data…" : "No damage data for this ship in this pack."}</p></div>`;
+  if (!H) return `<div class="panel it-list"><p class="muted">${M.hullBusy || M.hullFor !== S ? "Loading damage data…" : "No damage data for this ship."}</p></div>`;
   const vit = H.parts.map((p, i) => [p, i]).filter(([p]) => p.tier === "vital"), A = H.armor;
   const pct = v => v == null ? "—" : Math.round(v * 100) + "%";
-  let h = `<div class="panel it-list it-shoot"><div class="lbl">Hull HP to destroy</div>
+  let h = `<div class="panel it-list it-shoot"><div class="lbl">Hull HP to destroy${vit.length > 1 ? " "+`${UIx.help("Each vital part is its own kill. Shoot whichever is closest to breaking.")}` : ""}</div>
     <div class="it-hp">${vit.map(([p, i]) => `<button class="it-hpbig ${UI.part === i ? "on" : ""}" data-itpart="${i}"><b>${fmt(p.hp)}</b><span>${esc(pretty(p.n))}</span></button>`).join("")}</div>
-    ${vit.length > 1 ? `<p class="hint">Each vital part is its own kill: shoot whichever is closest to breaking.</p>` : ""}
     ${A ? `<div class="lbl" style="margin-top:10px">Armor · ${fmt(A.hp)} HP</div>
     <div class="it-arm"><span>Damage taken</span>${["physical", "energy", "distortion"].map(k => `<span class="it-chip ${A.mult[k] < 1 ? "lo" : A.mult[k] > 1 ? "hi" : ""}">${k[0].toUpperCase() + k.slice(1)} <b>${pct(A.mult[k])}</b></span>`).join("")}</div>
     ${(A.deflect?.physical || A.deflect?.energy) ? `<div class="it-arm"><span>Deflects hits under</span>${["physical", "energy"].filter(k => A.deflect[k]).map(k => `<span class="it-chip">${k[0].toUpperCase() + k.slice(1)} <b>${A.deflect[k]}</b></span>`).join("")}</div>` : ""}
     <div class="it-arm"><span>Signature</span>${[["ir", "IR"], ["em", "EM"], ["cs", "Cross-section"]].map(([k, l]) => `<span class="it-chip">${l} <b>×${(A.sig[k] ?? 1).toFixed(2)}</b></span>`).join("")}</div>` : ""}
   </div>`;
   const comps = (H.comps || []).filter(c => COMPK[c.kind] && c.hp).sort((a, b) => COMPK[a.kind][1] - COMPK[b.kind][1]);
-  if (comps.length) h += `<div class="panel it-list"><div class="lbl">Critical components · ${comps.length}</div>${comps.map(c => `<div class="it-prow k-${{POWR: "power", QDRV: "quantum", SHLD: "shield", COOL: "cooler", RADR: "radar"}[c.kind] || "door"}"><i></i><span class="it-rt"><b>${esc(COMPK[c.kind][0])}</b> <span class="muted">${esc(itemName(c.item) || "")}</span></span><span class="it-v">${fmt(c.hp)} HP</span></div>`).join("")}
-    <p class="hint">Inside the hull: get through the armor and the parts around them first. Power plant off = ship dead in space.</p></div>`;
+  if (comps.length) h += `<div class="panel it-list"><div class="lbl">Critical components · ${comps.length} ${UIx.help("These are inside the hull. Get through the armor and the parts around them first. Power plant off means the ship is dead in space.")}</div>${comps.map(c => `<div class="it-prow k-${{POWR: "power", QDRV: "quantum", SHLD: "shield", COOL: "cooler", RADR: "radar"}[c.kind] || "door"}"><i></i><span class="it-rt"><b>${esc(COMPK[c.kind][0])}</b> <span class="muted">${esc(itemName(c.item) || "")}</span></span><span class="it-v">${fmt(c.hp)} HP</span></div>`).join("")}</div>`;
   const max = Math.max(...H.parts.map(p => p.hp || 0)) || 1;
   for (const t of TIERS){
     const L = H.parts.map((p, i) => [p, i]).filter(([p]) => p.tier === t).sort((a, b) => b[0].hp - a[0].hp); if (!L.length) continue;
-    h += `<div class="panel it-list"><div class="lbl it-tl"><span class="it-sw t-${t}"></span>${TIER[t][0]} · ${L.length}<span class="sp"></span><button class="chip xs ${UI.tiers[t] ? "on" : ""}" data-ittier="${t}">${UI.tiers[t] ? "Shown" : "Hidden"}</button></div><p class="hint">${TIER[t][1]}</p>
+    h += `<div class="panel it-list"><div class="lbl it-tl"><span class="it-sw t-${t}"></span>${TIER[t][0]} · ${L.length} ${UIx.help(TIER[t][1] + ".")}<span class="sp"></span><button class="chip xs ${UI.tiers[t] ? "on" : ""}" data-ittier="${t}">${UI.tiers[t] ? "Shown" : "Hidden"}</button></div>
       ${L.map(([p, i]) => `<button class="it-prow t-${t} ${UI.part === i ? "on" : ""}" data-itpart="${i}" style="--sw:#${partColor(H, i).toString(16).padStart(6, "0")}"><i></i><span class="it-rt"><b>${esc(pretty(p.n))}</b>${p.p >= 0 ? ` <span class="muted">on ${esc(pretty(H.parts[p.p].n))}</span>` : ""}</span><span class="it-bar2"><span style="width:${Math.max(2, Math.sqrt(p.hp / max) * 100).toFixed(0)}%"></span></span><span class="it-v">${fmt(p.hp)}</span></button>`).join("")}</div>`;
   }
-  return h + `<p class="hint it-note">Part HP from the game's vehicle definition; armor and components from the game database (stock loadout).</p>`;
+  return h;
 }
 
 /* ---------- view ---------- */
 function view(){
-  if (!App.desktop) return UIx.head("Ship Intel", "Ship Intel") + UIx.empty("◎", "Needs the desktop app", "Ship models come from SCEtherLink.exe.");
+  if (UI.view === "board" || UI.view === "shoot"){ if (UI.tab !== UI.view){ UI.tab = cfg.tab = UI.view; UI.part = null; App.saveSettings(); } }
+  else UI.view = UI.tab;
+  const title = UI.tab === "shoot" ? "Critical targets" : "Targets & boarding";
+  if (!App.desktop) return UIx.head("Ship Intel", title) + UIx.empty("◎", "Needs the desktop app", "Ship models come from SCEtherLink.exe.");
   load();
-  let h = UIx.head("Ship Intel", "Target & boarding reference");
+  let h = UIx.head("Ship Intel", title);
   if (M.err) return h + UIx.empty("⚠", "No ship list", esc(M.err));
   if (!M.names) return h + UIx.loading("Loading ships…");
+  // (12-21 drill) no ship list yet (the game files haven't been read, or the read failed): the page threw here
+  if (!M.names.size) return h + UIx.empty("◎", "No ships yet", "Ether Link reads the ships from your game files. Open Systems › Game folder to check it found the game.");
   if (!M.names.has(cfg.ship)) cfg.ship = M.names.has("AEGS_Reclaimer") ? "AEGS_Reclaimer" : [...M.names.keys()][0];
   const S = cfg.ship, res = UI.open ? matches(UI.q) : [], shoot = UI.tab === "shoot";
   if (shoot) loadHull(S);
@@ -130,7 +134,6 @@ function view(){
     if (ShipCards.isOpen("intel")) return h;
   }
   h += `<div class="it-bar panel">
-    <div class="seg it-seg it-tabs">${[["board", "Targets & boarding"], ["shoot", "What to shoot"]].map(([k, l]) => `<button class="${UI.tab === k ? "on" : ""}" data-ittab="${k}">${l}</button>`).join("")}</div>
     ${shoot ? `<div class="seg it-seg">${[["holo", "Hull"], ["xray", "X-ray"]].map(([k, l]) => `<button class="${(UI.slook || "holo") === k ? "on" : ""}" data-itslook="${k}">${l}</button>`).join("")}</div>` : `<div class="seg it-seg">${[["ext", "External"], ["int", "Internal"]].map(([k, l]) => `<button class="${UI.ext === k ? "on" : ""}" data-itext="${k}">${l}</button>`).join("")}</div>`}
     ${shoot ? "" : UI.ext === "ext" ? `<div class="seg it-seg">${[["holo", "Hologram"], ["solid", "Model"]].map(([k, l]) => `<button class="${UI.look === k ? "on" : ""}" data-itlook="${k}">${l}</button>`).join("")}</div>` : ""}
     ${shoot ? "" : `<div class="chips">${[["comp", "Components"], ["board", "Boarding"]].map(([k, l]) => `<button class="chip ${UI.show[k] ? "on" : ""}" data-itshow="${k}">${l}</button>`).join("")}</div>`}
@@ -141,19 +144,23 @@ function view(){
   const comps = list.filter(m => m.comp), board = list.filter(m => !m.comp);
   const row = m => `<button class="it-row k-${m.kind} ${UI.focus === m.key ? "on" : ""}" data-itfocus="${esc(m.key)}"><i></i><span class="it-rt"><b>${esc(m.title)}</b>${m.item ? ` <span class="muted">${esc(m.item)}</span>` : ""}<em>${esc(m.where)}</em></span>${m.primary ? `<span class="it-pri">PRIMARY</span>` : ""}</button>`;
   h += `<div class="it-wrap">
-    <div class="panel it-3d it-${UI.ext}"><div class="it-title"><div><div class="it-name">${esc(nameOf(S))}</div><div class="it-sub">${esc(maker(S))} · ${shoot ? "damage parts" : UI.ext === "ext" ? "exterior" : "internal layout"} · stock layout</div></div><div class="sp"></div>
-      ${["34", "top", "side", "front", "rear"].map(v => `<button class="btn ghost xs" data-itcam="${v}">${{"34": "3D", top: "Top", side: "Side", front: "Front", rear: "Aft"}[v]}</button>`).join("")}${M.viewer && M.viewerFor === S && M.viewer.anim ? `<button class="btn xs ${M.viewer.anim.deployed ? "ghost" : ""}" data-itfold>${M.viewer.anim.labels[M.viewer.anim.deployed ? 0 : 1]}</button>` : ""}${M.viewer && M.viewerFor === S && M.viewer.gear ? `<button class="btn xs ${M.viewer.gear.down ? "" : "ghost"}" data-itgear>${M.viewer.gear.labels[M.viewer.gear.down ? 1 : 0]}</button>` : ""}${M.viewer && M.viewerFor === S ? (M.viewer.openings || []).map(o => `<button class="btn xs ${o.open ? "" : "ghost"}" data-itopen="${o.id}">${o.id === "all" && o.open ? "Close all" : esc(o.label)}</button>`).join("") : ""}</div>
+    <div class="panel it-3d it-${UI.ext}"><div class="it-title"><div><div class="it-name">${esc(nameOf(S))}</div><div class="it-sub">${esc(maker(S))} · ${shoot ? "damage parts" : UI.ext === "ext" ? "exterior" : "internal layout"} ${UIx.help("Stock loadout. The target's actual loadout may differ.")}</div></div><div class="sp"></div>
+      ${["34", "top", "side", "front", "rear"].map(v => `<button class="btn ghost xs" data-itcam="${v}">${{"34": "3D", top: "Top", side: "Side", front: "Fore", rear: "Aft"}[v]}</button>`).join("")}${M.viewer && M.viewerFor === S && M.viewer.anim ? `<button class="btn xs ${M.viewer.anim.deployed ? "ghost" : ""}" data-itfold>${M.viewer.anim.labels[M.viewer.anim.deployed ? 0 : 1]}</button>` : ""}${M.viewer && M.viewerFor === S && M.viewer.gear ? `<button class="btn xs ${M.viewer.gear.down ? "" : "ghost"}" data-itgear>${M.viewer.gear.labels[M.viewer.gear.down ? 1 : 0]}</button>` : ""}${M.viewer && M.viewerFor === S ? (M.viewer.openings || []).map(o => `<button class="btn xs ${o.open ? "" : "ghost"}" data-itopen="${o.id}">${o.id === "all" && o.open ? "Close all" : esc(o.label)}</button>`).join("") : ""}</div>
       <div class="it-stage" id="itStage"><span class="of-3dbusy ${M.viewer && M.viewerFor === S ? "" : "on"}"><span class="spin"></span></span><div class="it-scan"></div><div class="it-tip" id="itTip"></div></div>
       ${shoot ? `<div class="it-legend">${TIERS.map(t => `<span><i class="t-${t}"></i>${TIER[t][0]}</span>`).join("")}<span class="muted">Click a part to isolate it</span></div>` : `<div class="it-legend"><span><i class="k-power"></i>Power plant</span><span><i class="k-quantum"></i>Quantum drive</span><span><i class="k-shield"></i>Shields</span><span><i class="k-cooler"></i>Coolers</span><span><i class="k-radar"></i>Radar</span><span><i class="k-door"></i>Ways in</span></div>`}
     </div>
     <div class="it-side">${shoot ? shootPanel(S) : `
-      <div class="panel it-list"><div class="lbl">Targets · ${comps.length}</div>${comps.length ? comps.map(row).join("") : `<p class="muted">${M.doc ? "No components listed for this ship." : "Loading…"}</p>`}
-        <p class="hint">Knock out the <b>power plant</b> to shut the ship down, or the <b>quantum drive</b> to stop it jumping away.</p></div>
-      <div class="panel it-list"><div class="lbl">Ways in · ${board.length}</div>${board.length ? board.map(row).join("") : `<p class="muted">${M.doc ? "No boarding points found in the game files." : "Loading…"}</p>`}</div>
-      <p class="hint it-note">Stock layout from the game files. It doesn't show the target's real loadout: the game doesn't tell other programs what you've locked or scanned.</p>`}
+      <div class="panel it-list"><div class="lbl">Targets · ${comps.length}</div>${comps.length ? comps.map(row).join("") : `<p class="muted">${M.doc ? "No components listed for this ship." : "Loading…"}</p>`}</div>
+      <div class="panel it-list"><div class="lbl">Ways in · ${board.length}</div>${board.length ? board.map(row).join("") : `<p class="muted">${M.doc ? "No boarding points found in the game files." : "Loading…"}</p>`}</div>`}
     </div></div>`;
   setTimeout(() => mount(S), 0);
   return h;
+}
+
+function viewAbout(){
+  return UIx.head("Ship Intel", "Data Source") + `<div class="grid2"><div class="panel"><div class="panel-title">Where the data comes from</div>
+    <p class="hint" style="margin-top:0">Ship models, component positions and boarding points are built from your game files. Part HP comes from each ship's vehicle definition, and armor and components from the game database.</p>
+    <p class="hint">Everything shown is the ship's stock layout. It doesn't show a target's real loadout: the game doesn't tell other programs what you've locked or scanned.</p></div></div>`;
 }
 
 /* ---------- 3D ---------- */
@@ -234,8 +241,9 @@ App.register({
   id: "intel", name: "Ship Intel", tagline: "Targets & boarding", icon: "◎", theme: "intel", rgb: "95,227,255",
   desc: "Look up any ship: where its power plant, quantum drive and other components sit, every way in for boarding, and what to shoot (part HP, armor, critical parts).",
   ui: UI, init, wide: true,
-  nav: () => [["Ship Intel"], ["look", "◎", "Ship lookup"]],
-  render: () => view(),
+  nav: () => [["Ship Intel"], ["board", "◎", "Targets & boarding"], ["shoot", "✛", "Critical targets"], ["About"], ["about", "ⓘ", "Data Source"]],
+  current: () => UI.view === "about" ? "about" : UI.tab,
+  render: () => { if (UI.view === "about"){ drop(); return viewAbout(); } return view(); },
   leave: () => drop(),
   onClick, onInput,
   focusSearch: () => window.ShipCards ? ShipCards.open("intel") : document.getElementById("itQ")?.focus(),

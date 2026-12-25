@@ -39,9 +39,17 @@ const GROUPS = [
   ["Items & crafting", ["items", "tracker", "blueprints", "wikelo"]],
   ["Missions & factions", ["missions"]],
   ["Trade & industry", ["uex", "cargo", "mining"]],
-  ["Navigation & cockpit", ["starmap", "telemetry", "radio", "mfd"]],
+  ["Navigation & cockpit", ["starmap", "telemetry", "radio", "hud", "streamdeck", "mfd"]],
   ["App", ["systems", "about"]],
 ];
+/* what each app is for, in one plain line (clarity pass 12-18): the app menu and the home screen */
+const APP_LINES = {
+  shipyard: "Build and compare ship loadouts", intel: "Ship details for targeting and boarding", armory: "Compare and rank weapons", outfits: "Browse armor and clothing",
+  items: "Find where to buy items", tracker: "Track the items you own and where they are", blueprints: "Search crafting blueprints", wikelo: "Track Wikelo Emporium projects",
+  missions: "Search contracts and rewards", uex: "Commodity prices and trade data", cargo: "Plan cargo loads for your ship", mining: "Mining locations, heads and modules",
+  starmap: "Map of Stanton, Pyro and Nyx", telemetry: "Live ship, crew and fleet status", radio: "Listen to in-game radio stations", mfd: "Ship screens", streamdeck: "Ether Link on your Stream Deck",
+  systems: "Anti-AFK, game folder and app settings", about: "Credits and sources",
+};
 const App = {
   token: QS.get("t"),
   /* a pop-out window shows one feature next to the main window */
@@ -54,15 +62,27 @@ const App = {
   register(f){ f.ui = f.ui || {}; this.features.push(f); this.byId[f.id] = f; },
 
   /* ---------- backend calls ---------- */
+  /* opts.timeout: ms before the call gives up with "timed out" (0: never). A hung request used to leave its page busy for
+     good (stress test 12-20). The default is above the backend's own 25 s for Wiki/UEX lookups; file pickers (they wait
+     for the player), cache clearing and uploads get no limit. */
   async api(path, opts = {}){
     if (!this.desktop) throw new Error("Desktop backend not available (open this through SCEtherLink.exe)");
     const headers = Object.assign({"X-Token": this.token}, opts.headers || {});
     let body = opts.body;
     if (opts.json !== undefined){ body = JSON.stringify(opts.json); headers["Content-Type"] = "application/json"; }
-    const r = await fetch(path, {method: opts.method || (body ? "POST" : "GET"), headers, body, keepalive: !!opts.keepalive, signal: opts.signal});
+    const open = (typeof Blob !== "undefined" && body instanceof Blob) || (typeof FormData !== "undefined" && body instanceof FormData)
+      || (/^\/api\/game(\?|$)/.test(path) && ["pickzip", "browse", "clear", "detect"].includes(opts.json?.action));
+    const ms = opts.timeout ?? (open ? 0 : 30000);
+    let signal = opts.signal;
+    if (ms > 0 && typeof AbortSignal.timeout === "function"){ const ts = AbortSignal.timeout(ms); signal = !signal ? ts : AbortSignal.any ? AbortSignal.any([signal, ts]) : signal; }
+    let r;
+    try { r = await fetch(path, {method: opts.method || (body ? "POST" : "GET"), headers, body, keepalive: !!opts.keepalive, signal}); }
+    catch(e){ if (e?.name === "TimeoutError"){ const err = new Error("timed out"); err.timeout = true; throw err; } throw e; }
     if (!r.ok){ let t = ""; try { t = await r.text(); } catch(e){} const err = new Error(t.trim() || ("HTTP " + r.status)); err.status = r.status; throw err; }
     const ct = r.headers.get("Content-Type") || "";
-    const out = ct.includes("json") ? await r.json() : await r.text();
+    let out;
+    try { out = ct.includes("json") ? await r.json() : await r.text(); }
+    catch(e){ if (e?.name === "TimeoutError"){ const err = new Error("timed out"); err.timeout = true; throw err; } throw e; }
     if (out && typeof out === "object" && !Array.isArray(out)) Object.defineProperty(out, "__cache", {value: r.headers.get("X-Cache"), enumerable: false});
     return out;
   },
@@ -77,11 +97,21 @@ const App = {
   },
 
   /* ---------- settings (JSON next to the exe, or localStorage) ---------- */
+  /* the settings file can be locked or unreadable for a moment (the server answers 500): asked again 3 times, a second
+     apart. Still unread: the app starts on defaults and saves nothing until a read works, so the defaults never
+     overwrite the real file (stress test 12-20) */
+  _unread: false,
+  async _readSettings(tries){
+    for (let i = 0; ; i++){
+      try { const s = await this.api("/api/settings"); return s && typeof s === "object" && !Array.isArray(s) ? s : {}; }
+      catch(e){ if (i >= tries) throw e; await new Promise(r => setTimeout(r, 1000)); }
+    }
+  },
   async loadSettings(){
     try {
-      if (this.desktop) this.settings = await this.api("/api/settings");
+      if (this.desktop) this.settings = await this._readSettings(3);
       else this.settings = JSON.parse(localStorage.getItem("scc.settings") || "{}");
-    } catch(e){ this.settings = {}; }
+    } catch(e){ this.settings = {}; if (this.desktop){ this._unread = true; setTimeout(() => this.toast("Settings couldn't be read: changes won't be saved until they can be", true), 1500); } }
     if (!this.settings || typeof this.settings !== "object") this.settings = {};
     this._snap = {};
     for (const [k, v] of Object.entries(this.settings)) this._snap[k] = JSON.stringify(v);
@@ -99,36 +129,71 @@ const App = {
   saveSettings: null,
   /* Only the sections this window changed are sent; the server merges them
      into the file, so two windows never overwrite each other's sections. */
-  async _saveSettingsNow(){
-    const changed = {};
-    for (const [k, v] of Object.entries(this.settings)){ const j = JSON.stringify(v); if (j !== this._snap[k]) changed[k] = v; }
-    for (const k of Object.keys(this._snap)) if (!(k in this.settings)) changed[k] = null;
+  async _saveSettingsNow(closing = false){
+    if (this._unread){
+      if (closing) return;
+      /* read the file now; its sections win over the defaults (into the same objects), new sections of this window stay */
+      let file; try { file = await this._readSettings(0); } catch(e){ return this.setStatus("error", "Settings couldn't be read, so nothing was saved"); }
+      if (!this._unread) return this._saveSettingsNow();
+      this._unread = false;
+      for (const [k, v] of Object.entries(file)) this._adopt(k, v);
+      this.queueRender?.();
+    }
+    const changed = {}, snaps = {};
+    for (const [k, v] of Object.entries(this.settings)){ const j = JSON.stringify(v); if (j !== this._snap[k]){ changed[k] = v; snaps[k] = j; } }
+    for (const k of Object.keys(this._snap)) if (!(k in this.settings)){ changed[k] = null; snaps[k] = null; }
     const keys = Object.keys(changed);
-    if (!keys.length) return this.setStatus("saved");
+    if (!keys.length) return this.setStatus(this._saveT ? "pending" : "saved");
+    /* what's sent is fixed here: an edit made while the request is out stays unsaved, and is sent next (stress test 12-20) */
+    const body = JSON.stringify(changed);
+    if (body === this._sending) return;          // exactly this is already on its way (beforeunload, then pagehide)
+    this._sending = body;
     try {
-      if (this.desktop) await this.api("/api/settings?merge=1", {method:"POST", body:JSON.stringify(changed), headers:{"Content-Type":"application/json"}, keepalive:true});
+      /* keepalive lets the save outlive a closing window, but Chrome refuses keepalive bodies over 64 KB: only the
+         closing flush asks for it, and only for a small body (stress test 12-20: big sections never saved again) */
+      if (this.desktop) await this.api("/api/settings?merge=1", {method:"POST", body, headers:{"Content-Type":"application/json"}, keepalive: closing && new Blob([body]).size < 60000});
       else localStorage.setItem("scc.settings", JSON.stringify(this.settings, null, 1));
-      for (const k of keys){ if (changed[k] === null) delete this._snap[k]; else this._snap[k] = JSON.stringify(changed[k]); }
-      this.broadcast("settings", changed);
-      this.setStatus("saved");
+      for (const k of keys){ if (snaps[k] === null) delete this._snap[k]; else this._snap[k] = snaps[k]; }
+      this.broadcast("settings", JSON.parse(body));
+      this.setStatus(this._saveT ? "pending" : "saved");
     } catch(e){ this.setStatus("error", e.message); }
+    finally { if (this._sending === body) this._sending = null; }
   },
+  /* a save waiting on the 500 ms pause goes now (the window is closing or going to the background) */
+  flushSettings(){ clearTimeout(this._saveT); this._saveT = 0; return this._saveSettingsNow(true); },
 
   /* ---------- talk to the app's other windows ---------- */
   bus: null,
   broadcast(type, data){ try { this.bus?.postMessage({type, data, from: this.winId}); } catch(e){} },
+  /* a section saved elsewhere, into the same object: apps keep their section (Interlink, Fleet, Anti-AFK, the Deck), and a
+     new object left them changing one that was never saved again (stress test 12-20) */
+  _adopt(k, v){
+    const cur = this.settings[k], obj = x => x && typeof x === "object" && !Array.isArray(x);
+    if (obj(cur) && obj(v)){ for (const key of Object.keys(cur)) delete cur[key]; Object.assign(cur, v); }
+    else this.settings[k] = v;
+    this._snap[k] = JSON.stringify(v);
+  },
   onBus(msg){
     if (!msg || msg.from === this.winId) return;
     if (msg.type === "settings"){
       for (const [k, v] of Object.entries(msg.data || {})){
-        if (v === null){ delete this.settings[k]; delete this._snap[k]; }
-        else { this.settings[k] = v; this._snap[k] = JSON.stringify(v); }
+        if (v === null){ delete this.settings[k]; delete this._snap[k]; continue; }
+        this._adopt(k, v);
       }
     }
     for (const f of this.features) { try { f.onSync?.(msg.type, msg.data); } catch(e){ console.error(f.id, e); } }
     if (msg.type === "settings" && !document.activeElement?.matches?.("input, textarea, select")) this.queueRender();
   },
   /* open a feature (and view) in its own window */
+  /* (12-25) the main window's smallest size (Heika: "ludicrously small" windows crush the panels). It's an Edge app
+     window, so the app can't set a real minimum: once a drag ends below 600 × 520, it grows the window back. */
+  minWindow(){
+    const MW = 600, MH = 520; let t = 0;
+    addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => {
+      const w = innerWidth, h = innerHeight; if ((w >= MW && h >= MH) || !w || !h || document.fullscreenElement) return;
+      try { resizeTo(outerWidth + Math.max(0, MW - w), outerHeight + Math.max(0, MH - h)); } catch(e){}
+    }, 350); });
+  },
   popOut(id, view){
     if (!this.desktop) return this.toast("Pop-out windows need the desktop app (SCEtherLink.exe).", true);
     this.closeDrawer();
@@ -136,6 +201,10 @@ const App = {
       .then(() => this.toast("Opened " + (this.byId[id]?.name || id) + " in a new window"))
       .catch(e => this.toast("Couldn't open a window: " + e.message, true));
   },
+
+  /* "Click again to …" buttons: true when the confirming click came too soon after the first (armedAt, ms) or is the
+     second click of a double-click, so a double-click never passes the question (stress test 12-20) */
+  confirmTooSoon(armedAt, e){ const d = Date.now() - (+armedAt || 0); return (d >= 0 && d < 400) || (e?.detail || 0) > 1; },   // a clock set back meanwhile doesn't hold the confirm
 
   /* ---------- status pill ---------- */
   setStatus(kind, msg){
@@ -186,6 +255,7 @@ const App = {
     this.render();
     if (!opts.keepScroll) this.main.scrollTop = 0;
     this.pushHistory();
+    if (!this.locked(f.id)) window.Tour?.maybe("app:" + f.id);   // first visit: that app's short tour
   },
   nav(key){
     const f = this.cur;
@@ -203,7 +273,8 @@ const App = {
   viewLabel(fid, key){
     const f = this.byId[fid]; if (!f) return "";
     const item = f.nav().find(n => n.length > 1 && n[0] === key);
-    return f.name + (item ? " · " + item[2] : "");
+    // "Interlink · Interlink" reads as a typo: a page named like its app is just the app
+    return f.name + (item && item[2] !== f.name ? " · " + item[2] : "");
   },
   navState(prev){ return {f: this.cur.id, v: this.viewKey(), sc: 0, prev: prev || null, d: (history.state?.d || 0) + (prev ? 1 : 0)}; },
   pushHistory(){
@@ -253,12 +324,13 @@ const App = {
     if (rest.length) out.push(["More", rest]);
     return out;
   },
+  line(f){ return APP_LINES[f.id] || f.tagline || ""; },
   featTile(f, pinned){
     const lk = this.locked(f.id);
-    const badge = lk ? "🔒 CACHING" : f.badge && f.badge();
+    const badge = lk ? "BUILDING" : f.badge && f.badge();
     return `<div class="feat ${f === this.cur ? "on" : ""} ${lk ? "locked" : ""}" style="--f-rgb:${f.rgb}">
-      <button class="feat-main" data-feature="${f.id}" title="${esc(f.desc || "")}"><span class="fi">${f.icon}</span><span class="ft"><b class="fn">${esc(f.name)}</b><span class="fd">${esc(f.tagline || "")}</span></span>${badge ? `<span class="fb">${esc(badge)}</span>` : ""}</button>
-      <span class="feat-acts"><button class="fa ${pinned ? "on" : ""}" data-pin="${f.id}" title="${pinned ? "Unpin" : "Pin to the top"}">${pinned ? "★" : "☆"}</button>${this.desktop ? `<button class="fa" data-popout="${f.id}" title="Open in its own window">⧉</button>` : ""}</span>
+      <button class="feat-main" data-feature="${f.id}"><span class="fi">${f.icon}</span><span class="ft"><b class="fn">${esc(f.name)}</b></span>${badge ? `<span class="fb">${esc(badge)}</span>` : ""}</button>
+      <span class="feat-acts">${UIx.help(esc(this.line(f)), "fa-h")}<button class="fa ${pinned ? "on" : ""}" data-pin="${f.id}" title="${pinned ? "Unpin" : "Pin to the top"}">${pinned ? "★" : "☆"}</button>${this.desktop ? `<button class="fa" data-popout="${f.id}" title="Open in a new window">⧉</button>` : ""}</span>
     </div>`;
   },
   renderDrawerBody(){
@@ -266,9 +338,9 @@ const App = {
     const q = this.menuQ.trim().toLowerCase(), pins = this.pins();
     let h = "";
     if (q){
-      const hits = this.features.filter(f => !f.hidden && [f.name, f.tagline, f.desc, f.id].join(" ").toLowerCase().includes(q));
+      const hits = this.features.filter(f => !f.hidden && [f.name, f.tagline, this.line(f), f.desc, f.id].join(" ").toLowerCase().includes(q));
       h = hits.length ? `<div class="feat-grid">${hits.map(f => this.featTile(f, pins.includes(f.id))).join("")}</div>`
-        : `<p class="menu-none">No feature matches “${esc(this.menuQ)}”.</p>`;
+        : `<p class="menu-none">No apps match “${esc(this.menuQ)}”.</p>`;
     } else {
       if (pins.length) h += `<h2>Pinned</h2><div class="feat-grid">${pins.map(id => this.featTile(this.byId[id], true)).join("")}</div>`;
       for (const [name, fs] of this.menuGroups()) h += `<h2>${esc(name)}</h2><div class="feat-grid">${fs.map(f => this.featTile(f, pins.includes(f.id))).join("")}</div>`;
@@ -276,7 +348,7 @@ const App = {
     body.innerHTML = h;
   },
   renderDrawer(){
-    $("#drawer").innerHTML = `<div class="menu-top"><input class="inp menu-q" id="menuQ" placeholder="Find a feature…  (Ctrl+K)" value="${esc(this.menuQ)}" autocomplete="off" spellcheck="false">
+    $("#drawer").innerHTML = `<div class="menu-top"><input class="inp menu-q" id="menuQ" placeholder="Search apps  (Ctrl+K)" value="${esc(this.menuQ)}" autocomplete="off" spellcheck="false">
       ${this.desktop && this.cur ? `<button class="btn ghost sm" data-popout="${this.cur.id}" data-popview="1" title="Open the page you're on in its own window">⧉ Pop out this page</button>` : ""}</div>
       <div id="drawerBody"></div><div class="side-nav-mobile"><h2>${esc(this.cur?.name || "")}</h2>${this.sideNavHtml()}</div>`;
     this.renderDrawerBody();
@@ -284,7 +356,7 @@ const App = {
   sideNavHtml(){
     const f = this.cur; if (!f) return "";
     const curKey = f.current ? f.current() : f.ui.view;
-    return f.nav().map(n => {
+    return (f.navTop ? f.navTop(curKey) : "") + f.nav().map(n => {
       if (n.length === 1) return `<div class="nav-sec">${esc(n[0])}</div>`;
       const [key, ic, label, count, lvl] = n; const c = typeof count === "function" ? count() : count;
       const grpOn = lvl === "sub" && String(curKey).startsWith("slot:") && f.navGroupOf?.(curKey) === key;   // parent of the open slot
@@ -293,7 +365,7 @@ const App = {
   },
   renderSidebar(){
     const f = this.cur;
-    $("#sidebar").innerHTML = `<div class="side-feature"><span class="sfi">${f.icon}</span><div><div class="sfn">${esc(f.name)}</div><div class="sfd">${esc(f.tagline || "")}</div></div></div>`
+    $("#sidebar").innerHTML = `<div class="side-feature"><span class="sfi">${f.icon}</span><div><div class="sfn">${esc(f.name)}</div><div class="sfd">${esc(this.line(f))}</div></div></div>`
       + this.sideNavHtml() + (f.sideFoot ? `<div class="side-foot">${f.sideFoot()}</div>` : "") + Term.readout();
     if (document.body.classList.contains("drawer-open")) this.renderDrawer();
   },
@@ -334,17 +406,24 @@ const App = {
   /* ---------- modal & toast ---------- */
   modal(title, body, buttons){
     const m = $("#modal");
+    /* a dialog not opened from the open one (a playback error, a late answer) waits its turn: it used to replace the open
+       one and lose what the player was typing (stress test 12-20). From the open dialog's own clicks it still replaces it. */
+    if (!m.classList.contains("hidden") && m.innerHTML && !this._modalClick){ (this._modalQ ||= []).push([title, body, buttons]); return; }
     m.innerHTML = `<div class="panel"><h3>${esc(title)}</h3><div>${body}</div><div class="mfoot">${buttons.map((b,i) => `<button class="btn ${b.cls || ""}" data-mb="${i}">${esc(b.label)}</button>`).join("")}</div></div>`;
     m.classList.remove("hidden");
     m.onclick = e => {
-      if (e.target === m) return this.closeModal();
-      const b = e.target.closest("[data-mb]"); if (!b) { if (!this.linkClick(e, true)) this.cur?.onModalClick?.(e); return; }
-      const fn = buttons[+b.dataset.mb].onClick;
-      if (!fn || fn(m) !== false) this.closeModal();
+      this._modalClick = true;
+      try {
+        if (e.target === m) return this.closeModal();
+        const b = e.target.closest("[data-mb]"); if (!b) { if (!this.linkClick(e, true)) this.cur?.onModalClick?.(e); return; }
+        const fn = buttons[+b.dataset.mb].onClick;
+        if (!fn || fn(m) !== false) this.closeModal();
+      } finally { this._modalClick = false; }
     };
     setTimeout(() => m.querySelector(".btn.primary, .btn.good, .btn")?.focus(), 0);
   },
-  closeModal(){ $("#modal").classList.add("hidden"); $("#modal").innerHTML = ""; },
+  closeModal(){ $("#modal").classList.add("hidden"); $("#modal").innerHTML = "";
+    const next = this._modalQ?.shift(); if (next) setTimeout(() => this.modal(...next), 0); },
   /* shared link handling for the page and for popups: external links, copy buttons and
      cross-feature links (items, materials, missions, other pages). Returns true when handled.
      Links that open another page close the popup first. */
@@ -373,6 +452,17 @@ const App = {
     if (mining?.hasOre?.(name)) return mining.showOre(name);
     return this.byId.items?.searchFor(String(name).replace(/\s*\((ore|raw)\)\s*$/i, ""));
   },
+  /* which chip draws the 3D views, asked once: {name, software}. "software" means the browser fell back to drawing on
+     the CPU (SwiftShader / Basic Render Driver): every hologram is slow then. */
+  gpu(){
+    if (this._gpu) return this._gpu;
+    let raw = "";
+    try { const c = document.createElement("canvas"), gl = c.getContext("webgl2", {powerPreference: this.settings?.app?.gpu === "low" ? "low-power" : "high-performance"}) || c.getContext("webgl");
+      if (gl){ const ext = gl.getExtension("WEBGL_debug_renderer_info"); raw = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); gl.getExtension("WEBGL_lose_context")?.loseContext(); } } catch(e){}
+    const software = !raw || /swiftshader|llvmpipe|software|basic render/i.test(raw);
+    const name = raw.replace(/^ANGLE \((.*)\)$/, "$1").replace(/^[^,]*,\s*/, "").replace(/\s*(Direct3D|vs_|ps_|\(0x).*$/i, "").trim() || (raw ? raw : "No 3D support");
+    return this._gpu = {name, software, raw};
+  },
   toast(msg, err){ const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (err ? " err" : ""); clearTimeout(this._tt); this._tt = setTimeout(() => t.className = "toast", 3400); },
 
   /* ---------- anti-AFK chip (visible from every feature) ---------- */
@@ -399,10 +489,9 @@ const App = {
     }, 600);
     // the safety-net chip: the server finds out a build is unreadable a few seconds after start (when it opens it)
     if (new URLSearchParams(location.search).get("t")) for (const ms of [12000, 45000]) setTimeout(() => { if (!GameCache.active()) GameCache.fetch(); }, ms);
-    this.saveSettings = debounce(() => this._saveSettingsNow(), 500);
-    const realSave = this.saveSettings;
-    this.saveSettings = () => { this.setStatus("pending"); realSave(); };
+    this.saveSettings = () => { this.setStatus("pending"); clearTimeout(this._saveT); this._saveT = setTimeout(() => { this._saveT = 0; this._saveSettingsNow(); }, 500); };
     if (this.popped) document.body.classList.add("popped");
+    else if (this.desktop) this.minWindow();
     try { this.bus = new BroadcastChannel("ether-link"); this.bus.onmessage = e => this.onBus(e.data); } catch(e){}
     await this.loadSettings();
     if (this.desktop) { try { this.info = await this.api("/api/info"); } catch(e){} }
@@ -433,6 +522,13 @@ const App = {
     }
   },
   bindEvents(){
+    /* (12-21) a fold's header opens or shuts it in place, on any page (Interlink's too); which ones are shut is remembered (UIx.fold) */
+    document.addEventListener("click", e => {
+      const fh = e.target.closest?.("[data-fold]"); if (!fh || e.target.closest("button,input,select,a,label")) return;
+      const k = fh.dataset.fold, f = this.sec("app").folds ||= {};
+      f[k] = !f[k]; if (!f[k]) delete f[k]; this.saveSettings();
+      fh.closest("[data-foldbox]")?.classList.toggle("shut", !!f[k]);
+    });
     $("#menuBtn").addEventListener("click", () => this.toggleDrawer());
     $("#drawerScrim").addEventListener("click", () => this.closeDrawer());
     $("#afkTxt").addEventListener("click", () => { this.switchTo("systems"); this.byId.systems.ui.view = "afk"; this.render(); this.syncHistory(); });
@@ -475,16 +571,21 @@ const App = {
         e.preventDefault(); this.cur.focusSearch?.();
       }
     });
+    // settings changed in the last half second go too, not only the apps' own files (stress test 12-20)
+    const closing = () => { this.cur?.flush?.(); this.features.forEach(f => f !== this.cur && f.flush?.()); this.flushSettings(); };
+    window.addEventListener("beforeunload", closing);
     window.addEventListener("pagehide", () => {
-      this.cur?.flush?.(); this.features.forEach(f => f !== this.cur && f.flush?.());
+      closing();
       if (this.desktop) try { navigator.sendBeacon("/api/bye?t=" + encodeURIComponent(this.token) + "&w=" + this.winId); } catch(e){}
     });
-    document.addEventListener("visibilitychange", () => { if (document.hidden) this.features.forEach(f => f.flush?.()); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden){ this.features.forEach(f => f.flush?.()); if (this._saveT) this.flushSettings(); } });
   },
 };
 
 /* small shared UI helpers */
 const UIx = {
+  /* the app's own name in what the player reads: Ether Link, or Interlink Portable (the same pages run in both) */
+  app: window.EL_EDITION === "interlink" ? "Interlink Portable" : "Ether Link",
   head: (kicker, title, right = "") => `<div class="page-head"><h1><small>${esc(kicker)}</small>${esc(title)}</h1><div class="sp"></div>${right}</div>`,
   empty: (icon, title, text, extra = "") => `<div class="panel empty"><div class="big">${icon}</div><h3>${esc(title)}</h3><p>${text}</p>${extra}</div>`,
   loading: (text = "Loading…") => `<div class="panel empty term-load" style="padding:36px"><span class="tl">&gt; ${esc(String(text).replace(/…$/, "").toUpperCase())}</span><i class="tl-dots"></i><i class="tl-cur"></i></div>`,
@@ -492,8 +593,31 @@ const UIx = {
   ext: (url, label) => `<a href="${esc(url)}">${esc(label)}</a>`,
   /* colored star-system tag (Stanton / Pyro / Nyx) used across features */
   sys: (name, n) => name ? `<span class="m-sys s-${esc(String(name).toLowerCase().replace(/[^a-z]/g, ""))}">${esc(name)}${n != null ? `<b>${n}</b>` : ""}</span>` : "",
+  /* a small ? that opens a short note in place: long explanations live here, not on the page (clarity rules, 12-18) */
+  // ? note: shows on hover (one shared box on <body>, see below). A span, so it can sit inside a label or a button.
+  help: (html, cls = "") => `<span class="hlp ${cls}"><span class="hlp-b" data-hlp role="img" aria-label="More info">?</span><span class="hlp-pop">${html}</span></span>`,
+  /* (12-21) fold: a panel that opens and shuts from its header bar, remembering which way it was. head shows either
+     way (put a short summary in it); o.pulse: a faint pulse while shut, for something waiting (Fleet requests) */
+  fold: (key, head, body, o = {}) => { const shut = !!(App.sec("app").folds || {})[key];
+    return `<div class="panel fold ${shut ? "shut" : ""} ${o.pulse ? "pulse" : ""} ${o.cls || ""}" data-foldbox="${esc(key)}"><div class="fold-h" data-fold="${esc(key)}" role="button" tabindex="0" title="Open or shut">${head}<i class="fold-i">▾</i></div><div class="fold-b">${body}</div></div>`; },
+  /* (12-21) verified: signed into the game with the handle their FrontierNav account was registered with. One look
+     everywhere a player's name shows (Fleet, FrontierNav, HUD, Interlink) */
+  ver: () => `<span class="vbadge" title="Verified">✓</span>`,
   copy: text => `<span class="cmd"><code>${esc(text)}</code><button class="copy-btn" data-copy="${esc(text)}" title="Copy to clipboard">⧉ Copy</button></span>`,
 };
+// ? notes show on hover; a click on one does nothing (so a ? inside a label doesn't tick its box, or open an app in the menu)
+document.addEventListener("click", e => { if (e.target.closest?.("[data-hlp]")){ e.preventDefault(); e.stopPropagation(); } }, true);
+// the ? note box: one shared box on <body>, so it isn't clipped by scrolling panels or the menu
+let hlpTip = null;
+document.addEventListener("mouseover", e => {
+  const b = e.target.closest?.(".hlp [data-hlp]");
+  if (!b){ if (hlpTip) hlpTip.style.display = "none"; return; }
+  if (!hlpTip){ hlpTip = document.createElement("div"); hlpTip.className = "hlp-pop hlp-tip"; document.body.appendChild(hlpTip); }
+  hlpTip.innerHTML = b.parentElement.querySelector(".hlp-pop").innerHTML; hlpTip.style.display = "block";
+  const r = b.getBoundingClientRect(), w = hlpTip.offsetWidth, h = hlpTip.offsetHeight;
+  hlpTip.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - w - 8)) + "px";
+  hlpTip.style.top = (r.bottom + 8 + h > innerHeight - 8 ? r.top - h - 8 : r.bottom + 8) + "px";
+});
 async function copyText(text){
   try { await navigator.clipboard.writeText(text); return true; }
   catch(e){ const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0"; document.body.appendChild(t); t.select();
@@ -515,7 +639,7 @@ const Term = {
       document.querySelector(".top-right")?.prepend(st);
     }
     const tick = () => { const el = document.getElementById("termStat"); if (!el) return;
-      el.innerHTML = `<i class="ts-dot ${App.desktop ? "ok" : ""}"></i>TERMINAL&nbsp;EL-04 · ${App.desktop ? "LINK STABLE" : "LINK OFFLINE"} · ${App.clock()}`;
+      el.innerHTML = window.FN?.termText?.(App.clock()) || `<i class="ts-dot ${App.desktop ? "ok" : ""}"></i>TERMINAL&nbsp;EL-04 · ${App.desktop ? "LINK STABLE" : "LINK OFFLINE"} · ${App.clock()}`;
       const up = document.getElementById("termUp"); if (up) up.textContent = Term.uptime(); };
     tick(); clearInterval(this._iv); this._iv = setInterval(tick, 15000);
   },
@@ -787,9 +911,9 @@ const GameCache = {
     const d = await fetch(this.api(`&since=${this.seq}${q}`)).then(r => r.ok ? r.json() : null).catch(() => null);
     if (!d) return this.st;
     this.seq = d.seq; this.st = d;
-    // the tray's version tag: the patch as CIG names it (index.html, set by hand per patch: "4.10.3"), not the internal
-    // build. Only when the game's major patch differs from it (5.0 installed, tag still 4.10.3) does the tag follow the
-    // game, as "5.0", until the name is set (KinaImma, 2026-12-07). The internal build is in the tooltip.
+    // the tray's version tag: the patch as CIG names it (index.html, set by hand per patch: "5.0"), not the internal
+    // build. Only when the game's major patch differs from it (e.g. 5.1 installed, tag still 5.0) does the tag follow
+    // the game, as "5.1", until the name is set (KinaImma, 2026-12-07). The internal build is in the tooltip.
     const vt = document.getElementById("verTag");
     if (vt){
       if (this.patchName == null) this.patchName = vt.textContent.trim();

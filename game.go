@@ -84,7 +84,21 @@ func readInstall(root, source string) *gameInstall {
 
 var reUnsafeKey = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-func safeKey(s string) string { return reUnsafeKey.ReplaceAllString(s, "_") }
+// safeKey: a channel or build key as a folder name. Never "", "." or ".." (stress test 12-20: an imported cache zip
+// naming its channel and key ".." made the import's destination %LOCALAPPDATA% itself, which was then discarded)
+func safeKey(s string) string {
+	k := reUnsafeKey.ReplaceAllString(s, "_")
+	if strings.Trim(k, ".") == "" {
+		return "_" + strings.ReplaceAll(k, ".", "_")
+	}
+	return k
+}
+
+// within: p is inside root (not root itself), after cleaning
+func within(root, p string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(p))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
 
 // manualRoots turns what a player may paste (the library folder, the channel folder, Bin64, Data.p4k or
 // StarCitizen.exe) into channel folders to try.

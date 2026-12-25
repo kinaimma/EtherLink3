@@ -27,6 +27,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"sccompanion/internal/mtl"
@@ -272,6 +273,8 @@ func (s *Source) Mining() map[string]any {
 	}
 	parentOf := map[string]string{}
 	reGrav := regexp.MustCompile(`<PhysicsGrid [^>]*gravity="([^"]+)"`)
+	reAleGrav := regexp.MustCompile(`"fGravity":\s*(-?[0-9.eE+-]+)`) // <planet>.ale physProperties (5.0: m/s², pulling down)
+	aleGrav := map[string]float64{}
 	placedAs := map[string]string{} // socpak path (lower, no Data/) → star map guid
 	type found struct{ pak, preset, entity string }
 	var hits []found
@@ -294,6 +297,19 @@ func (s *Source) Mining() map[string]any {
 			low := strings.ToLower(zf.Name)
 			isSoc, isXML := strings.HasSuffix(low, ".soc"), strings.HasSuffix(low, ".xml") && !strings.Contains(low, "/") && !strings.Contains(low, "_editor")
 			isEnt := strings.HasSuffix(low, ".entxml") // a planet's own entity (stanton1a/pivot.entxml) carries its preset
+			if strings.HasSuffix(low, ".ale") && !strings.Contains(low, "/") {
+				// the planet's surface settings (several MB): the gravity sits near the top, so read only the start
+				if rc, err := zf.Open(); err == nil {
+					head, _ := io.ReadAll(io.LimitReader(rc, 64<<10))
+					rc.Close()
+					if g := reAleGrav.FindSubmatch(head); g != nil {
+						if v, err := strconv.ParseFloat(string(g[1]), 64); err == nil {
+							aleGrav[pak] = math.Abs(v) / 9.81
+						}
+					}
+				}
+				continue
+			}
 			if !isSoc && !isXML && !isEnt {
 				continue
 			}
@@ -402,8 +418,12 @@ func (s *Source) Mining() map[string]any {
 		if pi, ok := s.DB.ByGUID[h.preset]; ok {
 			pn = strings.TrimPrefix(s.DB.RecordName(pi), "HarvestableProviderPreset.")
 		}
+		g := gravity[h.pak]
+		if v, ok := aleGrav[h.pak]; ok && kind != "Belt" { // a planet or moon: its surface gravity (the PhysicsGrid reads 0 in 5.0)
+			g = v
+		}
 		locs = append(locs, map[string]any{"system": sys, "name": name, "kind": kind, "preset": pn, "record": rec, "container": h.pak, "entity": h.entity,
-			"gravity": math.Round(gravity[h.pak]*100) / 100, "ship": lists[0], "roc": lists[1], "fps": lists[2], "shipShare": shipShare[h.preset],
+			"gravity": math.Round(g*100) / 100, "ship": lists[0], "roc": lists[1], "fps": lists[2], "shipShare": shipShare[h.preset],
 			"shipMain": mainOf[h.preset]})
 		if e, ok := env[h.pak]; ok && kind != "Belt" {
 			for k, v := range s.environment(e) {
@@ -714,7 +734,7 @@ func envRefs(x *mtl.El) [3]string {
 }
 
 // environment: what a planet's atmosphere records say: surface temperature (°C), pressure (atm), humidity, the gas mix
-// (% by parts) and the radiation state record, plus hazard labels by rule (vacuum, extreme heat/cold, unbreathable).
+// (% by parts) and the radiation state record, plus hazard labels by rule (vacuum, unbreathable, harmful radiation).
 func (s *Source) environment(e [3]string) map[string]any {
 	out := map[string]any{}
 	var hz []string
@@ -764,6 +784,10 @@ func (s *Source) environment(e [3]string) map[string]any {
 	}
 	if r := s.recRef(map[string]any{"_ref": e[2]}, 3); r != nil {
 		out["radiation"] = strings.TrimPrefix(str(r["_record"]), "RadiationStateTemplate.")
+		if rr := fnum(dig(r, "state", "hazardousRadiationRate")); rr > 0 { // harmful radiation at the surface
+			out["radRate"] = rr
+			hz = append(hz, "Radiation")
+		}
 	}
 	if len(hz) > 0 {
 		out["hazards"] = hz

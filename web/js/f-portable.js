@@ -67,10 +67,10 @@ function view(){
       h += `<div class="panel"><div class="panel-title">Ships from an older patch</div>
         <div class="kv"><b>Your game</b><span class="mono">${esc(st.game || "")}</span><b>Ships from</b><span class="mono">${esc(st.fallback || "")}</span>
         <b>Ship cache</b><span class="mono">${mb(c.bytes || 0)}</span>${disk(c)}</div>
-        <p class="hint">Interlink works with these meanwhile: ships rarely change between patches. A ship that's new in this patch shows once you build or import a cache for it.</p>
+        <p class="hint">Interlink uses these until this version's cache is built. Ships added in this version show after that.</p>
         <div class="ilp-acts"><button class="btn" data-ilp="open">Open Interlink</button>
         <button class="btn ghost" data-ilp="create" ${inst ? "" : "disabled"}>Build this patch's ships</button>
-        <button class="btn ghost" data-ilp="import">Import a newer cache…</button><button class="btn ghost" data-ilp="upload">Choose the file here…</button>
+        <button class="btn ghost" data-ilp="import">Import a newer cache…</button>
         <button class="btn ghost bad" data-ilp="clear">Clear the ship cache…</button></div></div>`;
     } else {
     h += `<div class="panel"><div class="panel-title">Ship cache ready</div>
@@ -78,24 +78,24 @@ function view(){
       <b>Ship cache</b><span class="mono">${mb(c.bytes || 0)}</span>${disk(c)}
       <b>Source</b><span>${inst ? "your game folder" : "an imported cache (no game folder on this PC)"}</span></div>
       <div class="ilp-acts"><button class="btn" data-ilp="open">Open Interlink</button>
-      <button class="btn ghost" data-ilp="import">Import another cache…</button><button class="btn ghost" data-ilp="upload">Choose the file here…</button>
+      <button class="btn ghost" data-ilp="import">Import another cache…</button>
       <button class="btn ghost" data-ilp="folder">Open cache folder</button>
-      <button class="btn ghost bad" data-ilp="clear">Clear the ship cache…</button></div>
-      <p class="hint">Done with Interlink for now? Clear the ship cache to free the space. You can build or import it again any time.</p></div>`;
+      <button class="btn ghost bad" data-ilp="clear">Clear the ship cache…</button>${UIx.help("Deletes the ship cache to free up disk space. The cache can be built or imported again at any time.")}</div>
+      </div>`;
     }
   } else {
     const can = !!inst;
-    h += `<p class="ilp-lead">Interlink draws your fleet's ships as holograms, so it needs their models. Get them one of two ways:</p>
+    h += `<p class="ilp-lead">Interlink needs to build a cache based on your game files.</p>
     <div class="grid2">
-      <div class="panel"><div class="panel-title">Build from your game folder</div>
+      <div class="panel"><div class="panel-title">Build cache from game files ${UIx.help("Reads the ship models from Star Citizen's Data.p4k and builds the cache from the game data. Caching will pause while you play, and will recache on a new game version.")}</div>
         ${inst ? `<div class="kv"><b>Game</b><code>${esc(inst.root)}</code><b>Build</b><span class="mono">${esc(inst.channel)} ${esc(inst.version)}</span></div>`
-          : g.install === null ? `<div class="note-box bad">No Star Citizen install found. Pick its folder: the one with <b>LIVE</b> / <b>PTU</b> in it, or LIVE itself.</div>` : `<p class="hint">Looking for the game…</p>`}
-        <p class="hint">Reads the ship models from the game's Data.p4k (it's never changed) and keeps only what Interlink draws: no textures, interiors or pictures. Takes about 10 minutes and pauses while Star Citizen is the window in front. New game patches are then built on their own.</p>
-        <div class="ilp-acts"><button class="btn" data-ilp="create" ${can ? "" : "disabled"}>Build the ship cache</button>
-        <button class="btn ghost" data-ilp="browse">${inst ? "Use another folder…" : "Pick the game folder…"}</button></div></div>
-      <div class="panel"><div class="panel-title">Import a cache file</div>
-        <p class="hint">A <b>.zip</b> from someone's Ether Link: <b>Systems → Game folder → Export for Interlink Portable</b>. A full export works too: only the ships are kept. Ready in a minute, no game files needed.</p>
-        <div class="ilp-acts"><button class="btn" data-ilp="import">Import cache file…</button><button class="btn ghost" data-ilp="upload">Choose the file here…</button></div></div>
+          : g.install === null ? `<div class="note-box bad">Star Citizen could not be automatically located.</div>` : `<p class="hint">Looking for the game…</p>`}
+        <p class="hint">This process takes about 10 minutes.</p>
+        <div class="ilp-acts">${can ? `<button class="btn" data-ilp="create">Build cache</button><button class="btn ghost" data-ilp="browse">Change game location…</button>`
+          : `<button class="btn" data-ilp="browse">Pick game location…</button>`}</div></div>
+      <div class="panel"><div class="panel-title">Import cache ${UIx.help("Cache files are created in Ether Link under <b>Systems › Game folder › Export for Interlink Portable</b>. A full cache export will also work.")}</div>
+        <p class="hint">Choose a .zip cache file from Ether Link. This process takes about a minute.</p>
+        <div class="ilp-acts"><button class="btn" data-ilp="import">Import cache…</button></div></div>
     </div>`;
   }
   return h + `</div>`;
@@ -125,9 +125,9 @@ async function act(a){
   }
   if (a === "import"){
     // Windows' file picker opens from the background app: say so, in case it lands behind the window
-    App.toast("Opening the file picker… If you don't see it, check the taskbar, or use “Choose the file here” instead.");
+    App.toast("Opening the file picker… If you don't see it, check the taskbar.");
     const r = await App.api("/api/game", {json: {action: "pickzip"}}).catch(e => ({error: e.message}));
-    if (!r?.path){ if (r?.error) App.toast("The Windows file picker didn't open (" + r.error + "). Use “Choose the file here” instead.", true); return; }
+    if (!r?.path){ if (r?.error) return act("upload"); return; }   // the Windows picker didn't open: use the browser's own
     const x = await App.api("/api/game", {json: {action: "import", path: r.path}}).catch(e => ({error: e.message}));
     if (x?.error) return App.toast(x.error, true);
     P.autoOpened = false; return loop();

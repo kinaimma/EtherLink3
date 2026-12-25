@@ -13,7 +13,7 @@ import (
 // export a cache, import it into an empty cache folder, and read it back (both scopes)
 func TestCacheExportImport(t *testing.T) {
 	root := t.TempDir()
-	c := newGameCache(filepath.Join(root, "a"))
+	c := newTestCache(t, filepath.Join(root, "a"))
 	c.open(&gameInstall{Channel: "LIVE", Key: "4.10.201-abcdef12", Version: "4.10.201"})
 	put := func(entry string, files ...string) {
 		c.begin(entry, files, nil)
@@ -26,6 +26,9 @@ func TestCacheExportImport(t *testing.T) {
 	put("item/ship.A.json.gz", "item/ship.A.json.gz", "mesh/A.m3d.gz", "tex/a_diff.png")
 	put("item/interior.A.json.gz", "item/interior.A.json.gz", "mesh/int.m3d.gz")
 	put("item/fps.X.json.gz", "item/fps.X.json.gz")
+	put(packPoses, packPoses, packDocName("m_body"), packRestName("m_body")) // the armour pack (outfitpack.go)
+	put("data/gearnames.json.gz", "data/gearnames.json.gz")
+	put("data/loot.json.gz", "data/loot.json.gz")
 	c.put("tex/ship.A.34.webp", []byte("pic"))
 	c.setBuilt("ships", true)
 	c.setBuilt("fps", true)
@@ -35,7 +38,7 @@ func TestCacheExportImport(t *testing.T) {
 		if err := c.exportZip(out, scope, st); err != nil {
 			t.Fatal(scope, err)
 		}
-		d := newGameCache(filepath.Join(root, "b-"+scope))
+		d := newTestCache(t, filepath.Join(root, "b-"+scope))
 		if scope == "interlink" { // Ether Link refuses an Interlink Portable cache; Interlink Portable takes it
 			if _, err := d.importZip(out, &cacheIOState{}); err == nil {
 				t.Fatal("Ether Link imported an Interlink Portable cache")
@@ -59,8 +62,12 @@ func TestCacheExportImport(t *testing.T) {
 		if !ok || string(b) != "data:mesh/A.m3d.gz" || !hasPic || !d.built("ships") {
 			t.Fatalf("%s: mesh %v pic %v ships %v", scope, ok, hasPic, d.built("ships"))
 		}
-		if scope == "interlink" && (hasTex || hasInt || hasFps || d.built("fps")) {
-			t.Fatalf("interlink kept tex %v interior %v fps %v", hasTex, hasInt, hasFps)
+		_, hasPack := d.read(packRestName("m_body"))
+		_, hasNames := d.read("data/gearnames.json.gz")
+		_, hasLoot := d.read("data/loot.json.gz")
+		// (12-24) Portable's On foot without the game: the FPS models, the armour pack and the gear names come along
+		if scope == "interlink" && (hasTex || hasInt || !hasFps || d.built("fps") || !hasPack || !hasNames || hasLoot || !d.complete(packPoses)) {
+			t.Fatalf("interlink: tex %v interior %v fps %v pack %v names %v loot %v", hasTex, hasInt, hasFps, hasPack, hasNames, hasLoot)
 		}
 		if scope == "full" && (!hasTex || !hasInt || !hasFps) {
 			t.Fatalf("full lost tex %v interior %v fps %v", hasTex, hasInt, hasFps)
@@ -76,7 +83,7 @@ func TestCacheExportImport(t *testing.T) {
 // Interlink Portable importing a full cache keeps only the ship documents, meshes and 3/4 pictures
 func TestCacheImportTrimsForInterlink(t *testing.T) {
 	root := t.TempDir()
-	c := newGameCache(filepath.Join(root, "a"))
+	c := newTestCache(t, filepath.Join(root, "a"))
 	c.open(&gameInstall{Channel: "LIVE", Key: "4.10.201-abcdef12", Version: "4.10.201"})
 	put := func(entry string, files ...string) {
 		c.begin(entry, files, nil)
@@ -99,7 +106,7 @@ func TestCacheImportTrimsForInterlink(t *testing.T) {
 	}
 	edition = "interlink"
 	defer func() { edition = "" }()
-	d := newGameCache(filepath.Join(root, "p"))
+	d := newTestCache(t, filepath.Join(root, "p"))
 	st := &cacheIOState{}
 	if _, err := d.importZip(out, st); err != nil {
 		t.Fatal(err)
@@ -166,7 +173,7 @@ func TestSlimMesh(t *testing.T) {
 // an Interlink export slims its meshes, and its record has the slim sizes (verify passes after import)
 func TestInterlinkExportSlim(t *testing.T) {
 	root := t.TempDir()
-	c := newGameCache(filepath.Join(root, "a"))
+	c := newTestCache(t, filepath.Join(root, "a"))
 	c.open(&gameInstall{Channel: "LIVE", Key: "4.10.201-abcdef12", Version: "4.10.201"})
 	mesh := testMesh(5000)
 	c.begin("item/ships.json.gz", []string{"item/ships.json.gz"}, nil)
@@ -192,7 +199,7 @@ func TestInterlinkExportSlim(t *testing.T) {
 			}
 			edition = "interlink"
 		}
-		d := newGameCache(filepath.Join(root, "p"+filepath.Base(src)))
+		d := newTestCache(t, filepath.Join(root, "p"+filepath.Base(src)))
 		if _, err := d.importZip(src, &cacheIOState{}); err != nil {
 			t.Fatal(err)
 		}

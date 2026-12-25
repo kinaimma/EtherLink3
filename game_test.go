@@ -52,7 +52,7 @@ func TestManualPathForms(t *testing.T) {
 
 func TestCacheRules(t *testing.T) {
 	root := t.TempDir()
-	c := newGameCache(root)
+	c := newTestCache(t, root)
 	old := &gameInstall{Channel: "LIVE", Key: "4.10.1-aaaa"}
 	c.open(old)
 	for _, s := range []string{"A", "B"} {
@@ -126,7 +126,7 @@ func TestCacheRules(t *testing.T) {
 func TestCacheSetVersions(t *testing.T) {
 	orphanAge = 0
 	root := t.TempDir()
-	c := newGameCache(root)
+	c := newTestCache(t, root)
 	g := &gameInstall{Channel: "LIVE", Key: "4.10.3-cccc"}
 	c.open(g)
 	add := func(doc string, files ...string) {
@@ -201,7 +201,7 @@ func TestCacheSafetyNet(t *testing.T) {
 	orphanAge = 0
 	root := t.TempDir()
 	defer waitQuiet(root)
-	c := newGameCache(root)
+	c := newTestCache(t, root)
 	old := &gameInstall{Channel: "LIVE", Version: "4.10.3", Key: "4.10.3-aaaa"}
 	c.open(old)
 	doc := "item/ship.A.json.gz"

@@ -111,12 +111,27 @@ func ParseHeader(b []byte) (Header, error) {
 		if h.BPP == 8 && h.Masks[0] == 0xFF {
 			h.Fmt = FR8
 		}
+		// (stress test 12-20: 0 bpp made every level 0 bytes long, so any size passed and was allocated)
+		if h.BPP != 8 && h.BPP != 16 && h.BPP != 24 && h.BPP != 32 {
+			return h, fmt.Errorf("tex: %d bits per pixel not supported", h.BPP)
+		}
+	}
+	if h.W < 1 || h.H < 1 || h.W > MaxSide || h.H > MaxSide {
+		return h, fmt.Errorf("tex: %dx%d out of range", h.W, h.H)
 	}
 	return h, nil
 }
 
+// MaxSide: the largest texture side read (DirectX 11's limit is 16384).
+const MaxSide = 1 << 15
+
 func (h Header) LevelSize(l int) (w, ht, n int) {
 	w, ht = max(1, h.W>>l), max(1, h.H>>l)
+	return w, ht, h.bytes(w, ht)
+}
+
+// bytes: the size of a w x ht level in this format (0: a format Decode doesn't read)
+func (h Header) bytes(w, ht int) (n int) {
 	bw, bh := (w+3)/4, (ht+3)/4
 	switch h.Fmt {
 	case FBC1, FBC4, FBC4S:
@@ -158,7 +173,7 @@ func Load(a *p4k.Archive, base string, alpha bool, maxDim int) (*image.NRGBA, He
 	if err != nil {
 		return nil, Header{}, err
 	}
-	magicless := string(head[:4]) != "DDS "
+	magicless := !strings.HasPrefix(string(head[:min(4, len(head))]), "DDS ")
 	h, err := ParseHeader(head)
 	if err != nil {
 		return nil, h, err
@@ -206,6 +221,18 @@ func Load(a *p4k.Archive, base string, alpha bool, maxDim int) (*image.NRGBA, He
 
 // Decode one mip level of w x h pixels.
 func Decode(h Header, d []byte, w, ht int) (*image.NRGBA, error) {
+	if w < 1 || ht < 1 || w > MaxSide || ht > MaxSide {
+		return nil, fmt.Errorf("tex: %dx%d out of range", w, ht)
+	}
+	if h.Fmt == FMasked && h.BPP != 8 && h.BPP != 16 && h.BPP != 24 && h.BPP != 32 {
+		return nil, fmt.Errorf("tex: %d bits per pixel not supported", h.BPP)
+	}
+	// the level's bytes must all be there before its pixels are allocated
+	if n := h.bytes(w, ht); n == 0 {
+		return nil, fmt.Errorf("tex: format %s not supported", h.FmtName)
+	} else if len(d) < n {
+		return nil, fmt.Errorf("tex: %d bytes for a %dx%d level, want %d", len(d), w, ht, n)
+	}
 	img := image.NewNRGBA(image.Rect(0, 0, w, ht))
 	set := func(x, y int, c [4]uint8) {
 		if x < w && y < ht {
@@ -298,7 +325,7 @@ func Decode(h Header, d []byte, w, ht int) (*image.NRGBA, error) {
 				sh := bits.TrailingZeros32(m)
 				x := (v & m) >> sh
 				mx := m >> sh
-				c[ch] = uint8((x*255 + mx/2) / mx)
+				c[ch] = uint8((uint64(x)*255 + uint64(mx/2)) / uint64(mx)) // 64-bit: a 32-bit mask overflows x*255
 			}
 			copy(img.Pix[i*4:], c[:])
 		}

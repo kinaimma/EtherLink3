@@ -49,6 +49,7 @@ type cacheZipInfo struct {
 // cacheIOState: one export or import at a time, in the background; the page polls its progress.
 type cacheIOState struct {
 	mu      sync.Mutex
+	Step    string `json:"step"` // a step before the bytes are counted (an Interlink export builds the armour pack)
 	Running bool   `json:"running"`
 	Kind    string `json:"kind"` // "export" | "import"
 	Done    int64  `json:"done"` // bytes
@@ -61,7 +62,7 @@ type cacheIOState struct {
 func (s *cacheIOState) snapshot() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return map[string]any{"running": s.Running, "kind": s.Kind, "done": s.Done, "total": s.Total, "file": s.File, "error": s.Err, "ended": s.Ended}
+	return map[string]any{"running": s.Running, "kind": s.Kind, "step": s.Step, "done": s.Done, "total": s.Total, "file": s.File, "error": s.Err, "ended": s.Ended}
 }
 
 func (s *cacheIOState) start(kind string) bool {
@@ -70,14 +71,14 @@ func (s *cacheIOState) start(kind string) bool {
 	if s.Running {
 		return false
 	}
-	s.Running, s.Kind, s.Done, s.Total, s.File, s.Err, s.Ended = true, kind, 0, 0, "", "", 0
+	s.Running, s.Kind, s.Done, s.Total, s.File, s.Err, s.Ended, s.Step = true, kind, 0, 0, "", "", 0, ""
 	return true
 }
 
 func (s *cacheIOState) end(file string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Running, s.Ended = false, time.Now().UnixMilli()
+	s.Running, s.Ended, s.Step = false, time.Now().UnixMilli(), ""
 	if file != "" {
 		s.File = file
 	}
@@ -95,12 +96,18 @@ func (s *cacheIOState) add(n int64) {
 // interlinkEntry: the cache entries Interlink Portable keeps.
 func interlinkEntry(e string) bool {
 	n := strings.TrimPrefix(e, "item/")
-	return e == "item/ships.json.gz" || strings.HasPrefix(n, "ship.") || strings.HasPrefix(e, "mesh/holo.")
+	switch e {
+	case "item/ships.json.gz", packPoses, // the ships; the armour pack (outfitpack.go)
+		"item/outfits.json.gz", "item/fps.json.gz", // which pieces are armour; the FPS index (guns in hand, on the back)
+		"data/gearnames.json.gz", "data/places.json.gz": // On foot's item names; station names
+		return true
+	}
+	return strings.HasPrefix(n, "ship.") || strings.HasPrefix(e, "mesh/holo.") || strings.HasPrefix(n, "fps.")
 }
 
 // interlinkFile: of a kept entry's files, the ones Interlink draws with (documents and meshes, not textures).
 func interlinkFile(f string) bool {
-	return strings.HasPrefix(f, "item/") || strings.HasPrefix(f, "mesh/")
+	return strings.HasPrefix(f, "item/") || strings.HasPrefix(f, "mesh/") || strings.HasPrefix(f, "pack/") || strings.HasPrefix(f, "data/")
 }
 
 // trimMeta: a cache record cut to a scope ("full": every finished entry and loose file; "interlink": interlinkEntry
@@ -276,7 +283,12 @@ func (c *gameCache) exportZip(out, scope string, st *cacheIOState) error {
 	return os.Rename(tmp, out)
 }
 
-var reCacheName = regexp.MustCompile(`^(meta\.json|(item|mesh|tex|data)/[A-Za-z0-9_\-./]+)$`)
+var reCacheName = regexp.MustCompile(`^(meta\.json|(item|mesh|tex|data|pack)/[A-Za-z0-9_\-./@~]+)$`)
+
+// cacheNameOK: a file name a cache may list (no "..", no absolute or odd paths)
+func cacheNameOK(n string) bool {
+	return n != "meta.json" && reCacheName.MatchString(n) && !strings.Contains(n, "..") && path.Clean(n) == n
+}
 
 // readCacheZipInfo: the cache.json of a cache zip.
 func readCacheZipInfo(zr *zip.Reader) (*cacheZipInfo, error) {
@@ -377,6 +389,9 @@ func (c *gameCache) importZip(zipPath string, st *cacheIOState) (*cacheZipInfo, 
 	}
 	chDir := filepath.Join(c.root, safeKey(info.Channel))
 	dest := filepath.Join(chDir, safeKey(info.Key))
+	if !within(c.root, chDir) || !within(chDir, dest) {
+		return nil, fmt.Errorf("the cache zip names a build Ether Link can't store (%q %q)", info.Channel, info.Key)
+	}
 	tmp := filepath.Join(chDir, ".import-"+fmt.Sprint(time.Now().UnixNano()))
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return nil, err
@@ -402,8 +417,9 @@ func (c *gameCache) importZip(zipPath string, st *cacheIOState) (*cacheZipInfo, 
 		}
 	}
 	slim, stop := slimPipe(len(zr.File), func(i int) bool {
-		name, _ := strings.CutPrefix(zr.File[i].Name, "EtherLinkCache/")
-		return trimmed != nil && keep[name] && strings.HasPrefix(name, "mesh/") && reCacheName.MatchString(name)
+		// exactly the files the unpack loop below asks for (a file chosen here but skipped there held a worker forever)
+		name, found := strings.CutPrefix(zr.File[i].Name, "EtherLinkCache/")
+		return found && trimmed != nil && keep[name] && strings.HasPrefix(name, "mesh/") && reCacheName.MatchString(name)
 	}, func(i int) ([]byte, error) {
 		rc, err := zr.File[i].Open()
 		if err != nil {
@@ -481,6 +497,7 @@ func (c *gameCache) importZip(zipPath string, st *cacheIOState) (*cacheZipInfo, 
 	}
 	err = os.Rename(tmp, dest)
 	c.mu.Unlock()
+	c.usageStale()
 	if err != nil {
 		return nil, err
 	}
@@ -488,6 +505,41 @@ func (c *gameCache) importZip(zipPath string, st *cacheIOState) (*cacheZipInfo, 
 	_ = os.Chtimes(filepath.Join(dest, "meta.json"), now, now) // the newest build: served first when there's no game
 	ok = true
 	return info, nil
+}
+
+// cleanLeftovers (stress test 12-20): what an export or import cut short by a crash or a closed app left behind, deleted
+// at startup before anything can start a new one: uploaded zips (imports\upload-*.zip, up to 16 GB), half-written
+// exports (exports\*.zip.tmp) and half-unpacked imports (gamecache\<channel>\.import-*). Only those names, only there.
+func (c *gameCache) cleanLeftovers(exportDir string) {
+	rm := func(dir string, match func(string) bool) {
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			if !e.IsDir() && match(e.Name()) {
+				if os.Remove(filepath.Join(dir, e.Name())) == nil {
+					log.Printf("game cache: removed %s (left by an export or import that didn't finish)", e.Name())
+				}
+			}
+		}
+	}
+	rm(filepath.Join(c.root, "..", "imports"), func(n string) bool {
+		return strings.HasPrefix(n, "upload-") && strings.HasSuffix(n, ".zip")
+	})
+	if exportDir != "" {
+		rm(exportDir, func(n string) bool { return strings.HasSuffix(strings.ToLower(n), ".zip.tmp") })
+	}
+	chs, _ := os.ReadDir(c.root)
+	for _, ch := range chs {
+		if !ch.IsDir() || ch.Name() == trashDir {
+			continue
+		}
+		bs, _ := os.ReadDir(filepath.Join(c.root, ch.Name()))
+		for _, b := range bs {
+			if b.IsDir() && strings.HasPrefix(b.Name(), ".import-") {
+				log.Printf("game cache: removing %s/%s (an import that didn't finish)", ch.Name(), b.Name())
+				_ = c.discard(filepath.Join(c.root, ch.Name(), b.Name())) // to the trash: deleted in the background
+			}
+		}
+	}
 }
 
 // topOwner: an invisible, always-on-top window shown first and given as the picker's owner. A picker started from
@@ -532,21 +584,33 @@ func (g *gameFiles) cacheIO(action string, req map[string]string, exportDir stri
 		if scope != "interlink" {
 			scope = "full"
 		}
-		if g.pb.busy() {
-			return map[string]any{"error": "The game cache is being built: export it once that's done"}
+		// the cache to itself: no cache build, import or clear beside it (stress test 12-20)
+		if err := g.lockCache("export", "export it once that's done"); err != nil {
+			return map[string]any{"error": err.Error()}
 		}
 		g.cache.mu.Lock()
-		meta := g.cache.meta
+		var out string
+		if m := g.cache.meta; m != nil {
+			out = filepath.Join(exportDir, cacheExportName(m, scope))
+		}
 		g.cache.mu.Unlock()
-		if meta == nil {
+		if out == "" {
+			g.unlockCache()
 			return map[string]any{"error": "There's no game cache to export yet"}
 		}
-		out := filepath.Join(exportDir, cacheExportName(meta, scope))
 		if !g.io.start("export") {
+			g.unlockCache()
 			return map[string]any{"error": "An export or import is already running"}
 		}
 		go func() {
-			err := g.cache.exportZip(out, scope, &g.io)
+			defer g.unlockCache()
+			var err error
+			if scope == "interlink" { // what Portable's On foot needs without the game: built here first if missing
+				err = g.prepareInterlinkExport()
+			}
+			if err == nil {
+				err = g.cache.exportZip(out, scope, &g.io)
+			}
 			if err != nil {
 				log.Printf("game cache: export: %v", err)
 			}
@@ -561,13 +625,17 @@ func (g *gameFiles) cacheIO(action string, req map[string]string, exportDir stri
 		if p == "" || !strings.EqualFold(filepath.Ext(p), ".zip") {
 			return map[string]any{"error": "Pick a .zip made by Export cache"}
 		}
-		if g.pb.busy() {
-			return map[string]any{"error": "The game cache is being built: import once that's done"}
+		// the cache to itself until it's swapped and reopened: no cache build (a status call starts one when a set is
+		// missing), no Detect, no Data.p4k opened, no clear (stress test 12-20)
+		if err := g.lockCache("import", "import once that's done"); err != nil {
+			return map[string]any{"error": err.Error()}
 		}
 		if !g.io.start("import") {
+			g.unlockCache()
 			return map[string]any{"error": "An export or import is already running"}
 		}
 		go func() {
+			defer g.unlockCache() // before the cache build below starts
 			g.mu.Lock()
 			g.closeLocked() // nothing builds from the game files while the cache is swapped
 			g.mu.Unlock()
@@ -580,10 +648,12 @@ func (g *gameFiles) cacheIO(action string, req map[string]string, exportDir stri
 				inst := g.inst
 				g.mu.Unlock()
 				g.openCache(inst)
+			}
+			if err == nil {
 				time.AfterFunc(1500*time.Millisecond, g.pb.start) // anything the import lacks (and the game can build)
 			}
-			if req["temp"] == "1" {
-				_ = os.Remove(p) // a zip the page uploaded (importUpload): only needed for the import
+			if req["temp"] == "1" && within(filepath.Join(g.cache.root, "..", "imports"), p) && strings.HasPrefix(filepath.Base(p), "upload-") {
+				_ = os.Remove(p) // a zip the page uploaded (importUpload): only needed for the import; never any other file
 			}
 			portableDiskStale()
 			g.io.end(p, err)
@@ -603,7 +673,7 @@ type slimRes struct {
 // many finished ahead of the caller, which takes the results in order: get(i) waits for file i (false: not picked). stop
 // ends it early (deferred by the caller).
 func slimPipe(n int, want func(int) bool, read func(int) ([]byte, error), conv func(int, []byte) []byte) (get func(int) (slimRes, bool), stop func()) {
-	workers := max(1, min(6, runtime.NumCPU()-1))
+	workers := buildWorkers(max(1, min(6, runtime.NumCPU()-1)))
 	chs := make([]chan slimRes, n)
 	for i := range chs {
 		if want(i) {
@@ -622,6 +692,7 @@ func slimPipe(n int, want func(int) bool, read func(int) ([]byte, error), conv f
 				return
 			}
 			go func(i int) {
+				defer buildThread()()
 				b, err := read(i)
 				r := slimRes{n: len(b), err: err}
 				if err == nil {
@@ -652,6 +723,17 @@ func (g *gameFiles) importUpload(w http.ResponseWriter, r *http.Request, dir str
 		writeJSON(w, map[string]any{"error": "The game cache is being built: import once that's done"})
 		return
 	}
+	if cur := g.cacheBusy(); cur != "" { // checked again (and taken) by the import itself; this saves uploading for nothing
+		writeJSON(w, map[string]any{"error": "The game cache is busy (" + cacheBusyText[cur] + "): try again once that's done"})
+		return
+	}
+	// (12-21 drill, the impatient user) Import pressed five times: five uploads of the same zip were written side by
+	// side (up to 16 GB each) before the busy check refused four of them
+	if !g.upl.CompareAndSwap(false, true) {
+		writeJSON(w, map[string]any{"error": "A cache zip is already being sent: wait for it to finish"})
+		return
+	}
+	defer g.upl.Store(false)
 	tmpDir := filepath.Join(g.cache.root, "..", "imports")
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		writeJSON(w, map[string]any{"error": err.Error()})

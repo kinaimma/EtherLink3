@@ -20,6 +20,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -160,6 +161,9 @@ func ReadDBA(b []byte, name string) (out map[string]map[uint32]*Track, err error
 		i = p + 1
 	}
 	out = map[string]map[uint32]*Track{}
+	// keys decoded in all: bones can point at the same key data, so the counts alone could ask for gigabytes from a
+	// small file (stress test 12-20). Real files spend 6 bytes or more on each rotation key.
+	keys := len(b) + 1<<16
 	for i, p := range starts {
 		n := u16(b, p+4)
 		bones := map[uint32]*Track{}
@@ -168,7 +172,13 @@ func ReadDBA(b []byte, name string) (out map[string]map[uint32]*Track, err error
 			e := p + 12 + n*4 + j*24
 			rk, rf, rt, rd := u16(b, e), u16(b, e+2), int(u32(b, e+4)), int(u32(b, e+8))
 			pk, pf, pt, pd := u16(b, e+12), u16(b, e+14), int(u32(b, e+16)), int(u32(b, e+20))
+			if keys -= rk + pk; keys < 0 {
+				return nil, errors.New("anim: more keys than the file holds")
+			}
 			t := &Track{}
+			if rk > 0 {
+				t.Rot = make([][4]float64, 0, rk)
+			}
 			for k := 0; k < rk; k++ {
 				t.Rot = append(t.Rot, quat48(b, e+rd+6*k))
 			}
@@ -189,7 +199,7 @@ func ReadDBA(b []byte, name string) (out map[string]map[uint32]*Track, err error
 			}
 			bones[h] = t
 		}
-		nm := "anim" + string(rune('0'+i))
+		nm := "anim" + strconv.Itoa(i)
 		if i < len(names) {
 			nm = names[i]
 		}
@@ -442,8 +452,11 @@ func Weights(skinm []byte, nv int) (idx [][8]int, w [][8]float64) {
 			}
 		}
 	}
+	if nv < 0 {
+		return nil, nil
+	}
 	tag := func(t uint32) []byte { b := make([]byte, 4); binary.LittleEndian.PutUint32(b, t); return b }
-	if p := bytes.Index(skinm, tag(0x677C7B23)); p >= 0 && u32(skinm, p+4) == 12 && p+8+nv*12 <= len(skinm) {
+	if p := bytes.Index(skinm, tag(0x677C7B23)); p >= 0 && p+8 <= len(skinm) && u32(skinm, p+4) == 12 && p+8+nv*12 <= len(skinm) {
 		put(p, 12, 4)
 		return
 	}
@@ -453,7 +466,7 @@ func Weights(skinm []byte, nv int) (idx [][8]int, w [][8]float64) {
 			return nil, nil
 		}
 		p += q
-		if u32(skinm, p+4) == 24 && p+8+nv*24 <= len(skinm) {
+		if p+8 <= len(skinm) && u32(skinm, p+4) == 24 && p+8+nv*24 <= len(skinm) {
 			put(p, 24, 8)
 			return
 		}
@@ -478,7 +491,7 @@ func NewRig(skin []byte) (*Rig, error) {
 		r.Wb = append(r.Wb, QMat(b.QW, b.TW))
 	}
 	for i, b := range B {
-		if b.Parent >= 0 && b.Parent < len(B) {
+		if b.Parent >= 0 && b.Parent < i { // as World: a parent listed after its child counts as none
 			r.Lb = append(r.Lb, Mul(Inv(r.Wb[b.Parent]), r.Wb[i]))
 		} else {
 			r.Lb = append(r.Lb, r.Wb[i])
@@ -544,6 +557,9 @@ func Skin(S []M4, pos [][3]float32, idx [][8]int, w [][8]float64) [][3]float64 {
 			if b >= len(S) {
 				b = len(S) - 1
 			}
+			if b < 0 {
+				continue // no skin matrices at all
+			}
 			M := S[b]
 			for r := 0; r < 3; r++ {
 				o[r] += w[v][k] * (M[r*4]*float64(p[0]) + M[r*4+1]*float64(p[1]) + M[r*4+2]*float64(p[2]) + M[r*4+3])
@@ -572,4 +588,47 @@ func Reverse(t *Track, end float64) *Track {
 		r.Pos = append(r.Pos, t.Pos[i])
 	}
 	return r
+}
+
+// WorldAdd: the rig posed by a base clip at frame fb with an additive clip at frame fa on top (the game's "_add"
+// clips: draw / holster, which store each bone's turn relative to the stance). Rotations only, like the poses.
+// addFirst: the additive turn is applied before the base's (parent side) rather than after.
+func (r *Rig) WorldAdd(base, add map[int]*Track, fb, fa float64, addFirst bool) []M4 {
+	W := make([]M4, len(r.B))
+	for i, b := range r.B {
+		L := r.Lb[i]
+		if t := base[i]; t != nil && len(t.Rot) > 0 {
+			L = Apply(L, &Track{Rot: t.Rot, RT: t.RT}, fb)
+		}
+		if t := add[i]; t != nil && len(t.Rot) > 0 {
+			A := QMat(RotAt(t, fa), [3]float64{})
+			var R M4
+			if addFirst {
+				R = Mul(A, rot3(L))
+			} else {
+				R = Mul(rot3(L), A)
+			}
+			for rr := 0; rr < 3; rr++ {
+				for c := 0; c < 3; c++ {
+					L[rr*4+c] = R[rr*4+c]
+				}
+			}
+		}
+		if b.Parent >= 0 && b.Parent < i {
+			W[i] = Mul(W[b.Parent], L)
+		} else {
+			W[i] = L
+		}
+	}
+	return W
+}
+
+func rot3(L M4) M4 {
+	R := Ident()
+	for r := 0; r < 3; r++ {
+		for c := 0; c < 3; c++ {
+			R[r*4+c] = L[r*4+c]
+		}
+	}
+	return R
 }

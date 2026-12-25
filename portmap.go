@@ -42,6 +42,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sccompanion/internal/dlog"
 )
 
 const (
@@ -91,8 +93,13 @@ func (p *portMapper) info() portMapInfo {
 
 func (p *portMapper) set(fn func(*portMapInfo)) {
 	p.mu.Lock()
+	before := p.inf
 	fn(&p.inf)
+	after := p.inf
 	p.mu.Unlock()
+	if before != after {
+		dlog.Infof("portmap", "state=%s method=%s router=%s:%d public=%s cgnat=%v reach=%s tried=%q error=%q", after.State, after.Method, after.ExtIP, after.ExtPort, after.Public, after.CGNAT, after.Reach, after.Tried, after.Error)
+	}
 }
 
 // stop ends renewals and removes the mapping, waiting at most ~3 s.

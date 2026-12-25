@@ -321,6 +321,9 @@ func newNodeRig(cga []byte, cr *clipRef) (*nodeRig, error) {
 		W[i], L[i] = h3x4(cga, o+64+i*208), h3x4(cga, o+64+i*208+48)
 	}
 	par := make([]int, nn)
+	// the search below costs nn per node whose own parent doesn't fit: bounded overall (stress test 12-20: a damaged
+	// table of many nodes took minutes); past the budget such a node just has no parent
+	search := 1 << 24
 	for i := 0; i < nn; i++ {
 		sp := ivo.U16(cga, o+64+i*208+116)
 		switch {
@@ -328,7 +331,10 @@ func newNodeRig(cga []byte, cr *clipRef) (*nodeRig, error) {
 			par[i] = sp
 		case maxAbs(L[i], W[i]) < 1e-4:
 			par[i] = -1
+		case search < nn:
+			par[i] = -1
 		default:
+			search -= nn
 			par[i] = -1
 			var ok []int
 			for p := 0; p < nn; p++ {
@@ -347,14 +353,28 @@ func newNodeRig(cga []byte, cr *clipRef) (*nodeRig, error) {
 			}
 		}
 	}
-	for i := 0; i < nn; i++ { // no cycles
-		seen := map[int]bool{i: true}
-		for k := par[i]; k >= 0; k = par[k] {
-			if seen[k] {
+	// no cycles. A node whose chain was found to end is remembered (its chain only ever gets shorter), so a long
+	// chain is walked once, not once per node (stress test 12-20); past a step budget (only many nodes leading into
+	// one long loop get there) a node is cut off as a loop's
+	good, mark := make([]bool, nn), make([]int, nn)
+	var path []int
+	steps := 1 << 26
+	for i := 0; i < nn; i++ {
+		mark[i] = i + 1
+		path = path[:0]
+		for k := par[i]; k >= 0 && !good[k]; k = par[k] {
+			steps--
+			if mark[k] == i+1 || steps < 0 {
 				par[i] = -1
+				path = path[:0]
 				break
 			}
-			seen[k] = true
+			mark[k] = i + 1
+			path = append(path, k)
+		}
+		good[i] = true
+		for _, k := range path {
+			good[k] = true
 		}
 	}
 	r := &nodeRig{nn: nn, L: L, par: par, INV: make([]anim.M4, nn), tr: map[int]*anim.Track{}}
@@ -1181,6 +1201,12 @@ func (s *Source) FoldCheck(id string) (deploy []string, folds []string) {
 
 // WingFragments (tools): the ship's Mannequin Wings and Landing_Gear fragments: "<scope>/<FragTags>: <clip> x<speed>"
 func (s *Source) WingFragments(id string) []string {
+	return s.adbFragments(id, func(t string) bool { return t == "wings" || t == "landing_gear" })
+}
+
+// adbFragments: "<Tag>/<FragTags>: <clip> x<speed>" for each animation of the ship's Mannequin database whose fragment
+// tag passes keep (lower case); keep nil = all of them.
+func (s *Source) adbFragments(id string, keep func(tag string) bool) []string {
 	i, ok := s.DB.ByName["EntityClassDefinition."+id]
 	if !ok {
 		return nil
@@ -1205,7 +1231,7 @@ func (s *Source) WingFragments(id string) []string {
 	var out []string
 	var walk func(e *mtl.El)
 	walk = func(e *mtl.El) {
-		if t := strings.ToLower(e.Tag); t == "wings" || t == "landing_gear" {
+		if t := strings.ToLower(e.Tag); e.Tag != "" && (keep == nil || keep(t)) && len(e.Descend("Fragment")) > 0 {
 			for _, fr := range e.Descend("Fragment") {
 				for _, a := range fr.Descend("Animation") {
 					sp := a.S("speed")
@@ -1222,6 +1248,11 @@ func (s *Source) WingFragments(id string) []string {
 	}
 	walk(x)
 	return out
+}
+
+// AllFragments (tools): every fragment of the ship's Mannequin database.
+func (s *Source) AllFragments(id string) []string {
+	return s.adbFragments(id, func(t string) bool { return t != "fragmentlist" && t != "animdb" && t != "fragment" && t != "subadbs" })
 }
 
 // ClipSpan (tools): the widest sideways reach (game X, m) of the nodes a hull clip moves, at its first and last frame.

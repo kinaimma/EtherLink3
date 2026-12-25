@@ -568,6 +568,10 @@ func cls2(e map[string]any) string { return cls(e) }
 // FpsIndex: item/fps.json.gz {uuid: [CLASS, kind, sub, size, name]} for the selection, plus the wiki's copies of a listed
 // item (class + _contestedzonereward / _test_inf_ammo / _reference) pointing at it.
 func (s *Source) FpsIndex(sel map[string][3]string) []byte {
+	// under s.mu as the other builds: s.Loc fills s.loc lazily (stress test 12-20: opening the FPS page during the
+	// cache build wrote that map from two goroutines)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	out := map[string]any{}
 	entry := func(c, kind string) []any {
 		C := s.fpsRec(c)
