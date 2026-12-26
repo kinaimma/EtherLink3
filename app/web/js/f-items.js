@@ -512,8 +512,14 @@ function wikiPlace(name){
   if (!App.desktop) return null;
   const k = wikiSlug(name);
   if (!WK.has(k)){
+    /* (12-25) places the Wiki doesn't have (outposts, gateway stations…) are remembered for a week, so they aren't asked
+       for again on every start (each miss was a red 404 line in the console) */
+    const miss = App.sec("items").wikiMiss || {};
+    if (miss[k] && Date.now() - miss[k] < 7 * 864e5){ WK.set(k, false); WKP.set(k, Promise.resolve()); return null; }
     WK.set(k, null);
-    WKP.set(k, App.wiki("/api/locations/" + k).then(r => { const d = r?.data || r; WK.set(k, d && d.name ? d : false); if (UI.view === "place") App.queueRender(); }).catch(() => WK.set(k, false)));
+    const missed = () => { WK.set(k, false); const c = App.sec("items"); c.wikiMiss = {...(c.wikiMiss || {}), [k]: Date.now()}; App.saveSettings(); };
+    WKP.set(k, App.wiki("/api/locations/" + k).then(r => { const d = r?.data || r; if (d && d.name) WK.set(k, d); else missed(); if (UI.view === "place") App.queueRender(); })
+      .catch(e => { if (e?.status === 404 || e?.status === 422) missed(); else WK.set(k, false); }));
   }
   return WK.get(k) || null;
 }

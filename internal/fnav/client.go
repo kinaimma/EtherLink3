@@ -59,7 +59,7 @@ func (id *Identity) keys() (ed25519.PrivateKey, *ecdh.PrivateKey, error) {
 
 // Options: what the app gives the client
 type Options struct {
-	URL       string // wss://frontiernav.kinaimma.xyz/v1/ws
+	URL       string // wss://<FrontierNav domain>/v1/ws
 	ServerPub []byte // the server identity key (32 bytes), pinned
 	App       string // Ether Link's version
 	Handle    func() string

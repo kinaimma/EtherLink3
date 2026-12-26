@@ -9,6 +9,7 @@ import {existsSync, readFileSync, writeFileSync} from "node:fs";
 import {createInterface} from "node:readline/promises";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {readPrivate, writePrivate, writeDeploy} from "./config.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pubFile = join(here, "..", "app", "frontiernav-server.txt");
@@ -28,8 +29,18 @@ run("npm install");
 step("2/5 Signing in to Cloudflare (a browser window opens; approve it)");
 try { run("npx wrangler whoami", {stdio: "ignore"}); console.log("Already signed in."); } catch { run("npx wrangler login"); }
 
-step("3/5 Deploying the FrontierNav Worker to frontiernav.kinaimma.xyz");
-run("npx wrangler deploy");
+// the domain and Access ids stay on this PC (private.toml, not in git): asked for once
+let priv = readPrivate() || {};
+if (!priv.domain || !priv.access_team || !priv.access_aud){
+  step("Your FrontierNav settings (kept on this PC only, in private.toml)");
+  priv.domain ||= (await rl.question("The Worker's domain (e.g. frontiernav.example.com): ")).trim();
+  priv.access_team ||= (await rl.question("Your Cloudflare Access team domain (e.g. yourteam.cloudflareaccess.com): ")).trim();
+  priv.access_aud ||= (await rl.question("The Access application's Audience (AUD) tag for /admin: ")).trim();
+  writePrivate(priv);
+}
+writeDeploy();
+step(`3/5 Deploying the FrontierNav Worker to ${priv.domain}`);
+run("npx wrangler deploy --config wrangler.deploy.toml");
 
 const havePub = existsSync(pubFile) && readFileSync(pubFile, "utf8").trim().length > 0;
 let makeKeys = !havePub;
@@ -53,6 +64,6 @@ if (makeKeys){
 rl.close();
 console.log(`
 Done.
-- Open https://frontiernav.kinaimma.xyz/admin , sign in through Cloudflare Access, and scan the authenticator QR code.
+- Open https://${priv.domain}/admin , sign in through Cloudflare Access, and scan the authenticator QR code.
 - Rebuild Ether Link (build-3) so it carries the server's public key.
 - Make your user key on the admin site and enter it in Interlink › FrontierNav.`);

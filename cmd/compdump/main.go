@@ -1,7 +1,7 @@
 // compdump: a piece of the item database as JSON (testing tool, read-only): ship parts, or "weapons" for weapon
 // stats, "armor" for armor and clothing, "mining" for Regolith's set (with the mining gear by class name).
 //
-//	compdump <Data.p4k> [weapons|armor|mining]
+//	compdump <Data.p4k> [weapons|armor|mining|fpssel]
 package main
 
 import (
@@ -37,6 +37,17 @@ func main() {
 		doc = src.ArmorStats()
 	case "mining":
 		doc = src.Mining()
+	case "fps": // fps <class> <kind>: build one FPS item live and list its files (a check that it builds)
+		f, err := src.Fps(os.Args[3], os.Args[4])
+		if err != nil {
+			panic(err)
+		}
+		doc = map[string]any{"doc": len(f.Doc), "meshes": f.Meshes, "textures": len(f.Textures)}
+	case "fpssel": // the FPS library rule's picks (what the cache build adds to gamedata/live/fpssel.json)
+		doc = map[string]any{}
+		for k, v := range src.SelRule("fps") {
+			doc[k] = v
+		}
 	default:
 		doc = src.ShipParts()
 	}

@@ -47,6 +47,8 @@ jobs:
           echo "$name (app version $ver, pre-release: $pre)"
 
       - name: Build
+        env:
+          FN_DOMAIN: ${{ secrets.FN_DOMAIN }}   # FrontierNav's domain, kept out of the source
         run: bash tools/release/build.sh "${{ steps.v.outputs.ver }}" out
 
       - name: Publish the release

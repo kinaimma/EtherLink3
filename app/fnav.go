@@ -28,7 +28,17 @@ import (
 //go:embed frontiernav-server.txt
 var fnavServerPub string
 
-const fnavDefaultURL = "wss://frontiernav.kinaimma.xyz/v1/ws"
+// fnavDomain: the FrontierNav server's domain, set at build time (-X main.fnavDomain=…) so it isn't in the public source
+// (12-25): build-3.ps1 reads it from relay/private.toml (not in git), GitHub's release build from the FN_DOMAIN repository
+// secret. Empty: this build has no FrontierNav (SCC_FN_URL can still point a test build somewhere).
+var fnavDomain = ""
+
+func fnavDefaultURL() string {
+	if fnavDomain == "" {
+		return ""
+	}
+	return "wss://" + fnavDomain + "/v1/ws"
+}
 
 type fnavFile struct {
 	ID     *fnav.Identity `json:"id,omitempty"`
@@ -60,9 +70,12 @@ func newFnavApp(dir string, glog *gameLog, fl *fleet) *fnavApp {
 	dlog.Open(filepath.Join(dir, "logs"))
 	dlog.SetLevel(dlog.ParseLevel(a.f.Log))
 	dlog.Infof("app", "Ether Link %s starting; FrontierNav %s, linked=%v off=%v popups=%v", appVersion, map[bool]string{true: "set up", false: "not set up"}[a.f.ID != nil], a.f.ID != nil && a.f.ID.Linked, a.f.Off, !a.f.NoPops)
-	url := fnavDefaultURL
+	url := fnavDefaultURL()
 	if v := os.Getenv("SCC_FN_URL"); v != "" {
 		url = v
+	}
+	if url == "" {
+		dlog.Warnf("app", "this build has no FrontierNav server address (relay/private.toml or the FN_DOMAIN secret): FrontierNav is unavailable")
 	}
 	pubTxt := strings.TrimSpace(fnavServerPub)
 	if v := os.Getenv("SCC_FN_PUB"); v != "" {
@@ -581,7 +594,7 @@ func (a *fnavApp) handle(w http.ResponseWriter, r *http.Request) {
 		if fs, ok := a.me()["friends"].([]any); ok {
 			st["keyChanged"] = a.c.KeyChanged(fs)
 		}
-		st["url"] = strings.TrimSuffix(strings.TrimPrefix(fnavDefaultURL, "wss://"), "/v1/ws")
+		st["url"] = strings.TrimSuffix(strings.TrimPrefix(a.url, "wss://"), "/v1/ws")
 		if !sharedOwned() {
 			st["byOther"] = otherEdition() // the other edition is connected to FrontierNav (owner.go)
 		}

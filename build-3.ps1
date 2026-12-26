@@ -207,13 +207,24 @@ try {
         Write-Host "  The Stream Deck plugin isn't built yet (in streamdeck: npm run pack), so this exe won't include it." -ForegroundColor Yellow
     }
 
+    # (12-25) FrontierNav's domain isn't in the source: it comes from relay\private.toml (not in git, written by
+    # relay\setup.ps1) and goes into the exe here
+    $fnDomain = ""
+    $fnPriv = Join-Path $Here "relay\private.toml"
+    if (Test-Path -LiteralPath $fnPriv) {
+        $m = Select-String -LiteralPath $fnPriv -Pattern '^\s*domain\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if ($m) { $fnDomain = $m.Matches[0].Groups[1].Value.Trim() }
+    }
+    if ($fnDomain -eq "") { Write-Host "  relay\private.toml has no FrontierNav domain, so this exe won't connect to FrontierNav (run relay\setup.ps1 once)." -ForegroundColor Yellow }
+    $fnFlag = if ($fnDomain -ne "") { " -X main.fnavDomain=$fnDomain" } else { "" }
+
     Write-Host "Compiling (the first time can take a minute)..."
     $dist = Join-Path $Here "dist"
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
     $out = Join-Path $dist $OutName
     Push-Location $Work
     $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
-    & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1" -o $out ./app
+    & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1$fnFlag" -o $out ./app
     $code = $LASTEXITCODE
     Pop-Location
     if ($code -ne 0) { Fail "The build failed (see the messages above)." }
@@ -229,7 +240,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $Work "app\web\js\build-config.js"), $pconfig, (New-Object Text.UTF8Encoding $false))
         $pout = Join-Path $dist "InterlinkPortable.exe"
         Push-Location $Work
-        & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1 -X main.edition=interlink" -o $pout ./app
+        & go build -trimpath -ldflags "-H windowsgui -s -w -X main.artLocked=1 -X main.edition=interlink$fnFlag" -o $pout ./app
         $pcode = $LASTEXITCODE
         Pop-Location
         if ($pcode -ne 0) { Fail "The Interlink Portable build failed (see the messages above)." }

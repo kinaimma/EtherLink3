@@ -15,7 +15,7 @@
     "internal/live/hardpoints.go":  "a19d2550006e54ebc62635c68e6d98c6cb797b05f912e64dc3ecf17565a7b8d8",
     "internal/live/openings.go":  "aacad74954f3bb9592abd8be820e9094093e73c0e606f5d9981cd857ec9ae056",
     "internal/live/subgeo.go":  "fc5b770a9c61834a7f5c652729e34682b95f250ba70027d454aa1bbcd6fba3c9",
-    "internal/live/selection.go":  "467d3d7c135570a15bddaf56cb9dda63d7702fc0d9bf1e6f79d26762a8fe114f",
+    "internal/live/selection.go":  "53366189b56a7fae25769447a424c3372932a70807b4aa9de5803fd28e19c67f",
     "app/gamedata/live/openings.json":  "bb77149be23fa978ae3a83cca2a4a40eee102a237439e7c3fcdc644a34d0a9e5",
     "app/gamedata/live/ships.json":  "a5f42054c71e5ed28e8c50cd57fbb7d5ee2aa00df0b6ada29d4c78cda2e362ec",
     "internal/live/cargo.go":  "990d4b6c6d45c54458eea28f15fb76d6b258074eb236579f2da7c42b3a9a9741",
@@ -35,7 +35,7 @@
     "internal/live/weaponstats.go":  "387ab5761b5b3b2ebe07793dd76d3f6d7d098598edcc91a4f8b826928a604b7f",
     "internal/live/armor.go":  "8a8caed80983f9fc24a2a54962ed3e130a61a350f0e4c01d5e2036c7ad757e51",
     "app/web/js/m3d/viewer.js":  "740d7198e070a2887c9343d294280caa27bd7f50f5deaa75076ac2ee89f5d10f",
-    "app/web/js/m3d/mat2.js":  "ce4d918e7e346b2f31bb55a9a916f11c93765da98a1f3d0644d1a1a975d587c9",
+    "app/web/js/m3d/mat2.js":  "74257e680dc7168395326a1b806a9984b9fb2ece04d2e0baaa34313d88d66f79",
     "app/web/js/m3d/meshworker.js":  "44c42009be978473d762351ab82c8d2b053cfc478db138b38d26624a7b21a717",
     "app/web/js/core.js#ShipPics":  "fe23ed581f8615e4ed02974f2264a28cb762a662bf49f05ba804404badd056e0"
 }

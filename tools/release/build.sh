@@ -56,7 +56,13 @@ echo "== go vet"
 go vet ./app
 
 echo "== SCEtherLink.exe $VER"
-LD="-H windowsgui -s -w -X main.artLocked=1 -X main.appVersion=$VER"
+# FrontierNav's domain isn't in the source (12-25): GitHub passes the FN_DOMAIN repository secret. A release without it
+# couldn't reach FrontierNav, so a GitHub build stops; a local test build just leaves FrontierNav out.
+if [ -z "${FN_DOMAIN:-}" ]; then
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::The FN_DOMAIN repository secret isn't set (Settings > Secrets and variables > Actions): the exes wouldn't reach FrontierNav." >&2; exit 1; fi
+  echo "FN_DOMAIN isn't set: this build won't connect to FrontierNav" >&2
+fi
+LD="-H windowsgui -s -w -X main.artLocked=1 -X main.appVersion=$VER${FN_DOMAIN:+ -X main.fnavDomain=$FN_DOMAIN}"
 go build -trimpath -ldflags "$LD" -o "$OUT/SCEtherLink.exe" ./app
 
 echo "== InterlinkPortable.exe $VER"

@@ -129,8 +129,11 @@ func (m *m3dData) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if !live {
 		if b, err = m3dRead(m.dir, n); err != nil {
-			http.NotFound(w, r)
-			return
+			if n != "means.json.gz" {
+				http.NotFound(w, r)
+				return
+			}
+			b = gzBytes([]byte("{}")) // (12-25) not shipped in a build-3 exe: the viewer works without it (was a 404 in the console)
 		}
 	}
 	switch {

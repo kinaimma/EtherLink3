@@ -3,6 +3,7 @@
    blend map R/G/B lerps layers 2/3/4 over 1; wear map (dark = worn) mixes towards the wear layers;
    PaletteTint 1/2/3 takes the tint from the item's palette entry A/B/C; hal G = cavity AO; ddn = normal map.
    Modes: final (lit), albedo (unlit colour), id (flat colour per sub-material), blend (blend map). */
+const MAT2_WARNED = new Set();   // unhandled shaders already reported
 (() => {
 const cache = new Map(), keyOf = new WeakMap();      // key -> {p (promise of the texture), t (once loaded), at (last asked for)}
 /* dropTex2(t): forget a texture (its cache entry, its GPU copy, its decoded picture): the picture runs draw thousands of
@@ -270,8 +271,11 @@ const makeMat2Inner = async (it, index, ctx) => {
     };
     return mat;
   }
+  // (12-25) cockpit and interior screens (MFDs, displays, render-to-texture panels): the game draws their content live,
+  // so they show as a dark, glossy screen
+  if (m.shader === "DisplayScreen") return new THREE.MeshStandardMaterial({color: 0x0b1116, roughness: .18, metalness: .1, emissive: 0x061018, side});
   if (m.shader !== "LayerBlend_V2"){
-    console.warn("shader not handled:", m.shader, m.name);
+    if (!MAT2_WARNED.has(m.shader)){ MAT2_WARNED.add(m.shader); console.warn("shader not handled:", m.shader, m.name); }   // once per shader, not per material
     return new THREE.MeshStandardMaterial({color: 0x666a70, roughness: .7, side});
   }
 

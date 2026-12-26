@@ -2,18 +2,19 @@
 
 Ether Link's friends list, fleet invites, party pop-ups and the fleet relay (for hosts nobody can reach directly).
 Non-commercial; runs on the Workers Free plan.
-Protocol and crypto: [PROTOCOL.md](PROTOCOL.md). Ether Link's side: `internal/fnav`, `fnav.go`, `web/js/fnav.js`.
+Protocol and crypto: [PROTOCOL.md](PROTOCOL.md). Ether Link's side: `internal/fnav`, `app/fnav.go`, `app/web/js/fnav.js`.
 
 ## Set up (once, on KinaImma's PC)
 1. Install Node.js LTS: `winget install OpenJS.NodeJS.LTS`
 2. In this folder: `powershell -ExecutionPolicy Bypass -File setup.ps1`
-   - signs in to Cloudflare in the browser, deploys to `frontiernav.kinaimma.xyz`,
+   - asks once for the Worker's domain and the Cloudflare Access ids and keeps them in `private.toml` on this PC
+     (not in git, so the public repo doesn't show where the server is),
+   - signs in to Cloudflare in the browser and deploys to that domain,
    - makes the server's secret keys on this PC and stores them as Worker secrets (never shown, never saved),
    - writes the server's public key to `../app/frontiernav-server.txt` for the Ether Link build.
-3. Open `https://frontiernav.kinaimma.xyz/admin`, sign in through Cloudflare Access, scan the authenticator QR.
-4. Rebuild Ether Link (build-3).
-
-Updating the Worker later: `npx wrangler deploy` here.
+3. Open the admin site (`https://<your domain>/admin`), sign in through Cloudflare Access, scan the authenticator QR.
+4. Rebuild Ether Link (build-3). It reads the domain from `private.toml` too. GitHub's release build reads it from the
+   `FN_DOMAIN` repository secret (Settings › Secrets and variables › Actions); without it the release stops.
 
 ## Updating the server
 After a delivery that changes `relay/`: `powershell -ExecutionPolicy Bypass -File deploy.ps1`. It only uploads the new

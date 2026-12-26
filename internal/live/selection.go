@@ -28,7 +28,9 @@ var selKinds = map[string][]selKind{
 		{"WeaponAttachment", "IronSight", "attach"}, {"WeaponAttachment", "Barrel", "attach"}, {"WeaponAttachment", "BottomAttachment", "attach"}, {"WeaponAttachment", "Utility", "attach"},
 		// carried on the armour (Interlink's On foot hologram and fleet figures, 12-19): grenades, and medpens and oxypens
 		// (FPS_Consumable, taken by name below: the type also covers food and drink). Kind "gear": not guns for Armory.
-		{"WeaponPersonal", "Grenade", "gear"}},
+		{"WeaponPersonal", "Grenade", "gear"},
+		// (12-25) knives, holstered on the armour (Fleet's and On foot's figures asked for them and got nothing)
+		{"WeaponPersonal", "Knife", "gear"}},
 }
 
 var reSelPen = regexp.MustCompile(`(?i)medpen|oxypen|oxygen|heal`)

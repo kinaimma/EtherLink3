@@ -1,15 +1,14 @@
 # FrontierNav (Ether Link's friends, fleet invites and relay). Non-commercial; Workers Free plan.
 # Secrets (set on KinaImma's PC by setup.ps1, never in this file): SERVER_SIGN_KEY, VAULT_KEY, OWNER_EMAIL.
+# The domain (routes) and the Access ids (ACCESS_TEAM, ACCESS_AUD) come from private.toml, not in git: deploy.ps1 and
+# setup.ps1 add them (config.mjs writes wrangler.deploy.toml). This file alone runs `npx wrangler dev` for local tests.
 name = "frontiernav"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
-routes = [{ pattern = "frontiernav.kinaimma.xyz", custom_domain = true }]
 
 [vars]
-ACCESS_TEAM = "broad-bread-c9ce.cloudflareaccess.com"
-ACCESS_AUD = "a1e7a1024291aa1a7ff5f57f4e42338aff238146e0d2da489632b07aa0629a6f"
-# debug log detail (src/log.ts): debug | info | warn | error | off. Change it here and run setup.ps1 (or npx wrangler deploy).
+# debug log detail (src/log.ts): debug | info | warn | error | off. Change it here and run deploy.ps1.
 LOG_LEVEL = "info"   # debug writes two lines per message: only while chasing a problem
 
 # the debug log: Workers Logs (dashboard › Workers & Pages › frontiernav › Logs, 7 days) and `npx wrangler tail`.
