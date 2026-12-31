@@ -209,7 +209,7 @@ function bar(w, max){
 }
 const fightLabel = () => ({burst: "with no reloads", "10s": "over a 10 second fight", sustained: "sustained, reloads included"})[UI.fight];
 function viewRank(){
-  if (!App.desktop) return UIx.head("Armory", "FPS weapon rankings") + UIx.empty("⦿", "Needs the desktop app", "The rankings load game data through SCEtherLink.exe.");
+  if (!App.desktop) return UIx.head("Armory", "FPS weapon rankings") + UIx.empty("⦿", "Needs the desktop app", "");
   load();
   let h = UIx.head("Armory", "FPS weapon rankings");
   if (A.err) return h + UIx.empty("⚠", "Couldn't load weapon data", esc(A.err), `<button class="btn" data-act="retry">Try again</button>`);
@@ -332,7 +332,7 @@ function shipShown(){
   return list.sort((a, b) => { const x = val(a), y = val(b); return (typeof x === "string" ? x.localeCompare(y) : x - y) * UI.sDir || b._s - a._s; });
 }
 function viewShip(){
-  if (!App.desktop) return UIx.head("Armory", "Ship weapon rankings") + UIx.empty("⦿", "Needs the desktop app", "The rankings load game data through SCEtherLink.exe.");
+  if (!App.desktop) return UIx.head("Armory", "Ship weapon rankings") + UIx.empty("⦿", "Needs the desktop app", "");
   loadShip();
   let h = UIx.head("Armory", "Ship weapon rankings");
   if (SH.err) return h + UIx.empty("⚠", "Couldn't load ship weapons", esc(SH.err), `<button class="btn" data-act="retryShip">Try again</button>`);
@@ -424,11 +424,11 @@ function fitNow(){
   return f;
 }
 function viewViewer(){
-  if (!App.desktop) return UIx.head("Armory", "FPS weapon viewer") + UIx.empty("⦿", "Needs the desktop app", "The 3D models come from SCEtherLink.exe.");
+  if (!App.desktop) return UIx.head("Armory", "FPS weapon viewer") + UIx.empty("⦿", "Needs the desktop app", "");
   let h = UIx.head("Armory", "FPS weapon viewer");
   const ix = fpsIdx(); if (!ix) return h + UIx.loading("Loading the weapon models…");
   const groups = gunGroups();
-  if (!groups.length) return h + UIx.empty("⦿", "No weapon models yet", (GameCache.st?.game ? "Models are built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
+  if (!groups.length) return h + UIx.empty("⦿", "No weapon models", (GameCache.st?.game ? "" : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
   if (!UI.vGun || !fpsByCls()[UI.vGun]) UI.vGun = (groups.find(g => /^Gallant/.test(g.base)) || groups[0]).items[0].cls;
   const q = UI.vQ.trim().toLowerCase();
   const list = groups.filter(g => !q || g.base.toLowerCase().includes(q) || g.items.some(i => i.name.toLowerCase().includes(q)));
@@ -507,13 +507,13 @@ function shipGuns(){
   return [...by.values()].sort((a, b) => a.size - b.size || a.name.localeCompare(b.name));
 }
 function viewShipViewer(){
-  if (!App.desktop) return UIx.head("Armory", "Ship weapon viewer") + UIx.empty("⦿", "Needs the desktop app", "The 3D models come from SCEtherLink.exe.");
+  if (!App.desktop) return UIx.head("Armory", "Ship weapon viewer") + UIx.empty("⦿", "Needs the desktop app", "");
   loadShip();
   let h = UIx.head("Armory", "Ship weapon viewer");
   if (SH.err) return h + UIx.empty("⚠", "Couldn't load ship weapons", esc(SH.err), `<button class="btn" data-act="retryShip">Try again</button>`);
   const guns = shipGuns();
   if (!guns) return h + UIx.loading("Loading the ship weapon models…");
-  if (!guns.length) return h + UIx.empty("⦿", "No ship weapon models yet", (GameCache.st?.game ? "Models are built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
+  if (!guns.length) return h + UIx.empty("⦿", "No ship weapon models", (GameCache.st?.game ? "" : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
   if (!UI.wGun || !guns.some(g => g.cls === UI.wGun)) UI.wGun = (guns.find(g => g.size === 3) || guns[0]).cls;
   const q = (UI.wQ || "").trim().toLowerCase();
   const list = guns.filter(g => !q || [g.name, g.mfr, g.wType].some(x => String(x).toLowerCase().includes(q)));
@@ -603,11 +603,11 @@ function compStats(c){
   return st.filter(([, v]) => v != null && v !== "").map(([l, v]) => [l, typeof v === "number" ? fmtNum(Math.round(v * 10) / 10) : v]);
 }
 function viewCompViewer(){
-  if (!App.desktop) return UIx.head("Armory", "Component viewer") + UIx.empty("⦿", "Needs the desktop app", "The 3D models come from SCEtherLink.exe.");
+  if (!App.desktop) return UIx.head("Armory", "Component viewer") + UIx.empty("⦿", "Needs the desktop app", "");
   let h = UIx.head("Armory", "Component viewer");
   const all = compList();
   if (!all) return h + UIx.loading("Loading the component models…");
-  if (!all.length) return h + UIx.empty("⦿", "No component models yet", (GameCache.st?.game ? "Models are built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
+  if (!all.length) return h + UIx.empty("⦿", "No component models", (GameCache.st?.game ? "" : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.'));
   UI.cKind = UI.cKind || "powr";
   if (!UI.cGun || !all.some(c => c.cls === UI.cGun)) UI.cGun = (all.find(c => c.kind === UI.cKind) || all[0]).cls;
   const q = (UI.cQ || "").trim().toLowerCase();

@@ -145,8 +145,11 @@ const layId = it => { const a = it && OA.idx?.[it.uuid]; return a && OA.z?.[a.id
    SCItemClothingParams.Chunks; the viewer hides them). The head shows unless a helmet (worn or ADP) covers it.
    Everything here except worn pieces is drawn as the hologram (bodyIds). */
 function baseIds(pf = piece, grp = curGrp()){
-  const ids = [layId(pf("undersuit")) || BODY];   // no stand-in undersuit: the body until one is chosen (KinaImma 2026-12-03)
-  const adp = grp === "armor" ? Object.keys(ADP).filter(k => !layId(pf(k)) && !ADP_SKIP[k].some(c => layId(pf(c)))).map(k => ADP[k]) : [];
+  const suit = layId(pf("undersuit")), ids = [suit || BODY];   // no stand-in undersuit: the body until one is chosen (KinaImma 2026-12-03)
+  // (12-26) a suit that wears its own core, arms and legs (BUL-H4) only gets the hologram helmet: ADP pieces over it
+  // let its own coloured parts poke through the hologram
+  const own = suit && OA.with?.[suit]?.length ? ["core", "arms", "legs"] : [];
+  const adp = grp === "armor" ? Object.keys(ADP).filter(k => !own.includes(k) && !layId(pf(k)) && !ADP_SKIP[k].some(c => layId(pf(c)))).map(k => ADP[k]) : [];
   ids.push(...adp);
   if (!layId(pf("helmet")) && !adp.includes(ADP.helmet)) ids.push(HEAD);
   return ids;
@@ -223,7 +226,7 @@ function caption(){
   const base = baseIds(pc), b = base[0], adp = base.some(id => Object.values(ADP).includes(id));
   const suit = (b === BODY ? "hologram body" + (curGrp() === "armor" ? " (no undersuit chosen)" : "") : pc("undersuit").name) + (adp ? ", hologram ADP armour in the empty armour slots" : "");
   const names = ["helmet", "hat", "eyes", "core", "jacket", "shirt", "arms", "hands", "legs", "pants", "feet", "backpack"].map(pc).filter(it => it && layId(it)).map(it => it.name);
-  return `<div class="of-wcap"><small>Your outfit</small>${shown.length || names.length ? esc(names.join(" · ") || "Undersuit only") : "Nothing worn yet"}
+  return `<div class="of-wcap"><small>Your outfit</small>${shown.length || names.length ? esc(names.join(" · ") || "Undersuit only") : "Nothing worn"}
     <span class="muted">on the ${esc(suit)}${missing.length ? ` · not drawn yet: ${esc(missing.join(", "))}` : ""}${other ? ` · ${other} ${curGrp() === "armor" ? "clothing" : "armour"} piece${other === 1 ? "" : "s"} hidden on this tab` : ""}</span></div>`;
 }
 const modeSwitch = () => { if (!OA.z) return ""; femSet(); const f = cfg.body === "f";
@@ -426,7 +429,7 @@ function viewSaved(){
   loadArt();
   const saved = cfg.saved || [];
   let h = head("Saved outfits");
-  if (!saved.length) return h + UIx.empty("☆", "No saved outfits", "Put an outfit together in <b>Try on</b> and press ☆ Save outfit.");
+  if (!saved.length) return h + UIx.empty("☆", "No saved outfits", "");
   return h + `<div class="of-saved">${saved.map((x, i) => {
     const its = SLOTS.map(s => x.slots[s[0]] ? find(x.slots[s[0]]) : null).filter(Boolean);
     const st = stats(its);

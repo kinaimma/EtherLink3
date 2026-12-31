@@ -181,10 +181,14 @@ func (s *Source) Mining() map[string]any {
 	// each rock type's main ore only (its composition's first element), ship group: SCMiner lists only these for
 	// the Lagrange fields
 	mainOf := map[string]plist{}
+	// (12-25) the rock types an ore comes inside when it isn't a rock type of its own there: Titanium on Daymar is only in
+	// Agricium rocks ("28.5% of rocks, inside Agricium", as SCMiner says); Regolith showed it like a rock of its own
+	insideOf := map[string]map[string][]string{}
 	for _, i := range recs["HarvestableProviderPreset"] {
 		pr := s.DB.Record(i, 6)
 		var lists [3]plist
 		mainVal := map[string]float64{}
+		inside := map[string]map[string]bool{}
 		gs, _ := pr["harvestableGroups"].([]any)
 		all, ship := 0.0, 0.0
 		for _, g := range gs {
@@ -225,6 +229,12 @@ func (s *Source) Mining() map[string]any {
 				}
 				if k == 0 && len(r.ores) > 0 {
 					mainVal[r.ores[0]] = math.Max(mainVal[r.ores[0]], p)
+					for _, o := range r.ores[1:] {
+						if inside[o] == nil {
+							inside[o] = map[string]bool{}
+						}
+						inside[o][r.ores[0]] = true
+					}
 				}
 				for j, o := range r.ores {
 					val[o] = math.Max(val[o], p)
@@ -252,6 +262,17 @@ func (s *Source) Mining() map[string]any {
 		}
 		sort.Slice(ml, func(a, b int) bool { return ml[a][1].(float64) > ml[b][1].(float64) })
 		mainOf[strings.ToLower(str(pr["_guid"]))] = ml
+		in := map[string][]string{}
+		for o, hosts := range inside {
+			if _, own := mainVal[o]; own {
+				continue // a rock type of its own here too
+			}
+			for h := range hosts {
+				in[o] = append(in[o], h)
+			}
+			sort.Strings(in[o])
+		}
+		insideOf[strings.ToLower(str(pr["_guid"]))] = in
 		presets[strings.ToLower(str(pr["_guid"]))] = lists
 		presets["name:"+strings.ToLower(strings.TrimPrefix(s.DB.RecordName(i), "HarvestableProviderPreset."))] = lists
 	}
@@ -424,7 +445,7 @@ func (s *Source) Mining() map[string]any {
 		}
 		locs = append(locs, map[string]any{"system": sys, "name": name, "kind": kind, "preset": pn, "record": rec, "container": h.pak, "entity": h.entity,
 			"gravity": math.Round(g*100) / 100, "ship": lists[0], "roc": lists[1], "fps": lists[2], "shipShare": shipShare[h.preset],
-			"shipMain": mainOf[h.preset]})
+			"shipMain": mainOf[h.preset], "shipIn": insideOf[h.preset]})
 		if e, ok := env[h.pak]; ok && kind != "Belt" {
 			for k, v := range s.environment(e) {
 				locs[len(locs)-1][k] = v

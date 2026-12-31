@@ -188,7 +188,7 @@ func (a *app) handleHud(w http.ResponseWriter, r *http.Request) {
 			if act == "mouse" || act == "setup" { // old hotkeys (before 12-21): HUD setup opens only from Ether Link now
 				continue
 			}
-			if act != "show" {
+			if act != "show" && act != "sigcap" { // sigcap (12-27): Regolith's "Save what it sees", pressed in game
 				bad = "unknown hotkey action"
 				break
 			}
@@ -228,3 +228,6 @@ func (a *app) handleHud(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, hudSnapshot())
 }
+
+// hudSigCap: the "sigcap" hotkey (main.go sets it to the signature reader's capture)
+var hudSigCap = func() {}

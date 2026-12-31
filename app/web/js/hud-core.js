@@ -65,6 +65,28 @@ const tile = (label, val, unit, extra = "") => `<i class="hl">${esc(label)}</i><
 const lvl = (v, warn, crit, low = true) => v == null ? "" : low ? (v <= crit ? "crit" : v <= warn ? "warn" : "") : (v >= crit ? "crit" : v >= warn ? "warn" : "");
 const na = (label, why) => ({html: tile(label, "—", ""), st: "na", why});
 
+/* the signature scan (KinaImma 12-27): the number the app reads off the game's HUD (sigscan.go, the same reader as
+   Regolith › Signature scanner), decoded the same way: a cluster scans as one rock's signature × how many, exact fits
+   first, else the nearest within 1 %. d.sigTable: the game's ship-ore signatures (mining game data) + the rest below. */
+const SIG_OTHER = [["ROC deposit", 4000, "ground"], ["Hand deposit", 3000, "ground"], ["Salvage panel", 2000, "debris"], ["Wreck debris S", 1700, "debris"], ["Wreck debris M", 1850, "debris"], ["Wreck debris L", 2400, "debris"], ["Wreck debris (capital)", 3000, "debris"]];
+/* hand and ROC deposits share signatures with salvage; salvage is only in space, hand mining only on a planet or moon */
+const sigEnvOf = bt => /^(planet|moon|outpost|city)$/.test(bt || "") ? "ground" : /^(space|station|lagrange|jumppoint)$/.test(bt || "") ? "space" : "";
+function sigDecode(sig, table, env){
+  if (!(sig > 0) || !table?.length) return [];
+  const exact = [], near = [], skip = {ground: "debris", space: "ground"}[env];
+  for (const r of table) if (r.kind !== skip) for (let n = 1; n <= 15; n++){ const v = r.base * n, off = Math.abs(sig - v) / v * 100;
+    if (sig === v) exact.push({name: r.name, n, exact: true}); else if (off <= 1) near.push({name: r.name, n, off}); }
+  return exact.length ? exact.sort((a, b) => a.n - b.n) : near.sort((a, b) => a.off - b.off).slice(0, 3);
+}
+/* a hand or ROC deposit scans the same whatever the gem; on a planet or moon, the gems it can be there (mining locations) */
+function gemsAt(locs, place, kind){
+  const b = String(place || "").toLowerCase(), inner = (b.match(/\(([^)]+)\)/) || [])[1]; if (!b || !locs?.length) return null;
+  const nm = l => String(l.name || "").toLowerCase();
+  const at = locs.find(l => nm(l) === b) || (inner && locs.find(l => nm(l) === inner)) || locs.find(l => nm(l) && b.includes(nm(l)) && /moon|planet/i.test(l.kind || ""));
+  if (!at) return null;
+  return (at[kind] || []).slice().sort((x, y) => y[1] - x[1]).map(([o]) => String(o).replace(/\s*\((raw|ore|r)\)$/i, ""));
+}
+const sigTableOf = ores => [...(ores || []).filter(o => o.signature > 0).map(o => ({name: o.name, base: o.signature, kind: "ship"})), ...SIG_OTHER.map(([name, base, kind]) => ({name, base, kind}))];
 const ITEMS = {
   party: {name: "Party", group: "Party and friends", desc: "One box per ship or player: name, location, what they're doing, hull, shields, health, crew.", party: true},
   partysum: {name: "Party summary", group: "Party and friends", desc: "The whole party in one line.",
@@ -143,10 +165,23 @@ const ITEMS = {
       // 12-hour (KinaImma 12-24): 3:15 PM; 24-hour: 15:15
       const f = (h, m) => it?.h12 ? `${h % 12 || 12}:${mm(m)}<u>${h < 12 ? "AM" : "PM"}</u>` : mm(h) + ":" + mm(m);
       return {html: `<i class="hl">Local</i><b class="hv">${f(t.getHours(), t.getMinutes())}</b><i class="hl">UTC</i><b class="hv">${f(t.getUTCHours(), t.getUTCMinutes())}</b>`, row: true}; }},
+  sigscan: {name: "Signature scan", group: "Mining", desc: "The last signature you scanned and what it is: the ore and how many rocks. Read off your game HUD.",
+    draw(d){ const s = d.sig; if (!s) return na("Signature", "");
+      if (s.supported === false) return na("Signature", "Windows only");
+      const cap = s.capAt && Date.now() - s.capAt < 4000 ? (s.capErr ? "Not saved" : "Saved") : "";
+      if (!s.value) return {html: tile(cap || "Signature", "—", ""), st: cap === "Not saved" ? "warn" : ""};
+      const m = sigDecode(s.value, d.sigTable, sigEnvOf(d.sigBody)), num = Number(s.value).toLocaleString("en-US"), old = Date.now() - (s.valueAt || 0) > 120000;
+      const one = x => `${x.n}× ${esc(x.name)}${x.exact ? "" : " ≈"}`;
+      const gk = m[0]?.name === "Hand deposit" ? "fps" : m[0]?.name === "ROC deposit" ? "roc" : "", gems = gk && sigEnvOf(d.sigBody) === "ground" ? gemsAt(d.sigLocs, d.sigPlace, gk) : null;
+      const more = gems?.length ? gems.slice(0, 4).map(esc).join(" · ") : m.length > 1 ? `or ${m.slice(1, 3).map(one).join(", ")}` : "";
+      return {html: `<i class="hl">${cap || "Signature"} · ${num}</i><b class="hv sm">${m[0] ? one(m[0]) : d.sigTable?.length ? "No match" : num}</b>${more ? `<i class="hl">${more}</i>` : ""}`, st: old ? "na" : ""}; }},
   afk: {name: "Anti-AFK", group: "Party and friends", desc: "Whether Anti-AFK is on.",
     draw(d){ return d.afk == null ? na("Anti-AFK", "") : {html: tile("Anti-AFK", d.afk ? "ON" : "OFF", ""), st: ""}; }},
 };
 const ORDER = Object.keys(ITEMS);
+/* pieces that turn amber or red: only these offer "Warning only" (hidden until they do) */
+const WARNS = new Set(["partysum", "perf", "serverfps", "gamefps", "ping", "hull", "shields", "hullshield", "cms", "weapons", "boost", "fuel", "speed", "lamps", "crimestat", "contract"]);
+const hasWarn = type => WARNS.has(type);
 const shortName = vs => String(vs?.name || "").replace(/^(RSI|Drake|Anvil|Origin|MISC|Aegis|Crusader|Esperia|Kruger|Argo|Greycat|Tumbril|Mirai|Gatac|Banu|Aopoa|Consolidated Outland)\s+/i, "");
 
 /* ---------- the party boxes ---------- */
@@ -218,7 +253,7 @@ function itemOut(it, d, cfg, setup){
   let r = def.party ? partyH(d, cfg) : def.draw(d, it, cfg);
   if (r.st === "na" && !setup) r = {...r, hide: !d.demo && it.type !== "party" && !it.showNA};
   if (setup && r.hide) r = {html: tile(def.name, "—", ""), st: "na"};
-  if (it.onlyBad && !setup && !r.st) r = {...r, hide: true};
+  if (it.onlyBad && hasWarn(it.type) && !setup && !r.st) r = {...r, hide: true};
   return r;
 }
 const ANCH = {tl: [0, 0], tc: [-50, 0], tr: [-100, 0], ml: [0, -50], mc: [-50, -50], mr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100]};
@@ -266,7 +301,7 @@ function cleanLayout(L){
     if (it.scale != null) o.scale = num(it.scale, .5, 2, 1);
     if (it.box != null) o.box = num(it.box, 0, 1, .55);
     if (it.bg) o.bg = ANY(it.bg, ["box", "glass", "text"], undefined);
-    if (it.onlyBad) o.onlyBad = true; if (it.off) o.off = true; if (it.h12 && it.type === "clock") o.h12 = true;
+    if (it.onlyBad) o.onlyBad = true; if (it.showNA) o.showNA = true; if (it.off) o.off = true; if (it.h12 && it.type === "clock") o.h12 = true;
     if (o.bg === undefined) delete o.bg;
     items.push(o);
   }
@@ -332,9 +367,10 @@ function sample(now = Date.now()){
       quantum_travel: {state: "QUANTUM_TRAVEL_STATE_IDLE", destination: {display_name: "ArcCorp Mining 141"}, spool_ratio: 0}}},
     weapons: {weapons: [1, 2, 3, 4].map(i => ({ready_to_fire: true})), countermeasures: [{type: "COUNTERMEASURE_TYPE_DECOY", amount: 6}, {type: "COUNTERMEASURE_TYPE_NOISE", amount: 2}]},
     actor: {state: {crime_stat: 0, operator_mode: "ACTOR_OPERATOR_MODE_FLIGHT", location: {hierarchy: [{display_name: "Stanton"}, {display_name: "Crusader"}, {display_name: "Daymar"}], armistice_zone: false, jurisdiction: {display_name: "Crusader Industries"}}}}};
-  return {fr, fleet: {mode: "demo", fleet: {you: "me", now, members}}, now, demo: true, afk: false};
+  return {fr, fleet: {mode: "demo", fleet: {you: "me", now, members}}, now, demo: true, afk: false,
+    sig: {on: true, supported: true, value: 9510, valueAt: now - 8000}, sigTable: sigTableOf([{name: "Quantainium", signature: 3170}, {name: "Stileron", signature: 3185}, {name: "Gold", signature: 3585}])};
 }
 
-return {ITEMS, ORDER, FIELDS, PRESETS, SIZES, COLORS, ANCH, fromPreset, defaultCfg, render, sample, partyOf, esc, clamp, cleanLayout, toCode, fromCode};
+return {hasWarn, sigDecode, sigTableOf, sigEnvOf, gemsAt, ITEMS, ORDER, FIELDS, PRESETS, SIZES, COLORS, ANCH, fromPreset, defaultCfg, render, sample, partyOf, esc, clamp, cleanLayout, toCode, fromCode};
 })();
 if (typeof window !== "undefined") window.HUD = HUD;

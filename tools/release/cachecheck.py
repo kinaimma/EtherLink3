@@ -14,10 +14,10 @@ READERS = ["internal/ivo", "internal/anim", "internal/mtl", "internal/tex", "int
 MODEL_SETS = ["ships", "cargo", "intel", "weapons", "fps", "outfits", "paints", "gamedata"]
 SET_FILES = {   # keep in step with build-3.ps1
     "ships": ["internal/live/live.go", "internal/live/subparts.go", "internal/live/gear.go", "internal/live/fold.go", "internal/live/ships.go", "internal/live/interior.go", "internal/live/hardpoints.go", "internal/live/openings.go", "internal/live/subgeo.go", "internal/live/selection.go", "app/gamedata/live/openings.json", "app/gamedata/live/ships.json"],
-    "cargo": ["internal/live/cargo.go"], "intel": ["internal/live/hull.go"],
+    "cargo": ["internal/live/cargo.go", "internal/live/crates.go"], "intel": ["internal/live/hull.go"],
     "weapons": ["internal/live/library.go", "internal/live/selection.go"], "fps": ["internal/live/fps.go", "internal/live/selection.go"],
     "outfits": ["internal/live/outfit.go"], "paints": ["internal/live/paints.go"],
-    "gamedata": ["internal/live/wikelo.go", "internal/live/mining.go", "internal/live/keybinds.go", "internal/live/factions.go", "internal/live/uiasset.go", "internal/live/loot.go", "internal/live/starmap.go", "internal/live/components.go", "internal/live/weaponstats.go", "internal/live/armor.go"],
+    "gamedata": ["internal/live/wikelo.go", "internal/live/mining.go", "internal/live/keybinds.go", "internal/live/factions.go", "internal/live/uiasset.go", "internal/live/loot.go", "internal/live/starmap.go", "internal/live/components.go", "internal/live/weaponstats.go", "internal/live/armor.go", "internal/live/places.go", "internal/live/station.go", "internal/live/stationlo.go"],
     "pictures": ["app/web/js/m3d/viewer.js", "app/web/js/m3d/mat2.js", "app/web/js/m3d/meshworker.js", "app/web/js/core.js#ShipPics"],
 }
 PIC_SETS = ["pictures", "itempics", "outfitpics"]

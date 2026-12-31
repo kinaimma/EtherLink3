@@ -186,6 +186,10 @@ func (x *teleTools) recState() map[string]any {
 
 // POST {on}: start or stop recording.
 func (x *teleTools) handleRecord(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && !debugToolsOn() { // a debug tool (debugtools.go): gone from final releases
+		http.NotFound(w, r)
+		return
+	}
 	if r.Method == http.MethodPost {
 		var req struct {
 			On bool `json:"on"`

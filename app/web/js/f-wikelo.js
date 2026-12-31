@@ -521,7 +521,7 @@ function viewInventory(){
   let html = head("Wikelo Tracker", "Inventory", `<button class="chip ${UI.invAll ? "on" : ""}" data-act="invAll">Show every known material</button>`);
   html += `<div class="panel inv-mode"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter materials or locations" value="${esc(UI.matQ)}" data-fkey="invq" data-input="matQ"></div></div>`;
   if (!list.length){
-    html += `<div class="empty" style="padding:30px">${UI.invAll ? "Nothing matches." : "Nothing tracked yet. Turn on <b>Show every known material</b> to log materials you already own."}</div>`;
+    html += `<div class="empty" style="padding:30px">${UI.invAll ? "Nothing matches" : "Nothing tracked"}</div>`;
   } else {
     html += `<div class="mat-head"><span>Material</span><span>Have</span><span>Stored at</span></div><div class="mats">` + list.map(n => {
       const i = inv(n), u = unitOf(n), step = u ? 0.1 : 1, nd = need[n];
@@ -540,7 +540,7 @@ function viewStorage(){
   for (const [loc, rows] of Object.entries(Inv.byLocation(TAG))) groups[loc] = rows.map(([k, x]) => [k, {have: +x.qty || 0}]);
   const keys = Object.keys(groups).sort((a,b) => (a.startsWith("—") - b.startsWith("—")) || a.localeCompare(b));
   let html = head("Wikelo Tracker", "Storage", `<button class="btn" data-nav-go="inventory">Edit inventory</button>`);
-  if (!keys.length) return html + `<div class="panel empty"><div class="big">◈</div><h3>No stored materials yet</h3><p>Pick a location in any material's "Stored at" list and it gets grouped here.</p></div>`;
+  if (!keys.length) return html + `<div class="panel empty"><div class="big">◈</div><h3>No stored materials</h3></div>`;
   html += `<div class="lgrid">` + keys.map(loc => `<div class="panel lcard"><h4>${esc(loc)}</h4><ul>${groups[loc].sort((a,b) => a[0].localeCompare(b[0])).map(([k,r]) => `<li><span>${mat(k)}</span><span>${fmt(r.have)}${unitOf(k) ? " SCU" : ""}</span></li>`).join("")}</ul></div>`).join("") + `</div>`;
   return html;
 }
@@ -549,7 +549,7 @@ function viewStorage(){
 function viewCompleted(){
   const done = Object.entries(S.completed).filter(([id,n]) => n > 0 && byId[id]).map(([id,n]) => [byId[id], n]).sort((a,b) => a[0].name.localeCompare(b[0].name));
   let html = head("Wikelo Tracker", "Completed");
-  if (!done.length) return html + `<div class="panel empty"><div class="big">✓</div><h3>Nothing handed in yet</h3><p>Use <b>Mark complete</b> on the Active board when Wikelo accepts a delivery.</p></div>`;
+  if (!done.length) return html + `<div class="panel empty"><div class="big">✓</div><h3>Nothing handed in</h3></div>`;
   html += `<div class="plist">` + done.map(([p,n]) => `<div class="prow"><div class="prow-main" style="cursor:default"><span class="tag done" style="justify-self:start">× ${n}</span><div><div class="prow-name">${esc(p.name)}</div><div class="prow-rw">→ ${esc(p.reward)}</div></div><div class="prow-tags">${catTag(p.cat)}<button class="btn sm ghost" data-act="uncomplete" data-id="${esc(p.id)}">Undo one</button>${isActive(p.id) ? "" : `<button class="btn sm" data-act="toggle" data-id="${esc(p.id)}">Activate again</button>`}</div></div></div>`).join("") + `</div>`;
   return html;
 }

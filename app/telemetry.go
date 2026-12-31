@@ -91,6 +91,8 @@ type telemetry struct {
 	contractDetails any
 
 	// the game's triggerable actions (5.0+), asked once per telemetry connection (telemetry_actions.go)
+	qt *qtLog // quantum jumps, for the Star Map's travel times (qtlog.go); set once at start
+
 	acts     []gameAction
 	actsConn time.Time // t.connected when acts was read
 	actsErr  string
@@ -315,6 +317,8 @@ func (t *telemetry) stream(ctx context.Context, addr string, gen uint64) error {
 				}
 			}
 		}
+		fillPlaceNames(frame) // not published yet: no lock needed (it may read the places set from the cache)
+		t.qt.frame(frame, time.Now())
 		now := time.Now()
 		t.mu.Lock()
 		if t.gen != gen { // turned off (or restarted) while this frame was read: it must not reappear

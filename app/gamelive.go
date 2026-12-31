@@ -402,7 +402,7 @@ func liveEntry(n string) (key string, ok bool) {
 	switch {
 	case strings.HasPrefix(b, "ship.") && !strings.HasPrefix(b, "ships"):
 		return strings.TrimPrefix(b, "ship."), true
-	case strings.HasPrefix(b, "interior."), strings.HasPrefix(b, "paints."), strings.HasPrefix(b, "hull."), strings.HasPrefix(b, "wpn."), strings.HasPrefix(b, "cmp."), strings.HasPrefix(b, "fps."):
+	case strings.HasPrefix(b, "interior."), strings.HasPrefix(b, "station."), strings.HasPrefix(b, "stationlo."), strings.HasPrefix(b, "crates."), strings.HasPrefix(b, "paints."), strings.HasPrefix(b, "hull."), strings.HasPrefix(b, "wpn."), strings.HasPrefix(b, "cmp."), strings.HasPrefix(b, "fps."):
 		return b, true
 	}
 	return "", false
@@ -415,6 +415,15 @@ func files(src *live.Source, key string) (*live.ShipFiles, error) {
 	}
 	if id, ok := strings.CutPrefix(key, "interior."); ok {
 		return src.Interior(id)
+	}
+	if key == "crates.all" { // the Cargo Planner's containers
+		return src.Crates()
+	}
+	if id, ok := strings.CutPrefix(key, "stationlo."); ok { // the light station holograms (Star Map, the station card)
+		return src.StationLo(id)
+	}
+	if id, ok := strings.CutPrefix(key, "station."); ok { // the Star Map's station models
+		return src.Station(id)
 	}
 	if id, ok := strings.CutPrefix(key, "paints."); ok {
 		return src.Paints(id)
@@ -543,7 +552,7 @@ func (g *gameFiles) buildShipMode(key string, wait bool) ([]byte, error) {
 		return nil, fmt.Errorf("no %s: %v", key, err)
 	}
 	doc := "item/ship." + key + ".json.gz"
-	if i := strings.Index(key, "."); i > 0 && key[:i] != "ship" && strings.Contains("interior paints hull wpn cmp fps", key[:i]) {
+	if i := strings.Index(key, "."); i > 0 && key[:i] != "ship" && strings.Contains("interior station stationlo crates paints hull wpn cmp fps", key[:i]) {
 		doc = "item/" + key + ".json.gz"
 	}
 	if id, ok := strings.CutPrefix(key, "outfit."); ok { // outfit pieces keep their own names (item/<id>.json.gz)

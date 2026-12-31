@@ -60,11 +60,11 @@
   function drawTasks(noFit){
     const cur = App.cur?.id, box = task.querySelector(".tk-apps");
     task.querySelector(".tk-pin").innerHTML = PIN.filter(id => App.byId[id]).map(id => { const f = App.byId[id];
-      return `<button class="tk pin ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(App.line(f))}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span></button>`; }).join("");
+      return `<button class="tk pin ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(App.line(f))}"><span class="tk-ic">${f.iconH || f.icon}</span><span class="tk-nm">${escH(f.name)}</span></button>`; }).join("");
     const list = leaving ? [...tasks.slice(0, leaving.at), leaving.id, ...tasks.slice(leaving.at)].filter(id => id !== arriving) : tasks;
     box.innerHTML = list.filter(id => App.byId[id] && !PIN.includes(id) && !App.byId[id].hidden && !App.locked(id)).map(id => { const f = App.byId[id];
       const cls = leaving && id === leaving.id ? " tk-out" : id === arriving && !leaving ? " tk-in" : "";
-      return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(App.line(f))}"><span class="tk-ic">${f.icon}</span><span class="tk-nm">${escH(f.name)}</span><i class="tk-x" data-tkx="${id}" title="Close">✕</i></button>`; }).join("");
+      return `<button class="tk${cls} ${id === cur ? "on" : ""}" data-tk="${id}" style="--t-rgb:${f.rgb}" title="${escH(f.name)} · ${escH(App.line(f))}"><span class="tk-ic">${f.iconH || f.icon}</span><span class="tk-nm">${escH(f.name)}</span><i class="tk-x" data-tkx="${id}" title="Close">✕</i></button>`; }).join("");
     if (!noFit){ requestAnimationFrame(fit); if (arriving) setTimeout(fit, 500); }
   }
   /* never squeeze names: while any app's name is cut off, the app used longest ago leaves (KinaImma 2026-12-03) */
@@ -106,7 +106,7 @@
     }
     saveT();
     B.style.setProperty("--app-rgb", f.rgb);
-    bar.querySelector(".ab-ic").textContent = f.icon;
+    bar.querySelector(".ab-ic").innerHTML = f.iconH || "";
     bar.querySelector(".ab-nm b").textContent = f.name;
     bar.querySelector(".ab-nm small").textContent = App.line(f);
     const nav = f.nav?.().find(n => n.length > 1 && n[0] === App.viewKey());

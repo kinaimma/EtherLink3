@@ -2,8 +2,9 @@
 /* Regolith › Refinery Tracker (KinaImma 12-25). Your refinery work orders, from Game.log and by hand.
    The game logs two things (claude/refinery-gamelog-2026-12-24): "a work order was sent" (no ore, amount or time; the
    station is wherever Ether Link had you) and "N Refinery Work Orders have been Completed at <station>" (repeated at
-   every login while they wait). So an order starts and finishes by itself, its station comes from the game, and the
-   countdown is the time you type in from the refinery screen. Countdowns are kept as a finish time on the clock, so
+   every login while they wait). 5.0 doesn't write the first line any more (checked 12-25: nothing at all when a work
+   order is sent), so you add an order here, with the station filled in from where you are; it finishes by itself when
+   the game says it's completed, and the countdown is the time you type in from the refinery screen. Countdowns are kept as a finish time on the clock, so
    they keep running while Ether Link is closed; one that ran out meanwhile pops up at the next start. */
 window.Refinery = (() => {
 let cfg = null, timer = 0, ticker = 0;
@@ -154,20 +155,34 @@ function view(){
   let h = UIx.head("Regolith", "Refinery Tracker", `<button class="btn primary" data-rfadd>+ Add order</button>`);
   h += `<datalist id="rfPlaces">${placeList().map(p => `<option value="${esc(p)}">`).join("")}</datalist>`;
   h += `<div class="toolbar rf-status"><label class="opt-chk"><input type="checkbox" class="chk" data-rfwatch ${watch ? "checked" : ""}> Watch Game.log</label>
-    <span class="muted">${!App.desktop ? "Needs the desktop app" : !watch ? "Orders are only added by hand" : S.err ? `<span style="color:var(--red)">${esc(S.err)}</span>` : S.gl?.path ? "Orders start and finish from the game's own messages" : "Looking for Game.log…"}</span></div>`;
-  if (!all.length) return h + UIx.empty("⚗", "No work orders yet", "Send ore to a refinery in game and it shows up here. Type in the time the refinery screen shows to get a countdown. You can also add an order by hand.");
+    <span class="muted">${!App.desktop ? "Needs the desktop app" : !watch ? "Orders are only added by hand" : S.err ? `<span style="color:var(--red)">${esc(S.err)}</span>` : S.gl?.path ? "Orders finish by themselves when the game says they're completed" : "Looking for Game.log…"}</span></div>`;
+  if (!all.length) return h + UIx.empty("⚗", "No work orders", "");
   if (rdy.length) h += `<div class="lbl rf-h">Ready to collect <span class="muted">${rdy.length}</span></div><div class="rf-grid">${rdy.map(card).join("")}</div>`;
   h += `<div class="lbl rf-h">Refining <span class="muted">${ref.length}</span></div>${ref.length ? `<div class="rf-grid">${ref.map(card).join("")}</div>` : `<p class="muted">Nothing refining.</p>`}`;
   if (hist.length) h += `<div class="lbl rf-h">Collected <button class="linkish" data-rfclearhist>Clear</button></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Station</th><th>What</th><th>Sent</th><th>Completed</th><th class="num">Took</th></tr></thead><tbody>
     ${hist.map(o => `<tr><td>${esc(o.place || "—")}</td><td class="muted">${esc(o.note || "—")}</td><td>${o.at ? when(o.at) : "—"}</td><td>${o.readyAt ? when(o.readyAt) : "—"}</td><td class="num">${o.at && o.readyAt ? dur(o.readyAt - o.at) : "—"}</td></tr>`).join("")}</tbody></table></div>`;
-  h += `<p class="hint mt">The game tells Ether Link when an order is sent and when it's completed, but not what's in it or how long it takes. Type the time from the refinery screen to get a countdown.</p>`;
+  h += `<p class="hint mt">The game tells Ether Link when an order is completed and where, but not when you send one, what's in it or how long it takes. Add each order here and type the time from the refinery screen.</p>`;
   return h;
 }
 function byId(id){ return orders().find(o => o.id === id); }
+/* where you are now: the game's own location (telemetry), else Game.log's station */
+async function hereNow(){
+  try { const te = await App.api("/api/telemetry/state"), fr = te && (te.status === "live" || te.status === "stale") ? te.frame : null;
+    const h = (fr?.actor?.state?.location?.hierarchy || []).map(x => x.display_name || x.id).filter(Boolean); if (h.length > 1) return h[h.length - 1]; } catch(e){}
+  try { const s = (await App.api("/api/gamelog")).state || {}; if (s.body && !["space", "planet", "moon", "jumppoint"].includes(s.bodyType)) return s.body; } catch(e){}
+  return "";
+}
 function onClick(e){
   const t = e.target, q = s => t.closest(s);
   let el;
-  if (q("[data-rfadd]")){ orders().unshift({id: uid(), place: "", at: Date.now(), state: "refining", src: "you", note: "", end: 0}); save(); App.render(); setTimeout(() => document.querySelector(".rf-card .rf-where input")?.focus(), 0); return true; }
+  if (q("[data-rfadd]")){
+    const o = {id: uid(), place: "", at: Date.now(), state: "refining", src: "you", note: "", end: 0};
+    orders().unshift(o); save(); App.render();
+    // the station from where you are, then straight to the time box (the time from the refinery screen)
+    hereNow().then(p => { if (p && !o.place){ o.place = p; remember(p); save(); const el = document.querySelector(`[data-rfset="${o.id}|place"]`); if (el && document.activeElement !== el) el.value = p; } });
+    setTimeout(() => document.querySelector(`[data-rfh="${o.id}"]`)?.focus(), 0);
+    return true;
+  }
   if ((el = q("[data-rfstart]"))){
     const id = el.dataset.rfstart, hh = parseFloat(document.querySelector(`[data-rfh="${id}"]`)?.value) || 0, mm = parseFloat(document.querySelector(`[data-rfm="${id}"]`)?.value) || 0;
     const ms = (hh * 60 + mm) * 60000; if (!(ms > 0)){ App.toast("Type the hours and minutes the refinery screen shows", true); return true; }

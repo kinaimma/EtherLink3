@@ -188,11 +188,24 @@ async function loadShips(){
     const all = await wikiAll("/api/v2/vehicles");
     const seen = new Set();
     Y.ships = all.filter(v => (v.is_spaceship || v.is_vehicle) && v.slug && !badJunk.test(v.class_name || "") && !badJunk.test(v.slug))
-      .map(v => ({slug: v.slug, name: v.name || v.game_name || v.slug, mfr: v.manufacturer?.name || "", code: v.manufacturer?.code || "", size: num(v.size_class), career: v.career || "", role: v.role || "", ground: !!v.is_vehicle && !v.is_spaceship,
+      .sort((a, b) => (a.class_name || a.slug).length - (b.class_name || b.slug).length)   // same name twice: the base ship wins (shorter class)
+      .map(v => ({slug: v.slug, name: shipName(v), mfr: v.manufacturer?.name || "", code: v.manufacturer?.code || "", size: num(v.size_class), career: v.career || "", role: v.role || "", ground: !!v.is_vehicle && !v.is_spaceship,
         cls: v.class_name || "", img: wikiThumb(v.images) || firstHttps(v.images), cargo: num(v.cargo_capacity), crew: num(v.crew?.max ?? v.crew?.min)}))
       .filter(v => !seen.has(v.name) && seen.add(v.name)).sort((a, b) => a.name.localeCompare(b.name));
   } catch(e){ Y.shipsErr = e.message; }
   Y.shipsLoading = false; rr();
+}
+/* (12-26) Wikelo's specials share a class with the base ship plus "_Collector_…", and the Wiki names some exactly like the
+   base ship ("Zeus Mk II CL" twice: the work special has grade A parts and no model of its own). The list kept the first
+   of the two names, so the stock Zeus CL was missing. Name them apart, like the Wiki's own "Zeus Mk II ES Wikelo Work Special". */
+const WIKELO_KIND = [[/^indust/i, "Work"], [/^mil/i, "War"], [/^stealth/i, "Sneak"], [/^(comp|rac)/i, "Speedy"], [/^medic/i, "Savior"]];
+function shipName(v){
+  let n = v.name || v.game_name || v.slug;
+  const c = v.class_name || "", m = /_Collector(?:_([A-Za-z]+))?$/i.exec(c);
+  if (m && !/wikelo|pyam/i.test(n)){ const k = WIKELO_KIND.find(([re]) => re.test(m[1] || "")); n += ` Wikelo ${k ? k[1] + " " : ""}Special`; }
+  const x = /_Exec_(Military|Stealth)\w*$/i.exec(c);   // the PYAM Exec ships come as a Military and a Stealth version, named alike
+  if (x && /pyam exec/i.test(n) && !/military|stealth/i.test(n)) n += /^m/i.test(x[1]) ? " (Military)" : " (Stealth)";
+  return n;
 }
 async function loadCat(type){
   const c = Y.cat[type];
@@ -216,6 +229,7 @@ async function loadShip(slug){
   try {
     const r = await App.wiki("/api/v2/vehicles/" + encodeURIComponent(slug));
     Y.veh[slug] = parseShip(r.data || r); gameGuns();
+    Y.veh[slug].name = shipName({name: Y.veh[slug].name, class_name: Y.veh[slug].cls});   // same name as the ship list (Wikelo and PYAM Exec variants)
     const types = [...new Set(Y.veh[slug].slots.map(s => s.type))];
     for (const t of types) loadCat(t);
   } catch(e){ Y.vehErr = e.message; }
@@ -423,7 +437,8 @@ function packIds(){
 }
 const pickerOpen = () => UI.shipOpen || !!UI.shipQ.trim() || !L().ship;
 function shipCard(s, ids, attr, isCur, note){
-  const own = s.cls && ids.has(s.cls), wiki = s.slug ? baseImg(s) : "", pic = wiki || (own ? m3url(`tex/ship.${s.cls}.34.webp`) : "");     // wiki art first, our render as the fallback
+  const mc = s.cls && !ids.has(s.cls) ? s.cls.replace(/_Collector(_[A-Za-z]+)?$/i, "") : s.cls;   // a Wikelo special shows its base ship's model
+  const own = mc && ids.has(mc), wiki = s.slug ? baseImg(s) : "", pic = wiki || (own ? m3url(`tex/ship.${mc}.34.webp`) : "");     // wiki art first, our render as the fallback
   const cur = attr ? isCur : L().ship === s.slug;
   const mk = typeof FX !== "undefined" ? FX.makerColor(s.cls || s.mfr) : "";   // the maker's HUD colour from the game's palette
   return `<button class="panel lcard sy-pcard ${cur ? "on" : ""} ${mk ? "mk" : ""}" ${mk ? `style="--mk:${mk}"` : ""} ${attr || `data-ship="${esc(s.slug)}"`}>
@@ -523,7 +538,7 @@ function shipPicker(){
   }
   return `<div class="sy-pick ${open ? "open" : ""}"><input class="inp" placeholder="Search ships and vehicles  ( / )" value="${esc(UI.shipQ)}" data-shipq data-fkey="shipq" autocomplete="off">${body}</div>`;
 }
-function needDesktop(title){ return App.desktop ? "" : head(title) + UIx.empty("⬡", "Needs the desktop app", "Shipyard loads ship and component data through SCEtherLink.exe."); }
+function needDesktop(title){ return App.desktop ? "" : head(title) + UIx.empty("⬡", "Needs the desktop app", ""); }
 
 
 /* ---------------- ship model: hero pictures + live 3D (web/js/m3d/viewer.js createShipViewer) ----------------
@@ -553,7 +568,9 @@ function modelId(S){
   if (!App.desktop) return "";
   if (S.cls && SM.doc[S.cls] !== undefined) return SM.doc[S.cls] ? S.cls : "";
   if (SHIPIDX === null){ SHIPIDX = false; fetch(m3url("item/ships.json.gz")).then(r => r.ok ? r.json() : []).then(x => { SHIPIDX = x; rr(); }).catch(() => { SHIPIDX = []; }); return ""; }
-  const ids = (SHIPIDX || []).filter(x => x.id === S.cls || (!S.cls && x.name && (S.name || "").toLowerCase() === x.name.toLowerCase()));
+  let ids = (SHIPIDX || []).filter(x => x.id === S.cls || (!S.cls && x.name && (S.name || "").toLowerCase() === x.name.toLowerCase()));
+  // (12-26) a Wikelo special without a model of its own: the base ship's (same hull; RSI_Zeus_CL_Collector_Indust → RSI_Zeus_CL)
+  if (!ids.length && /_Collector(_[A-Za-z]+)?$/i.test(S.cls || "")){ const base = S.cls.replace(/_Collector(_[A-Za-z]+)?$/i, ""); ids = (SHIPIDX || []).filter(x => x.id === base); }
   const id = ids[0]?.id || ""; if (!id) return "";
   if (SM.doc[id] === undefined && !SM.asked[id]){ SM.asked[id] = true;
     import("/js/m3d/viewer.js").then(m => m.getShip(id)).then(d => { SM.doc[id] = d || null; rr(); }).catch(() => { SM.doc[id] = null; }); }
@@ -938,8 +955,7 @@ function statHull(S){
   return `<div class="sy-card cat-hull sy-stat" id="sy-hull"><div class="lbl">${gi("shields")} Hull</div>
     <div class="sy-hullh"><div class="sy-big"><b>${S.hull ? fmtNum(S.hull) : "—"}</b><span>hp</span></div>
       <div class="sy-dims"><span><i>Size</i>${d ? `${fmtNum(d.length)} × ${fmtNum(d.width ?? d.beam)} × ${fmtNum(d.height)} m` : "—"}</span><span><i>Mass</i>${S.mass ? fmtNum(S.mass) + " kg" : "—"}</span></div></div>
-    <div class="sy-parts"><div><i>Vital</i><b>${vit.length}</b><span>${sum(vit) ? fmtNum(sum(vit)) + " hp" : "—"}</span></div><div><i>Secondary</i><b>${det.length}</b><span>${sum(det) ? fmtNum(sum(det)) + " hp" : "—"}</span></div></div>
-    <p class="muted sm">Vital parts destroy the ship when they break; secondary parts (thrusters, wings) come off.</p></div>`;
+    <div class="sy-parts"><div><i>Vital</i><b>${vit.length}</b><span>${sum(vit) ? fmtNum(sum(vit)) + " hp" : "—"}</span></div><div><i>Secondary</i><b>${det.length}</b><span>${sum(det) ? fmtNum(sum(det)) + " hp" : "—"}</span></div></div></div>`;
 }
 function statDefense(S, R){
   const shp = slotsNow().filter(sl => sl.type === "Shield").map(sl => gp(item(curOf(sl)))).filter(Boolean)[0];
@@ -1076,6 +1092,7 @@ const CLASSES = ["Civilian", "Competition", "Industrial", "Military", "Stealth"]
 function candidates(){
   const sl = M.slot, c = Y.cat[sl.type];
   let list = (c?.items || []).filter(n => n.size >= sl.min && n.size <= sl.max && (!sl.subs.length || !n.sub || sl.subs.includes(n.sub)));
+  if (list.some(n => !n.shops.length && !n.loot)) uexFill();
   const q = M.q.trim().toLowerCase();
   if (q) list = list.filter(n => n.name.toLowerCase().includes(q) || n.mfr.toLowerCase().includes(q));
   if (M.cls !== "All") list = list.filter(n => n.cls === M.cls);
@@ -1171,7 +1188,7 @@ function swapInput(e){
 /* ---------------- hangar ---------------- */
 function viewHangar(){
   let h = head("Hangar", `<button class="btn ghost sm" data-act="import">Load a share code</button>`);
-  if (!cfg.saved.length) return h + UIx.empty("▤", "No saved loadouts yet", "Build a loadout and press <b>Save to hangar</b>.");
+  if (!cfg.saved.length) return h + UIx.empty("▤", "No saved loadouts", "");
   return h + `<div class="plist">${cfg.saved.slice().sort((a, b) => b.at - a.at).map(s => `<div class="prow"><div class="prow-main" data-load="${esc(s.id)}" style="grid-template-columns:1fr auto">
     <div><div class="prow-name">${esc(s.name)}</div><div class="prow-rw">${esc(s.shipName)} · ${Object.keys(s.sel).length} part${Object.keys(s.sel).length === 1 ? "" : "s"} changed · saved ${esc(timeAgo(s.at))}</div></div>
     <div style="display:flex;gap:6px"><button class="btn ghost sm" data-load="${esc(s.id)}">Open</button><button class="btn ghost sm" data-rename="${esc(s.id)}">Rename</button><button class="x-btn" data-del="${esc(s.id)}" title="Delete">✕</button></div></div></div>`).join("")}</div>`;
@@ -1234,7 +1251,7 @@ function planCart(){
   const stops = new Map();
   for (const [l, o] of assign){
     let st = stops.get(o.stop);
-    if (!st){ st = {key: o.stop, path: stopPath(o), sys: sysOf(o), shops: new Map(), total: 0, oldest: o.upd}; stops.set(o.stop, st); }
+    if (!st){ st = {key: o.stop, path: stopPath(o), sys: sysOf(o), loc: o.loc || {}, shops: new Map(), total: 0, oldest: o.upd}; stops.set(o.stop, st); }
     const sn = shopName(o);
     if (!st.shops.has(sn)) st.shops.set(sn, []);
     st.shops.get(sn).push({l, o}); st.total += o.price * l.c.qty;
@@ -1245,13 +1262,32 @@ function planCart(){
   const route = def.slice().sort((a, b) => { const ia = ord.indexOf(a.key), ib = ord.indexOf(b.key); return (ia < 0 ? 1e3 + def.indexOf(a) : ia) - (ib < 0 ? 1e3 + def.indexOf(b) : ib); });
   return {route, missing, total: route.reduce((s, st) => s + st.total, 0), items: lines.reduce((s, l) => s + l.c.qty, 0)};
 }
+/* (12-27) the Wiki's item data has no shop listings for some parts that shops do sell (the Hemera: Platinum Bay,
+   Cousin Crow's), so a part with none is looked up in UEX's own price list by name, once per session */
+async function uexFill(){
+  if (Y.uexFill || !App.desktop) return; Y.uexFill = true;
+  try {
+    const get = async p => { const r = await App.api("/api/uex?p=" + encodeURIComponent(p)); return Array.isArray(r?.data) ? r.data : []; };
+    const [terms, prices] = await Promise.all([get("/terminals"), get("/items_prices_all")]);
+    const T = new Map(terms.map(t => [t.id, t])), by = new Map();
+    for (const p of prices){ if (!(+p.price_buy > 0) || !p.item_name) continue; const k = String(p.item_name).toLowerCase().trim(); if (!by.has(k)) by.set(k, []); by.get(k).push(p); }
+    let any = false;
+    for (const n of Object.values(Y.byUuid)){ if (n.shops.length) continue; const L = by.get(String(n.name).toLowerCase().trim()); if (!L) continue;
+      n.shops = L.map(p => { const t = T.get(p.id_terminal) || {}, place = t.space_station_name || t.city_name || t.outpost_name || t.moon_name || t.planet_name || "";
+        return {id: "uex" + p.id_terminal, term: p.terminal_name || t.name || "Shop", price: +p.price_buy, upd: p.date_modified ? new Date(p.date_modified * 1000).toISOString() : "", link: "",
+          loc: {star_system_name: t.star_system_name || "Unknown", name: place, parent_name: t.planet_name || t.moon_name || ""}}; });
+      any = true; }
+    if (any) rr();
+  } catch(e){ Y.uexFill = false; }
+}
 function viewCart(){
   const nd = needDesktop("Cart"); if (nd) return nd;
+  if (cfg.cart.some(c => item(c.uuid) && !item(c.uuid).shops.length)) uexFill();
   const need = [...new Set(cfg.cart.map(c => item(c.uuid)?.type || null))];
   const unknown = cfg.cart.filter(c => !item(c.uuid));
   if (unknown.length) for (const t of CATS) loadCat(t);
   let h = head("Cart", cfg.cart.length ? `<button class="btn ghost sm" data-act="copyList">Copy list</button><button class="btn ghost sm bad" data-act="emptyCart">Empty cart</button>` : "");
-  if (!cfg.cart.length) return h + UIx.empty("◫", "Your cart is empty", "Build a loadout and press <b>Add swapped parts to cart</b>.");
+  if (!cfg.cart.length) return h + UIx.empty("◫", "Your cart is empty", "");
   if (unknown.length && Y.loadingCats) return h + UIx.loading("Loading prices for the parts in your cart…");
   const P = planCart();
   const other = (() => { const m = cfg.cartMode; cfg.cartMode = m === "stops" ? "cheapest" : "stops"; const o = planCart(); cfg.cartMode = m; return o; })();
@@ -1272,6 +1308,7 @@ function viewCart(){
     <div class="sy-route"><div class="lbl">Buy route · ${P.route.length} stop${P.route.length === 1 ? "" : "s"}</div>
       ${P.route.map((st, i) => `<div class="sy-rs"><span class="sy-num">${i + 1}</span><span class="pth">${esc(st.path)}</span><button class="x-btn" data-rmove="${esc(st.key)}" data-d="-1" ${i ? "" : "disabled"} title="Earlier">↑</button><button class="x-btn" data-rmove="${esc(st.key)}" data-d="1" ${i < P.route.length - 1 ? "" : "disabled"} title="Later">↓</button></div>`).join("")}
       ${cfg.routeOrder.length ? `<button class="linkish" data-act="routeReset" style="margin-top:6px">Reset order</button>` : ""}
+      ${P.route.length && App.byId.starmap?.showTrip ? `<button class="btn sm" data-act="cartMap" style="margin-top:8px">Show on Star Map</button>` : ""}
       <div class="sy-grand"><span class="muted">${P.items} items · total</span><b>${fmtNum(P.total)}</b><span class="muted">aUEC</span></div>
       ${alt}
       <div class="muted" style="font-size:11.5px;margin-top:8px">${cfg.cartMode === "stops" ? "Uses the fewest shop stops, then the lowest total. Pick a shop on any line to override it." : "Each part at its cheapest shop."} Prices are UEX community reports served by the Star Citizen Wiki.</div></div></div>`;
@@ -1377,6 +1414,9 @@ function onClick(e){
   if (act === "copyList") copyText(cartText()).then(ok => App.toast(ok ? "Shopping list copied" : "Couldn't copy", !ok));
   if (act === "emptyCart"){ cfg.cart = []; cfg.cartPick = {}; cfg.routeOrder = []; persist(); App.render(); }
   if (act === "routeReset"){ cfg.routeOrder = []; persist(); App.render(); }
+  if (act === "cartMap"){ const P = planCart();
+    App.byId.starmap?.showTrip?.({title: "Buy route", src: "cart", stops: P.route.map(st => ({names: [st.loc.name, ...shopParts({term: "", loc: st.loc}).sub, st.loc.parent_name].filter(Boolean), sys: st.sys, tag: "buy",
+      note: [...st.shops.keys()].join(" · ")}))}); }
   if (act === "loadAll") for (const c of CATS) loadCat(c);
   if (act === "toRegolith"){ const f = fitOf(L()); if (f?.ship && App.byId.mining?.addFit){ App.byId.mining.addFit(f); } else App.toast("Regolith's calculator covers the Prospector, Golem and MOLE", true); }
 }

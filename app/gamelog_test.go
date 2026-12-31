@@ -271,3 +271,56 @@ func TestNewSessionLogLongerThanOffset(t *testing.T) {
 		t.Fatalf("append: %+v", g.st)
 	}
 }
+
+func TestGameLogObjectives(t *testing.T) {
+	s := &glState{}
+	lines := []string{
+		`<2026-02-01T17:06:30.000Z> [Notice] <SHUDEvent_OnNotification> Added notification "Contract Accepted:  Rush Order: Hauling: " [356] to queue. New queue size: 93, MissionId: [4aea8f05-43e3-4c5d-9adc-70fb3cb9414b] [Team_CoreGameplayFeatures][Missions][Comms]`,
+		`<2026-02-01T17:06:34.653Z> [Notice] <SHUDEvent_OnNotification> Added notification "New Objective: Deliver 0/296 SCU of Molina Mold Treatment to ARC-L5 Yellow Core Station: " [357] to queue. New queue size: 94, MissionId: [4aea8f05-43e3-4c5d-9adc-70fb3cb9414b], ObjectiveId: [dropoff_360773aa-38b3-4e34-9e9e-fa6c242d3a29_0_0] [Team_CoreGameplayFeatures][Missions][Comms]`,
+		`<2026-02-01T17:20:34.653Z> [Notice] <SHUDEvent_OnNotification> Added notification "New Objective: Deliver 96/296 SCU of Molina Mold Treatment to ARC-L5 Yellow Core Station: " [380] to queue. New queue size: 4, MissionId: [4aea8f05-43e3-4c5d-9adc-70fb3cb9414b], ObjectiveId: [dropoff_360773aa-38b3-4e34-9e9e-fa6c242d3a29_0_0] [Team_CoreGameplayFeatures][Missions][Comms]`,
+		`<2025-12-18T02:10:23.230Z> [Notice] <SHUDEvent_OnNotification> Added notification "New Objective: Go to a Hurston Weapons Testing Site above Magda: " [22] to queue. New queue size: 3, MissionId: [8d34e76a-8daa-4126-915b-760770552ef6], ObjectiveId: [93be5fc9-f5be-7146-8e30-ee9a4c47d869] [Team_CoreGameplayFeatures][Missions][Comms]`,
+	}
+	for _, l := range lines {
+		s.apply(l)
+	}
+	var haul, test *glContract
+	for i := range s.Contracts {
+		switch s.Contracts[i].ID {
+		case "4aea8f05-43e3-4c5d-9adc-70fb3cb9414b":
+			haul = &s.Contracts[i]
+		case "8d34e76a-8daa-4126-915b-760770552ef6":
+			test = &s.Contracts[i]
+		}
+	}
+	if haul == nil || len(haul.Objs) != 1 || haul.Objs[0].Text != "Deliver 96/296 SCU of Molina Mold Treatment to ARC-L5 Yellow Core Station" || haul.Objs[0].ID == "" {
+		t.Fatalf("hauling objectives: %+v", haul)
+	}
+	if test == nil || len(test.Objs) != 1 || test.Objs[0].Text != "Go to a Hurston Weapons Testing Site above Magda" {
+		t.Fatalf("go-to objective: %+v", test)
+	}
+}
+
+// (12-27) dying clears injuries: the game's item-recovery lines mark your death; a later injury counts again
+func TestGameLogDeathClearsInjuries(t *testing.T) {
+	s := &glState{}
+	for _, l := range []string{
+		`<2026-12-27T17:01:38.006Z> [Notice] <SHUDEvent_OnNotification> Added notification "Minor Injury Detected - Head - Tier 3 Treatment Required : " [8] to queue. New queue size: 1, MissionId: [00000000-0000-0000-0000-000000000000]`,
+		`<2026-12-27T17:01:59.686Z> [Notice] <SHUDEvent_OnNotification> Added notification "Minor Injury Detected - Right leg - Tier 3 Treatment Required : " [9] to queue. New queue size: 1, MissionId: [00000000-0000-0000-0000-000000000000]`,
+		`<2026-12-27T17:02:57.241Z> [Notice] <Adding non kept item [CSCActorCorpseUtils::PopulateItemPortForItemRecoveryEntitlement]> Item 'body_01_noMagicPocket_989619223961 - Class(body_01_noMagicPocket) - Context(Streamable Runtime-spawned) - Socpak()', Recorded data is: Port Name 'Body_ItemPort'`,
+		`<2026-12-27T17:02:57.242Z> [Notice] <Adding non kept item [CSCActorCorpseUtils::PopulateItemPortForItemRecoveryEntitlement]> Item 'qrt_mantis_undersuit_01_04_01_1013306161954 - Class(qrt_mantis_undersuit_01_04_01)', Recorded data is: Port Name 'Armor_Undersuit'`,
+	} {
+		s.apply(l)
+	}
+	for i, x := range s.Inj {
+		if x.Sev != 0 {
+			t.Fatalf("part %d still injured after death: %+v", i, x)
+		}
+	}
+	if s.DiedAt == 0 {
+		t.Fatal("no death recorded")
+	}
+	s.apply(`<2026-12-27T17:10:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification "Moderate Injury Detected - Torso - Tier 2 Treatment Required : " [11] to queue. New queue size: 1, MissionId: [00000000-0000-0000-0000-000000000000]`)
+	if s.Inj[1].Sev != 2 {
+		t.Fatalf("injury after death not counted: %+v", s.Inj[1])
+	}
+}

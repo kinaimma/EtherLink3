@@ -48,7 +48,7 @@ function view(){
         <div class="hm-hint">CLICK TO OPEN <b>APPS</b> · CTRL+K</div>
       </div>
     </div>
-    ${pins.length ? `<div class="hm-pins">${pins.map(f => `<button class="hm-pin ${App.locked(f.id) ? "locked" : ""}" data-feature="${f.id}" style="--f-rgb:${f.rgb}" title="${esc(App.line(f))}"><span>${f.icon}</span>${esc(f.name)}</button>`).join("")}</div>` : ""}
+    ${pins.length ? `<div class="hm-pins">${pins.map(f => `<button class="hm-pin ${App.locked(f.id) ? "locked" : ""}" data-feature="${f.id}" style="--f-rgb:${f.rgb}" title="${esc(App.line(f))}"><span>${f.iconH}</span>${esc(f.name)}</button>`).join("")}</div>` : ""}
   </div>`;
 }
 

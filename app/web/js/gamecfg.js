@@ -92,7 +92,7 @@ function viewKeys(){
           <td class="gc-acts"><button class="btn sm" data-gcbind="${esc(key)}">Bind…</button>${c.custom || c.changed ? `<button class="btn sm ghost" data-gcreset="${esc(key)}" title="Back to the game's default">Default</button>` : ""}<button class="btn sm ghost" data-gcclear="${esc(key)}" title="Leave it unbound">Clear</button></td></tr>`; }).join("")}
       </tbody></table></div></div>`;
   }
-  if (!shown) h += UIx.empty("⌨", "No actions match", S.onlyMine ? "You haven't changed any bindings for this device yet." : "Try another search or category.");
+  if (!shown) h += UIx.empty("⌨", "No actions match", "");
   const builtIn = !/\s/.test(String(S.defs.build || ""));   // game-built lists carry "<channel> <version>"
   h += `<p class="hint mt">The game's defaults and labels come from its own <code>defaultProfile.xml</code>${S.defs.build ? ` (${builtIn ? "built-in copy, " + esc((String(S.defs.build).match(/^(\d+\.\d+)\./) || [])[1] || S.defs.build) : "build " + esc(S.defs.build)})` : ""}. Your changes go into <code>actionmaps.xml</code>, like the game's Keybindings menu. Close the game before saving: it rewrites that file when it quits.</p>`;
   return h;
@@ -205,7 +205,7 @@ function viewGame(){
     for (const g of [...GROUPS.map(x => x[0]), "Other"]) if (by[g]) h += `<div class="panel mt"><div class="panel-title">${esc(g)}</div><div class="gc-attrs">
       ${by[g].map(([n, v]) => { const e = S.attrEdit[n], val = e ?? v; return `<label class="gc-attr ${e != null && e !== v ? "gc-chg" : ""}"><span>${esc(label(n))}<small class="muted mono">${esc(n)}</small></span><input class="inp mono" data-gcattr="${esc(n)}" data-fkey="gca-${esc(n)}" value="${esc(val)}"></label>`; }).join("")}</div></div>`;
     h += `<p class="hint">These are the values the game saves from its Options menu (<code>attributes.xml</code>). Settings the game doesn't list here keep their defaults; change those in game once and they'll appear.</p>`;
-  } else h += `<div class="note-box">${file("attributes").missing ? "No attributes.xml yet. Start the game once and change any option, and it will appear here." : "attributes.xml couldn't be read."}</div>`;
+  } else h += `<div class="note-box">${file("attributes").missing ? "No attributes.xml" : "attributes.xml couldn't be read."}</div>`;
   const u = file("usercfg");
   h += `<div class="panel mt"><div class="panel-title">USER.cfg <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">· console variables the game reads at start-up${u.missing ? " · not created yet" : ""}</span></div>
     <textarea class="inp mono gc-user" data-gcuser data-fkey="gcuser" rows="8" spellcheck="false" placeholder="e.g. r_DisplayInfo = 2">${esc(S.userEdit ?? u.text ?? "")}</textarea>

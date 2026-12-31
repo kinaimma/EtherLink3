@@ -196,7 +196,7 @@ function contractsFor(fi, sid){
 function viewBoards(){
   const g = guard(); if (g) return head("Factions", "Contract boards") + g;
   const d = D.data, guilds = d.guilds || [], all = d.contracts || [];
-  if (!guilds.length && !(d.personal || []).length) return head("Factions", "Contract boards") + UIx.empty("☰", "No contract boards in this data", "Contract boards came with Star Citizen 5.0.");
+  if (!guilds.length && !(d.personal || []).length) return head("Factions", "Contract boards") + UIx.empty("☰", "No contract boards in this data", "");
   let h = head("Factions", "Contract boards")
     + `<div class="note-box info sm">Since 5.0, most work is posted on boards. Each guild has a <b>${esc(LB("Career"))}</b> board at its Guild Hall, with ranked work from the factions in the guild. <b>${esc(LB("Notice"))}</b> boards at location hubs post local jobs. Every contract says how far it reaches before you accept it.</div>`;
   h += `<div class="fx-grid mt">${guilds.map(gd => {
@@ -399,7 +399,7 @@ function viewLog(){
   let h = head("Factions", "Contract log")
     + `<div class="toolbar"><label class="opt-chk"><input type="checkbox" class="chk" data-fxauto ${cfg.auto ? "checked" : ""}> Add reputation automatically when the contract is certain</label><div class="sp"></div>${GL.err ? `<span class="tag bad">${esc(GL.err)}</span>` : `<span class="tag good">Reading Game.log</span>`}</div>`;
   h += `<div class="panel mt"><div class="panel-title">This game session</div>`;
-  if (!ss.length) h += `<p class="muted">No finished contracts in this session's Game.log yet. They show up here as soon as the game reports them.</p>`;
+  if (!ss.length) h += `<p class="muted">No finished contracts this session</p>`;
   else h += `<div class="fx-loglist">${ss.map(s => {
     const opts = s.options.map((o, i) => `<button class="btn sm ${s.done ? "ghost" : ""}" data-fxcredit="${esc(s.key)}" data-opt="${i}" ${s.done ? "disabled" : ""}>${o.map(([fi, sid, amt]) => `${amt > 0 ? "+" : ""}${fmtNum(amt)} ${esc(scopeLabel(sid))} · ${esc(F()[fi]?.name || "?")}`).join(" & ")}</button>`).join("");
     const none = !s.options.length ? `<span class="muted">${s.calc.length ? `Reputation is worked out in game for ${esc(F()[s.calc[0][0]]?.name || "this faction")}. Add the amount mobiGlas showed below.` : "No reputation listed for this contract in the game files."}</span>` : "";

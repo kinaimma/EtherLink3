@@ -268,7 +268,9 @@ function computeReception(gl, tele){
   const where = [s.system, s.body].filter(Boolean).join(" · ");
   const res = (key, reason, q, extra = {}) => { q = Math.max(0, Math.min(.95, q)); return {key, label: band(q), q, reason, where, ...extra}; };
   const val = k => RULE[k][col] ?? RULE.station[col];
-  if (s.tunnel && now - (s.tunnelAt || 0) < 300000) return res("tunnel", "Inside a jump tunnel", RULE.tunnel[2], {worm: 1});
+  // with the game's telemetry from a ship, its own word on the tunnel; else Game.log's guess (the log going quiet)
+  const inTunnel = tw?.vehicle ? tw.tunnel : s.tunnel && now - (s.tunnelAt || 0) < 300000;
+  if (inTunnel) return res("tunnel", "Inside a jump tunnel", RULE.tunnel[2], {worm: 1});
   let inQT = false;
   const qts = String(vs?.quantum_travel?.state || "");   // 5.0: the quantum drive's own state
   if (qts) inQT = qts === "QUANTUM_TRAVEL_STATE_TRAVELING";

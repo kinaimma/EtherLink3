@@ -141,7 +141,7 @@ function fitCredits(){
 }
 function viewFeatures(){
   return UIx.head("About", "Features") + `<div class="panel"><div class="panel-title">Everything in Ether Link</div>
-    <div class="ab-feats">${App.features.filter(f => f.id !== "about" && !f.hidden).map(f => `<button class="ab-feat" data-feature-go="${f.id}" style="--f-rgb:${f.rgb}"><span class="fi">${f.icon}</span><span class="ab-ft"><b>${esc(f.name)}</b><small>${esc(f.tagline || "")}</small><span>${esc(f.desc)}</span></span></button>`).join("")}</div></div>
+    <div class="ab-feats">${App.features.filter(f => f.id !== "about" && !f.hidden).map(f => `<button class="ab-feat" data-feature-go="${f.id}" style="--f-rgb:${f.rgb}"><span class="fi">${f.iconH}</span><span class="ab-ft"><b>${esc(f.name)}</b><small>${esc(f.tagline || "")}</small><span>${esc(f.desc)}</span></span></button>`).join("")}</div></div>
     <div class="panel mt"><div class="panel-title">Version</div><div class="kv"><b>App</b><span class="mono">SC · Ether Link ${esc(App.info?.version || "dev")}${BAKED ? " · custom build" : ""}</span><b>Game data</b><span class="mono">Alpha ${esc(document.getElementById("verTag")?.textContent || "5.0")}</span></div></div>`;
 }
 function onClick(e){

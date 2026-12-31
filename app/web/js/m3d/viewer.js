@@ -310,7 +310,10 @@ async function outfitViewer(host, opts, undo){
   /* look 1 (Interlink): a dark teal hologram, strong scanlines, bright edges; TINT recolours it (violet: helmet off, no air) */
   const LOOK = {value: opts.look === "interlink" ? 1 : 0}, TINT = {value: new THREE.Color(0x52c8dc)};
   let holoIds = new Set();
-  const mine = id => { if (!MINE.has(id)) MINE.set(id, {value: holoIds.has(id) ? 1 : 0}); return MINE.get(id); };
+  // a piece in a stance ("x@idle", "x@aim") is the same piece as "x" (12-31: Outfits shows the idle stance, so the stand-in
+  // ADP armour never matched and showed as real armour in the empty slots)
+  const isHolo = id => holoIds.has(id) || holoIds.has(String(id).replace(/@.*$/, ""));
+  const mine = id => { if (!MINE.has(id)) MINE.set(id, {value: isHolo(id) ? 1 : 0}); return MINE.get(id); };
   const holoize = (m, u = {value: 0}) => {
     if (!m || !m.isMeshStandardMaterial) return m;
     const prev = m.onBeforeCompile, key = m.customProgramCacheKey?.bind(m);
@@ -384,12 +387,14 @@ async function outfitViewer(host, opts, undo){
     HID = hid;
     for (const m of shown.values()) if (m.userData.it?.zones){ setGroups(m.geometry, m.userData.it); dirty = true; }
     opts.onBusy?.(true);
-    await Promise.all(want.filter(id => !shown.has(id)).map(async id => {
-      const m = await build(id);
+    const todo = want.filter(id => !shown.has(id)), lb = !hold && !opts.snap && todo.length ? loadBar(host) : null; let nDone = 0;
+    await Promise.all(todo.map(async id => {
+      const m = await build(id).finally(() => lb?.set(++nDone * .8, todo.length));
       if (m && alive && my === seq) await warm(m);
       if (m && alive && my === seq && want.includes(id) && !shown.has(id)){ if (swap){ m.visible = false; swap.fresh.push(m); } root.add(m); shown.set(id, m); dirty = true; if (id === packFix?.id) applyPack(); }
       else if (m) disposeTree(m);                     // built for a list that's been replaced
     }));
+    lb?.done();
     if (my === seq) opts.onBusy?.(false);
     // a standing-built backpack with posed armour (Outfits, On foot in the idle stance): move it with the armour's
     // backpack helper, posed · standing⁻¹ (setGear does the same for Interlink; this covers plain item lists)
@@ -404,6 +409,7 @@ async function outfitViewer(host, opts, undo){
   /* ---- the injury skeleton (Interlink On foot): stylised bones measured from the game's own body (its zones: arms, legs,
      torso, hips), so they sit inside any outfit; drawn through the hologram, one group per body part ---- */
   const SK = {parts: null, building: null, body: "m_body", pose: ""};
+  let shownPose = "";     // the pose on screen: a draw's new pose shows only once its clip starts
   const skelRoot = new THREE.Group(); root.add(skelRoot);
   // amber, orange, red, a little toward grey (KinaImma 12-20: the injury shouldn't take over the armour)
   const skelCol = [0xffb23d, 0xff7433, 0xff3848].map(h => { const c = new THREE.Color(h), l = c.r * .3 + c.g * .59 + c.b * .11; return c.lerp(new THREE.Color(l, l, l), .3).getHex(); });
@@ -586,6 +592,16 @@ async function outfitViewer(host, opts, undo){
   const HELPER = {wep_stocked_2: "wep_stocked_attach_2_override", wep_stocked_3: "wep_stocked_attach_3_override", wep_sidearm: "wep_sidearm_attach_override",
     utility_1: "utility_attach_1_override", utility_2: "utility_attach_2_override", hook: "helmethook_attach_override", back: "backpack_attach_1_override"};
   const rowM = a => new THREE.Matrix4().set(...a);
+  /* where a port's holster is, from the worn pieces' docs of one pose (or one frame of a draw clip): a worn backpack's own
+     rifle / gadget helpers ride the pack (packM: the pack's move from the standing back); else the armour's helper */
+  function helperIn(port, docs, packM, packDoc){
+    const hn = HELPER[port] || port + "_override";       // medPen_attach_1, grenade_attach_2 … by their own names
+    const fix = hangFix(port), pa = PACK_PORTS.test(port) && packDoc?.attach?.[hn];
+    if (pa) return (packM ? packM.clone() : new THREE.Matrix4()).multiply(/^wep_stocked_/.test(port) ? packRifle(pa) : rowM(pa)).multiply(fix);
+    for (const d of docs){ const a = d?.attach?.[hn]; if (a) return rowM(a).multiply(fix); }
+    return null;
+  }
+  let packRest = {doc: null, a0: null};
   const gearKeyOf = G => JSON.stringify([G?.slots, G?.hand, G?.hook, G?.pieces, G?.pack, SK.pose]);
   async function setGear(G){
     const key = gearKeyOf(G); if (key === gearKey) return; gearKey = key;
@@ -594,16 +610,13 @@ async function outfitViewer(host, opts, undo){
     const meshes = docs.map(m => m?.mesh).filter(Boolean).map(x => x.replace(/@.*$/, "")).concat(["m_clothing_undersuit_01"]);
     // where a helper is in the pose the pieces were built in: their own skeleton first, else the shared standing data
     // the backpack is built on the standing back: in another pose it moves with the armour's backpack helper
-    let packM = null;
+    let packM = null, packA0 = null;
     if (G?.pack && SK.pose){ const st = await Promise.all(pieces.map(id => getItem(id.replace(/@.*$/, ""))));
       let a0 = null, a1 = null; for (let k = 0; k < docs.length; k++){ const hn = HELPER.back; if (!a0 && st[k]?.attach?.[hn] && docs[k]?.attach?.[hn]){ a0 = rowM(st[k].attach[hn]); a1 = rowM(docs[k].attach[hn]); } }
-      if (a0) packM = a1.multiply(a0.invert()); }
+      if (a0){ packA0 = a0.clone(); packM = a1.multiply(a0.invert()); } }
     const packDoc = G?.pack ? await getItem(G.pack) : null;
-    const helperM = port => { const hn = HELPER[port] || port + "_override";       // medPen_attach_1, grenade_attach_2 … by their own names
-      const fix = hangFix(port), pa = PACK_PORTS.test(port) && packDoc?.attach?.[hn];   // a worn backpack's own rifle / gadget helpers
-      if (pa) return (packM ? packM.clone() : new THREE.Matrix4()).multiply(/^wep_stocked_/.test(port) ? packRifle(pa) : rowM(pa)).multiply(fix);
-      for (const d of docs){ const a = d?.attach?.[hn]; if (a) return rowM(a).multiply(fix); }
-      if (SK.pose) return null;
+    packRest = {doc: packDoc, a0: packA0};
+    const helperM = port => { const h = helperIn(port, docs, packM, packDoc); if (h || SK.pose) return h;
       const jk = port === "hook" ? null : port, src = port === "hook" ? A.hook : null;
       for (const mn of meshes){ const a = src ? src[mn] : A.gear?.[mn]?.[jk]; if (a) return fromAttach(a); }
       return null; };
@@ -616,11 +629,12 @@ async function outfitViewer(host, opts, undo){
       const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(M); h.add(g); h.userData.cls = cls; h.userData.port = port; add.push(h); }
     if (G?.hook){ const M = helperM("hook"), m = M && await build(G.hook);
       if (m){ m.geometry.computeBoundingBox(); const c = m.geometry.boundingBox.getCenter(new THREE.Vector3());
-        const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(M).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z)); h.add(m); add.push(h); } }
+        const post = new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z);
+        const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(M).multiply(post); h.userData.port = "hook"; h.userData.post = post; h.add(m); add.push(h); } }
     if (G?.hand && SK.pose){ const body = await getItem(SK.body + "@" + SK.pose), M = handGunMatrix(body?.bones);
       const g = M && await fpsGroup(G.hand);
       if (g){ const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(M); h.add(g); h.userData.hand = G.hand; add.push(h); } }
-    if (my === gearSeq && alive) for (const x of add) await warm(x);
+    if (my === gearSeq && alive) await Promise.all(add.map(x => warm(x)));
     if (my !== gearSeq || !alive){ add.forEach(x => disposeTree(x)); return; }     // a newer gear list won: what this one built is freed
     gearRoot.children.forEach(x => disposeTree(x)); gearRoot.clear(); add.forEach(x => gearRoot.add(x));
     packFix = {id: G?.pack || "", M: packM}; applyPack(); dirty = true;
@@ -641,16 +655,17 @@ async function outfitViewer(host, opts, undo){
     stopTrans();
     const my = ++tSeq, stale = () => my !== tSeq || !alive; tWant = {G};
     try { await transitionRun(prevIds, nextIds, o, stale); }
-    finally { if (my === tSeq) tWant = null; reveal(); }
+    finally { if (my === tSeq){ tWant = null; if (!trans) shownPose = SK.pose; } reveal(); }
   }
   async function transitionRun(prevIds, nextIds, o, stale){
     const st = o.stance, draw = o.dir > 0, posedIds = (draw ? nextIds : prevIds).filter(id => id.includes("@"));
     const bases = posedIds.map(id => id.replace(/@.*$/, "")), fid = (b, k) => `${b}@draw-${st}.${k}`;
     const body = SK.body, frames = [...Array(DRAW_N)].map((_, k) => k);
     // everything first, while the old pose still shows: the frames, the bodies' weapon bones, the new outfit
-    let F, bodies;
+    let F, bodies, Fd = null;
     try {
-      F = await Promise.all(bases.map(b => Promise.all(frames.map(async k => { const it = await getItem(fid(b, k)); const g = it && await getMesh(it.mesh); return g?.attributes?.position?.array || null; }))));
+      Fd = bases.map(() => []);
+      F = await Promise.all(bases.map((b, i) => Promise.all(frames.map(async k => { const it = await getItem(fid(b, k)); Fd[i][k] = it; const g = it && await getMesh(it.mesh); return g?.attributes?.position?.array || null; }))));
       bodies = await Promise.all(frames.map(k => getItem(`${body}@draw-${st}.${k}`)));
       await Promise.all(nextIds.map(async id => { const it = await getItem(id); if (it?.mesh) await getMesh(it.mesh); }));
     } catch(e){ F = null; }
@@ -658,14 +673,17 @@ async function outfitViewer(host, opts, undo){
     // the gun where it is now: in its holster (drawing) or in the hand (holstering)
     const src = draw ? gunObj(h => h.userData.cls === o.cls) : gunObj(h => h.userData.hand);
     const gunFrom = src && relTo(src.children[0] || src);
+    // (12-27) the carried gear and the backpack where they are now: they ride the clip too (KinaImma: they stayed put)
+    const prevGear = new Map(); gearRoot.children.forEach(h => { if (h.userData.port && !prevGear.has(h.userData.port)) prevGear.set(h.userData.port, h.matrix.clone()); });
+    const packMesh0 = packFix.id && shown.get(packFix.id), prevPack = packMesh0 ? (packFix.M ? packFix.M.clone() : new THREE.Matrix4()) : null;
     const prevPos = new Map(); for (const id of prevIds) { const m = shown.get(id); if (m?.geometry?.attributes?.position) prevPos.set(id.replace(/@.*$/, ""), m.geometry.attributes.position.array.slice()); }
     // the new state
     if ((o.pose || "") !== SK.pose){ SK.pose = o.pose || ""; skelReset(); }
-    await setItems(nextIds, true); if (stale()) return;
-    let G = tWant.G; gearKey = ""; await setGear(G); if (stale()) return;
+    // the new pieces and the new gear built side by side (12-27: one after the other kept the clip waiting)
+    let G = tWant.G; gearKey = ""; await Promise.all([setItems(nextIds, true), setGear(G)]); if (stale()) return;
     if (tWant.G !== G){ G = tWant.G; await setGear(G); if (stale()) return; }      // newer gear came while that one built
     tWant = null;
-    if (!F || F.some(l => l.some(a => !a)) || bodies.some(b => !b?.bones?.RightWeaponBone)) return;   // frames not there: the plain change
+    if (!F || F.some(l => l.some(a => !a)) || bodies.some(b => !b?.bones?.RightWeaponBone)){ shownPose = SK.pose; return; }   // frames not there: the plain change
     // holstering: the gun that travels to the holster, built before anything changes (a newer change may still win here)
     const ghost = !draw && o.cls ? await fpsGroup(o.cls) : null;
     if (stale()){ disposeTree(ghost); return; }
@@ -683,19 +701,37 @@ async function outfitViewer(host, opts, undo){
     else if (o.cls){ const slot = gunObj(x => x.userData.cls === o.cls), g = ghost;
       if (g){ const h = new THREE.Group(); h.matrixAutoUpdate = false; h.add(g); gearRoot.add(h); gunO = h;
         const end = slot ? relTo(slot.children[0] || slot) : rw[rw.length - 1]; gunKeys = [gunFrom || rw[0], ...rw, end]; if (slot){ slot.visible = false; hideSlot = slot; } } }
+    // the holstered gear, the helmet on the belt and the backpack: from where they were, through each frame's helpers, to
+    // where they end up (each frame's pieces carry their own attach helpers)
+    const fdocsOf = k => { const pb = (G?.pieces || []).map(x => x.replace(/@.*$/, "")), out = [];
+      for (const b of pb){ const i = bases.indexOf(b); if (i >= 0 && Fd[i][k]) out.push(Fd[i][k]); }
+      for (let i = 0; i < bases.length; i++) if (Fd[i][k] && !out.includes(Fd[i][k])) out.push(Fd[i][k]);
+      return out; };
+    const packAt = k => { const a0 = packRest.a0; if (!a0) return null; for (const d of fdocsOf(k)){ const a = d?.attach?.[HELPER.back]; if (a) return rowM(a).multiply(a0.clone().invert()); } return null; };
+    const packKs = order.map(packAt), rides = [];
+    gearRoot.children.forEach(h => { const port = h.userData.port; if (!port || h === gunO) return;
+      const post = h.userData.post || null, ks = order.map((k, n) => { const M = helperIn(port, fdocsOf(k), packKs[n], packRest.doc); return M && (post ? M.multiply(post) : M); });
+      if (ks.some(m => !m)) return;
+      rides.push({o: h, keys: [prevGear.get(port) || ks[0], ...ks, h.matrix.clone()]}); });
+    const packMesh = packFix.id && shown.get(packFix.id);
+    if (packMesh && packKs.every(Boolean)){ const end = packFix.M ? packFix.M.clone() : new THREE.Matrix4(); packMesh.matrixAutoUpdate = false;
+      rides.push({o: packMesh, keys: [prevPack || packKs[0], ...packKs, end]}); }
+    for (const r of rides) r.o.matrix.copy(r.keys[0]);
     // the gun's own transform inside its group (back rifles are turned about their centre line): carried along
     const inner = gunO && gunO.children[0]; if (inner && draw){ inner.matrixAutoUpdate = false; }
     skelRoot.visible = false;
     // the first frame before the swap shows: the new pieces where the old ones were, the gun where it was
     for (const x of piece){ x.g.attributes.position.array.set(x.keys[0]); x.g.attributes.position.needsUpdate = true; }
     if (gunO && gunKeys) gunO.matrix.copy(gunKeys[0]);
+    shownPose = SK.pose;                                // the figure's turn toward you starts with the clip, not before it
     reveal();
     const P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P2 = new THREE.Vector3(), Q2 = new THREE.Quaternion(), S2 = new THREE.Vector3();
-    const t0 = performance.now(), dur = o.ms || 1100;
+    const t0 = performance.now(), dur = o.ms || 750;     // (12-27) 1100: still going well after the game had finished (its draw is ~0.6 s)
     stopTrans();                                       // only one runs: an older one still animating is finished first
     const me = trans = {finish(){ piece.forEach(x => { x.m.geometry = x.orig; x.g.dispose(); });
       if (!draw && gunO){ gearRoot.remove(gunO); disposeTree(gunO); } if (hideSlot) hideSlot.visible = true;
-      if (draw && gunO && gunKeys) gunO.matrix.copy(gunKeys[gunKeys.length - 1]); skelRoot.visible = true; dirty = true; }};
+      if (draw && gunO && gunKeys) gunO.matrix.copy(gunKeys[gunKeys.length - 1]); for (const r of rides) r.o.matrix.copy(r.keys[r.keys.length - 1]);
+      skelRoot.visible = true; dirty = true; }};
     const tick = () => {
       if (trans !== me) return;
       const u = Math.min(1, (performance.now() - t0) / dur);
@@ -707,6 +743,7 @@ async function outfitViewer(host, opts, undo){
       if (gunO && gunKeys){ gunKeys[j - 1].decompose(P, Q, S); gunKeys[j].decompose(P2, Q2, S2);
         P.lerp(P2, e); Q.slerp(Q2, e); gunO.matrix.compose(P, Q, S.lerp(S2, e));
         if (inner && !draw) inner.matrix.identity(); }
+      for (const r of rides){ r.keys[j - 1].decompose(P, Q, S); r.keys[j].decompose(P2, Q2, S2); P.lerp(P2, e); Q.slerp(Q2, e); r.o.matrix.compose(P, Q, S.lerp(S2, e)); }
       dirty = true;
       if (u < 1) requestAnimationFrame(tick); else { trans = null; me.finish(); }
     };
@@ -750,13 +787,13 @@ async function outfitViewer(host, opts, undo){
     setItems: ids => { tSeq++; tWant = null; stopTrans(); return setItems(ids); }, transition, get drawFrames(){ return DRAW_N; }, home: () => { home(); dirty = true; },
     setStyle(style){ const h = style === "holo" ? 1 : 0, g = style !== "normal" && !LOOK.value; if (HOLO.value !== h || grid.visible !== g){ HOLO.value = h; grid.visible = g; floor.visible = !g && !LOOK.value; scene.environmentIntensity = h ? 0.6 : 0.9; dirty = true; } },
     /* style "body": only these items (the stand-in body and head) are drawn as hologram, worn pieces keep their own look */
-    setHoloIds(ids){ holoIds = new Set(ids || []); for (const [id, u] of MINE) u.value = holoIds.has(id) ? 1 : 0; dirty = true; },
+    setHoloIds(ids){ holoIds = new Set(ids || []); for (const [id, u] of MINE) u.value = isHolo(id) ? 1 : 0; dirty = true; },
     /* injuries: [head, torso, left arm, right arm, left leg, right leg], 0 none, 1 minor, 2 moderate, 3 severe; the injured
        part gets a colour aura and its bones light up inside the hologram */
     setInjuries(v){ INJ.value = [0, 1, 2, 3, 4, 5].map(i => +(v?.[i]) || 0); skelShow(); dirty = true; },
     /* the pose the pieces are built in ("" standing, "aim"): the injury skeleton follows it */
-    setPose(p){ p = p || ""; if (p !== SK.pose){ SK.pose = p; skelReset(); } },
-    get pose(){ return SK.pose; },   // the pose on screen (a draw changes it only once its frames are in)
+    setPose(p){ p = p || ""; shownPose = p; if (p !== SK.pose){ SK.pose = p; skelReset(); } },
+    get pose(){ return shownPose; },   // the pose on screen (a draw changes it only once its frames are in)
     setBody(female){ const b = female ? "f_body__f" : "m_body"; if (b !== SK.body){ SK.body = b; skelReset(); } },
     setPaused(p){ paused = !!p; if (!p) dirty = true; },
     /* while a transition loads, the gear waits for it (see tWant); while one animates, different gear ends it first */
@@ -845,7 +882,9 @@ async function weaponViewer(host, cls, opts, undo){
   const parts = [...doc.parts];
   if (doc.kind === "rack" && opts.missile){ const ms = await getWeapon(opts.missile);
     if (ms) for (const a of doc.attach || []) for (const p of ms.parts) parts.push(Object.assign({}, p, {place: new THREE.Matrix4().fromArray(a.m).multiply(new THREE.Matrix4().fromArray(p.place)).toArray()})); }
-  for (const p of parts){ const m = await buildPlaced(p, new THREE.Matrix4().fromArray(p.place), ctx); if (m) root.add(m); }
+  { const lb = opts.snap ? null : loadBar(host); let n = 0;
+    for (const p of parts){ const m = await buildPlaced(p, new THREE.Matrix4().fromArray(p.place), ctx); if (m) root.add(m); lb?.set(++n, parts.length); }
+    lb?.done(); }
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(root), center = box.getCenter(new THREE.Vector3()), R = Math.max(0.05, box.getSize(new THREE.Vector3()).length() / 2);
   const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = !opts.snap; controls.screenSpacePanning = true; undo(() => controls.dispose());
@@ -900,7 +939,9 @@ async function fpsViewer(host, cls, opts, undo){
   undo(() => { LIVE.delete(scene); window.disownTex2?.(ctx); if (opts.snap) freeTree(scene, undefined, ctx); });
   const gun = new THREE.Group(); root.add(gun);
   const gunParts = [];
-  for (const p of doc.parts){ const m = await buildPlaced(p, new THREE.Matrix4().fromArray(p.place), ctx); if (m){ gun.add(m); m.userData.mesh = p.mesh; gunParts.push(m); } }
+  { const lb = opts.snap ? null : loadBar(host); let n = 0;
+    for (const p of doc.parts){ const m = await buildPlaced(p, new THREE.Matrix4().fromArray(p.place), ctx); if (m){ gun.add(m); m.userData.mesh = p.mesh; gunParts.push(m); } lb?.set(++n, doc.parts.length); }
+    lb?.done(); }
   const slots = {};                                          // port -> group with the fitted attachment
   for (const pn of Object.keys(doc.ports || {})){ const g = new THREE.Group(); g.matrixAutoUpdate = false; g.matrix.fromArray(doc.ports[pn].m); root.add(g); slots[pn] = g; }
   /* fold / unfold (fps_anim.py: MaxLift tractor, multi-tool): the game's select animation, built unfolded; each main bone's run of
@@ -987,12 +1028,34 @@ const SHIP = new ModelCache(24);
 export const getShip = id => SHIP.get(id, () => fetchT(url(`item/ship.${id}.json.gz`), 600000).then(r => r.ok ? r.json() : null).then(addMeans));
 /* loading readout (Ether Link 3): a boot-log panel over the view while a model loads: the game files the app
    reads and caches (when the ship isn't in the cache yet), then each mesh, the materials and the shaders. */
+/* (12-27) the loading bar every model shows while it comes in (KinaImma: an overall bar with the % loaded). It appears
+   only when loading takes longer than a moment, so a cached model doesn't flash it. set(done, total) or set(fraction). */
+export function loadBar(host, label = "LOADING"){
+  let el = null, pct = 0, gone = false;
+  const show = setTimeout(() => { if (gone) return; el = document.createElement("div"); el.className = "m3d-lb";
+    el.innerHTML = `<div class="m3d-lb-t"><span>${label}</span><b>0%</b></div><div class="m3d-lb-bar"><i></i></div>`; host.appendChild(el); paint(); }, 250);
+  const paint = () => { if (!el) return; el.querySelector("b").textContent = pct + "%"; el.querySelector("i").style.width = pct + "%"; };
+  return {
+    set(a, b){ const f = b == null ? a : (b > 0 ? a / b : 1); const p = Math.floor(Math.max(0, Math.min(1, f)) * 100); if (p > pct){ pct = p; paint(); } },
+    done(){ if (gone) return; gone = true; clearTimeout(show); if (!el) return; pct = 100; paint(); const e = el; e.classList.add("out"); setTimeout(() => e.remove(), 500); },
+  };
+}
+
+/* one bar over a run of loads that start at different times (Fleet, Party): track(promise) */
+function barTracker(host){
+  let bar = null, n = 0, d = 0;
+  return p => { if (!bar){ bar = loadBar(host); n = d = 0; } n++; const b = bar;
+    return p.finally(() => { if (b !== bar) return; d++; bar.set(d, n); if (d >= n){ bar.done(); bar = null; } }); };
+}
+
 function readout(host, title){
   for (const old of host.querySelectorAll(":scope > .m3d-rd.err")) old.remove();     // a newer model replaces an old failure
   const el = document.createElement("div"); el.className = "m3d-rd";
-  el.innerHTML = `<div class="m3d-rd-h"><b>ETHERLINK OS</b> · ${title} <em>· FROM CACHE</em></div><pre></pre><div class="m3d-rd-bar"><i></i></div>`;
+  const safe = String(title).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");   // a station's or ship's name from the game
+  el.innerHTML = `<div class="m3d-rd-h"><b>ETHERLINK OS</b> · ${safe} <em>· FROM CACHE</em><span class="m3d-rd-pct">0%</span></div><pre></pre><div class="m3d-rd-bar"><i></i></div>`;
   host.appendChild(el);
-  const pre = el.querySelector("pre"), bar = el.querySelector(".m3d-rd-bar i"), t0 = performance.now(), rows = [];
+  const pre = el.querySelector("pre"), bar = el.querySelector(".m3d-rd-bar i"), pctEl = el.querySelector(".m3d-rd-pct"), t0 = performance.now(), rows = [];
+  let shownPct = 0;
   let alive = true, pending = 0, seq = -1;
   const line = s => { if (!alive) return; rows.push(`[${((performance.now() - t0) / 1000).toFixed(3).padStart(8)}] ${s}`); if (rows.length > 60) rows.shift();
     if (!pending++) requestAnimationFrame(() => { pending = 0; pre.textContent = rows.join("\n"); pre.scrollTop = pre.scrollHeight; }); };
@@ -1006,9 +1069,9 @@ function readout(host, title){
   return {
     line, el,
     serverLog(on){ if (on && !server){ server = true; el.querySelector("em").textContent = "· BUILDING FROM GAME FILES"; poll(); } else if (!on) server = false; },
-    progress(f){ bar.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + "%"; },
+    progress(f){ const p = Math.floor(Math.max(0, Math.min(1, f)) * 100); if (p < shownPct) return; shownPct = p; bar.style.width = p + "%"; pctEl.textContent = p + "%"; },
     mini(){ el.classList.add("mini"); },
-    done(){ if (!alive) return; alive = false; server = false; el.classList.add("out"); setTimeout(() => el.remove(), 700); },
+    done(){ if (!alive) return; alive = false; server = false; bar.style.width = "100%"; pctEl.textContent = "100%"; el.classList.add("out"); setTimeout(() => el.remove(), 700); },
     fail(msg){ line(`error  ${msg}`); el.classList.add("err"); alive = false; server = false; },
   };
 }
@@ -1054,12 +1117,12 @@ async function shipViewer(host, id, opts, undo){
   const stubMat = (it, i) => { const m = it.materials?.[i];
     return m && (HIDE_SHADER.has(m.shader) || /^internal_/.test(m.name || "") || m.shader === "UIMesh") ? STUB_HIDE : STUB; };
   const nAll = 1 + (doc.parts?.length || 0);
-  async function build(it){
+  async function build(it, real = false){
     const g = await getMesh(it.mesh); if (!g){ rd?.line(`miss   mesh/${it.mesh}`); return null; }
-    if (rd && !it.userData){ nBuilt++; rd.progress(nBuilt / nAll); rd.line(`mesh   ${it.mesh}  ${(g.attributes.position?.count || 0).toLocaleString()} verts`); }
+    if (rd && !it.userData && !real){ nBuilt++; rd.progress(nBuilt / nAll); rd.line(`mesh   ${it.mesh}  ${(g.attributes.position?.count || 0).toLocaleString()} verts`); }
     g.clearGroups(); it.groups.forEach(([first, count, mat]) => g.addGroup(first, count, mat));   // shared by identical parts (same groups)
     const n = Math.max(...it.groups.map(x => x[2])) + 1, mats = [];
-    for (let i = 0; i < n; i++) mats.push(opts.holoOnly ? stubMat(it, i) : await window.makeMat2(it, i, ctx));
+    for (let i = 0; i < n; i++) mats.push(opts.holoOnly && !real ? stubMat(it, i) : await window.makeMat2(it, i, ctx));
     prepDecals(g, mats);
     const m = new THREE.Mesh(g, mats);
     if (it.place){ m.matrixAutoUpdate = false; m.matrix.fromArray(it.place); }
@@ -1076,11 +1139,99 @@ async function shipViewer(host, id, opts, undo){
   for (const mid of Object.keys(SKN)){ const ms = parts.filter(m => m.userData.mesh === mid); if (!ms.length) continue;
     const g = ms[0].geometry.clone(); for (const m of ms) m.geometry = g; }
   const swapRoot = new THREE.Group(); root.add(swapRoot);
-  const cargoRoot = new THREE.Group(); root.add(cargoRoot); const cargoBoxes = [];
+  const cargoRoot = new THREE.Group(); root.add(cargoRoot); const cargoBoxes = [], cargoGroups = [], cargoRay = new THREE.Raycaster();
+  let cargoLast = [], cargoSel = {id: null, key: null}, cargoFocus = null, crateTpl = null, crateLoad = null, cargoGhost = null;
+  const CU = 1.25, unitBox = new THREE.BoxGeometry(1, 1, 1), unitEdges = new THREE.EdgesGeometry(unitBox); KEEP.add(unitBox).add(unitEdges);
+  /* glowing grid lines (WebGL draws lines 1 px wide): each line is a thin bright bar with wider faint bars around it, added on top */
+  const cargoStyle = {frame: [[.02, 0xf2fcff, .95], [.065, 0x8fe6ff, .12]], floor: [[.011, 0xd8f6ff, .55]]};
+  const glowBar = new THREE.Matrix4(), glowQ = new THREE.Quaternion(), glowX = new THREE.Vector3(1, 0, 0), glowA = new THREE.Vector3(), glowB = new THREE.Vector3(), glowS = new THREE.Vector3();
+  function glowLines(G, pts, layers, onTop, order){
+    const n = pts.length / 6, mats = [];
+    layers.forEach(([w, col, op], li) => {
+      const m = new THREE.InstancedMesh(unitBox, new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: op, depthWrite: false, depthTest: !onTop, blending: li ? THREE.AdditiveBlending : THREE.NormalBlending}), n);
+      for (let i = 0; i < n; i++){ glowA.fromArray(pts, i * 6); glowB.fromArray(pts, i * 6 + 3); const len = glowA.distanceTo(glowB);
+        glowQ.setFromUnitVectors(glowX, glowB.clone().sub(glowA).normalize()); glowS.set(len + w, w, w);
+        glowBar.compose(glowA.clone().add(glowB).multiplyScalar(.5), glowQ, glowS); m.setMatrixAt(i, glowBar); }
+      m.renderOrder = order - li * .1; G.add(m); mats.push([m.material, op]); });
+    return mats;
+  }
+  const pickMat = new THREE.MeshBasicMaterial({visible: false}), dimMat = new THREE.MeshBasicMaterial({color: 0x020608, transparent: true, opacity: .62, depthWrite: false});
+  /* the game's containers, once (real materials and textures, also on a hologram ship) */
+  function loadCrates(){
+    return crateLoad ||= (async () => {
+      const d = await fetchT(url("item/crates.all.json.gz"), 600000).then(r => r.ok ? r.json() : null).catch(() => null);
+      const out = {};
+      if (d?.crates){ if (d.means){ Object.assign(EXTRA_MEANS, d.means); if (means) Object.assign(means, d.means); }
+        for (const [scu, id] of Object.entries(d.crates)){ const it0 = d.items?.[id]; if (!it0) continue;
+          const m = await build(Object.assign({}, it0, it0.mat !== undefined && d.mats ? {materials: d.mats[it0.mat]} : {}), true).catch(e => { console.warn("container model", scu, e); return null; });
+          if (m){ m.geometry.computeBoundingBox(); out[scu] = m; KEEP.add(m.geometry); } } }
+      crateTpl = out; return out; })();
+  }
+  /* the grids: a bright frame, every cell on the floor, faint walls; the containers in them */
+  function drawCargo(){
+    cargoRoot.traverse(o => { if (o.userData.crate) return;   // the containers' shared model
+      if (o.isInstancedMesh) o.dispose();
+      if (o.geometry && o.geometry !== unitBox && o.geometry !== unitEdges) o.geometry.dispose();
+      for (const mt of [].concat(o.material || [])) if (mt && mt !== pickMat && mt !== dimMat) mt.dispose(); });
+    cargoRoot.clear(); cargoBoxes.length = 0; cargoGroups.length = 0;
+    (cargoLast || []).forEach((g, gi) => {
+      const G = new THREE.Group(); G.matrixAutoUpdate = false; G.matrix.fromArray(g.m); cargoRoot.add(G); cargoGroups[gi] = G;
+      const [cx, cy, cz] = g.cells, ox = -cx * CU / 2, oy = -cy * CU / 2;
+      const X = cx * CU / 2, Y = cy * CU / 2, Z = cz * CU, fr = [];
+      for (const [a, b] of [[[-X, -Y], [X, -Y]], [[X, -Y], [X, Y]], [[X, Y], [-X, Y]], [[-X, Y], [-X, -Y]]]) fr.push(a[0], a[1], 0, b[0], b[1], 0, a[0], a[1], Z, b[0], b[1], Z, a[0], a[1], 0, a[0], a[1], Z);
+      G.userData.frame = glowLines(G, fr, cargoStyle.frame, true, 3);
+      /* the ship's lines behind and under the grid dimmed (back faces only, so the containers in front stay clear) */
+      const shade = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({color: 0x01050a, transparent: true, opacity: .55, depthWrite: false, side: THREE.BackSide}));
+      shade.scale.set(cx * CU, cy * CU, cz * CU); shade.position.z = cz * CU / 2; shade.renderOrder = 1; G.add(shade);
+      const pts = []; for (let i = 1; i < cx; i++) pts.push(ox + i * CU, oy, .012, ox + i * CU, oy + cy * CU, .012); for (let j = 1; j < cy; j++) pts.push(ox, oy + j * CU, .012, ox + cx * CU, oy + j * CU, .012);
+      if (pts.length) glowLines(G, pts, cargoStyle.floor, false, 2);
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(cx * CU, cy * CU), new THREE.MeshBasicMaterial({color: 0x5fe3ff, transparent: true, opacity: .05, side: THREE.DoubleSide, depthWrite: false}));
+      floor.position.z = 0.01; G.add(floor);
+      for (const b of g.boxes || []){
+        const col = new THREE.Color(b.color || "#ffb347"), sel = cargoSel.id && b.id === cargoSel.id, dim = (cargoSel.key && b.key !== cargoSel.key) || (cargoFocus && !cargoFocus.has(b.key));
+        const cxp = ox + (b.x + b.w / 2) * CU, cyp = oy + (b.y + b.d / 2) * CU, slot = new THREE.Vector3(b.w * CU, b.d * CU, b.h * CU);
+        const tpl = crateTpl?.[String(b.scu)];
+        if (tpl){
+          const m = new THREE.Mesh(tpl.geometry, tpl.material), bb = tpl.geometry.boundingBox;
+          const longY = (bb.max.y - bb.min.y) >= (bb.max.x - bb.min.x);   // the model's long side
+          m.rotation.z = (b.d >= b.w) === longY ? 0 : Math.PI / 2;
+          m.userData.crate = true; m.position.set(cxp, cyp, b.z * CU); G.add(m);
+          const tint = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: dim ? .08 : .3, depthWrite: false}));   // the contract's colour over the game's texture
+          const sx = bb.max.x - bb.min.x, sy = bb.max.y - bb.min.y, turned = m.rotation.z !== 0;   // over the model, which can be smaller than its slot
+          tint.scale.set((turned ? sy : sx) + .02, (turned ? sx : sy) + .02, bb.max.z - bb.min.z + .02); tint.position.set(cxp, cyp, b.z * CU + (bb.min.z + bb.max.z) / 2); tint.renderOrder = 1; G.add(tint);
+          if (dim){ const o = new THREE.Mesh(unitBox, dimMat); o.scale.copy(slot).multiplyScalar(1.01); o.position.set(cxp, cyp, (b.z + b.h / 2) * CU); o.renderOrder = 4; G.add(o); }
+        } else {
+          const m = new THREE.Mesh(unitBox, new THREE.MeshStandardMaterial({color: col, roughness: .6, metalness: .1, transparent: dim, opacity: dim ? .25 : 1, emissive: col, emissiveIntensity: .18}));
+          m.scale.copy(slot).addScalar(-.06); m.position.set(cxp, cyp, (b.z + b.h / 2) * CU); G.add(m);
+        }
+        const e = new THREE.LineSegments(unitEdges, new THREE.LineBasicMaterial({color: sel ? 0xffffff : col, transparent: true, opacity: dim ? .25 : sel ? 1 : .9, depthTest: !sel}));
+        e.scale.copy(slot).addScalar(-.02); e.position.set(cxp, cyp, (b.z + b.h / 2) * CU); e.renderOrder = sel ? 6 : 1; G.add(e);
+        const pk = new THREE.Mesh(unitBox, pickMat); pk.scale.copy(slot); pk.position.copy(e.position); pk.userData.cargo = b; G.add(pk); cargoBoxes.push(pk);
+      }
+    });
+    cargoGhostSet(cargoGhost, true);
+    root.updateMatrixWorld(true); dirty = true;
+  }
+  /* the drop preview: green or red box where it would go, and its footprint on the floor */
+  const ghostRoot = new THREE.Group(); root.add(ghostRoot);
+  function cargoGhostSet(g, keep){
+    if (!keep && JSON.stringify(g) === JSON.stringify(cargoGhost)) return;
+    cargoGhost = g || null; ghostRoot.traverse(o => { if (o === ghostRoot) return; o.material?.dispose?.(); if (o.geometry && o.geometry !== unitBox && o.geometry !== unitEdges) o.geometry.dispose(); }); ghostRoot.clear();
+    const G = g && cargoGroups[g.gi], cells = g && cargoLast[g.gi]?.cells; if (!G || !cells){ dirty = true; return; }
+    const hold = new THREE.Group(); hold.matrixAutoUpdate = false; hold.matrix.copy(G.matrix); ghostRoot.add(hold);
+    const ox = -cells[0] * CU / 2, oy = -cells[1] * CU / 2, col = g.ok ? 0x7dff9a : 0xff5a4a;
+    const box = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .32, depthWrite: false, depthTest: false}));
+    box.scale.set(g.w * CU - .04, g.d * CU - .04, g.h * CU - .04); box.position.set(ox + (g.x + g.w / 2) * CU, oy + (g.y + g.d / 2) * CU, (g.z + g.h / 2) * CU); box.renderOrder = 7; hold.add(box);
+    const ed = new THREE.LineSegments(unitEdges, new THREE.LineBasicMaterial({color: col, depthTest: false})); ed.scale.copy(box.scale); ed.position.copy(box.position); ed.renderOrder = 8; hold.add(ed);
+    const x0 = Math.max(0, g.x), y0 = Math.max(0, g.y), x1 = Math.min(cells[0], g.x + g.w), y1 = Math.min(cells[1], g.y + g.d);
+    if (x1 > x0 && y1 > y0){ const f = new THREE.Mesh(new THREE.PlaneGeometry((x1 - x0) * CU, (y1 - y0) * CU), new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .45, depthWrite: false, depthTest: false, side: THREE.DoubleSide}));
+      f.position.set(ox + (x0 + x1) / 2 * CU, oy + (y0 + y1) / 2 * CU, .02); f.renderOrder = 6; hold.add(f); }
+    root.updateMatrixWorld(true); dirty = true;
+  }
   if (opts.onCargo){ const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
     renderer.domElement.addEventListener("pointermove", e => { if (!cargoBoxes.length) return;
       const r = renderer.domElement.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
-      ray.setFromCamera(ndc, camera); const hit = ray.intersectObjects(cargoBoxes.filter(m => m.material.opacity > .5), false)[0];
+      ray.setFromCamera(ndc, camera); const hit = ray.intersectObjects(cargoBoxes, false)[0];
       opts.onCargo(hit ? hit.object.userData.cargo : null, e.clientX - r.left, e.clientY - r.top); });
     renderer.domElement.addEventListener("pointerleave", () => opts.onCargo(null)); }
   root.updateMatrixWorld(true);
@@ -1185,6 +1336,7 @@ async function shipViewer(host, id, opts, undo){
     const pg = new THREE.PolarGridHelper(r, 12, 4, 96, 0x5fe3ff, 0x5fe3ff); pg.material.transparent = true; pg.material.opacity = .12; pg.material.depthWrite = false; grid.add(pg);
     grid.add(ring(r, .35), ring(r * 1.08, .12)); grid.position.set(center.x, box.min.y - R * .08, center.z); }
   const origMats = new Map();
+  let holoK = 1;   // hologram strength: Cargo Planner dims the ship so the grids stand out
   function holo(mode, color){
     if (opts.holoOnly && mode === "solid") mode = "holo";   // built without its real materials: always the hologram
     holoMode = mode; holoU.uColor.value.set(color); edgeMat.color.set(color);
@@ -1199,10 +1351,10 @@ async function shipViewer(host, id, opts, undo){
     if (mode !== "solid") buildEdges();
     occluder(mode === "holo");
     holoRoot.visible = mode !== "solid"; grid.visible = mode !== "solid";
-    holoU.uBase.value = mode === "xray" ? .015 : .3; holoU.uRim.value = mode === "xray" ? .35 : 1.0; holoU.uScan.value = mode === "xray" ? .25 : .7;   // external: one skin layer (occluded), so a denser fill
+    holoU.uBase.value = (mode === "xray" ? .015 : .3) * holoK; holoU.uRim.value = (mode === "xray" ? .35 : 1.0) * holoK; holoU.uScan.value = (mode === "xray" ? .25 : .7) * holoK;   // external: one skin layer (occluded), so a denser fill
     const bl = mode === "holo" ? THREE.NormalBlending : THREE.AdditiveBlending; if (holoMat.blending !== bl){ holoMat.blending = bl; holoMat.needsUpdate = true; }
     if (partSolid !== (mode === "holo")){ partSolid = mode === "holo"; for (const m of partMats.values()) m.dispose(); partMats.clear(); if (partMesh && partCols) setParts(partCols, partPick); }
-    edgeMat.opacity = mode === "xray" ? .2 : .3;
+    edgeMat.opacity = (mode === "xray" ? .2 : .3) * holoK;
     for (const k of marks) k.dot.material.opacity = mode === "xray" ? 1 : .9;
     dirty = true;
   }
@@ -1939,7 +2091,10 @@ async function shipViewer(host, id, opts, undo){
   (function loop(t = 0){ if (!alive) return; requestAnimationFrame(loop); if (paused) return;
     // hologram shimmer and pulsing rings at ~30 fps, ~8 fps while the window is in the background (the game in front)
     const anim = (holoMode !== "solid" || marks.some(k => k.ring)) && frameDue(t, lastT, 33);
-    if (anim){ lastT = t; holoU.uTime.value = t / 1000; dirty = true; }
+    if (anim){ lastT = t; holoU.uTime.value = t / 1000; dirty = true;
+      /* the grid a container is being dragged over breathes, so it's clear which grid it lands in */
+      cargoGroups.forEach((G, gi) => { const on = cargoGhost && cargoGhost.gi === gi, k = .5 + .5 * Math.sin(t / 260);
+        for (const [mt, op] of G?.userData.frame || []) mt.opacity = on ? (op > .5 ? op * (.7 + .3 * k) : op * (1 + 2.2 * k)) : op; }); }
     animStep(t); gearStep(t); openStep(t); if (shieldStep(t)) dirty = true; if (fxStep(t)) dirty = true; if (wreckStep(t)) dirty = true;
     if (controls.update() || dirty){ renderer.render(scene, camera); placePins(); placeMarks(t / 1000); dirty = false; } })();
   opts.onBusy?.(false);
@@ -2073,32 +2228,46 @@ async function shipViewer(host, id, opts, undo){
     },
     setHidden(paths){ const P = [...paths]; for (const m of parts) m.visible = !P.some(p => p.endsWith("/") ? m.userData.path.startsWith(p) : m.userData.path === p || m.userData.path.startsWith(p + "/")); dirty = true; },
     setPins(on, systems){ showPins = on; sysPins = !!systems; dirty = true; },
-    /* Cargo planner: the ship's cargo grids and the boxes packed in them.
-       grids: [{m (grid attach matrix, game space, column-major), cells: [x, y, z] SCU, boxes: [{x, y, z, w, d, h, color, key, label}]}]
-       A grid's node sits at the middle of its floor; cell (0,0,0) is its port-aft-bottom corner, 1 SCU = 1.25 m. */
-    setCargo(grids){
-      disposeTree(cargoRoot); cargoRoot.clear(); cargoBoxes.length = 0;
-      const U = 1.25, unit = new THREE.BoxGeometry(1, 1, 1), edges = new THREE.EdgesGeometry(unit);
-      for (const g of grids || []){
-        const G = new THREE.Group(); G.matrixAutoUpdate = false; G.matrix.fromArray(g.m); cargoRoot.add(G);
-        const [cx, cy, cz] = g.cells, ox = -cx * U / 2, oy = -cy * U / 2;
-        const frame = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({color: 0x9fe8ff, transparent: true, opacity: .55, depthTest: false}));
-        frame.scale.set(cx * U, cy * U, cz * U); frame.position.set(0, 0, cz * U / 2); frame.renderOrder = 3; G.add(frame);
-        const floor = new THREE.Mesh(new THREE.PlaneGeometry(cx * U, cy * U), new THREE.MeshBasicMaterial({color: 0x9fe8ff, transparent: true, opacity: .08, side: THREE.DoubleSide, depthWrite: false}));
-        floor.position.z = 0.01; G.add(floor);
-        for (const b of g.boxes || []){
-          const col = new THREE.Color(b.color || "#ffb347");
-          const m = new THREE.Mesh(unit, new THREE.MeshStandardMaterial({color: col, roughness: .6, metalness: .1, transparent: true, opacity: .95, emissive: col, emissiveIntensity: .18}));
-          const gap = 0.06;
-          m.scale.set(b.w * U - gap, b.d * U - gap, b.h * U - gap);
-          m.position.set(ox + (b.x + b.w / 2) * U, oy + (b.y + b.d / 2) * U, (b.z + b.h / 2) * U);
-          m.userData.cargo = b; G.add(m); cargoBoxes.push(m);
-          const e = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({color: 0x000000, transparent: true, opacity: .55}));
-          e.scale.copy(m.scale); e.position.copy(m.position); m.userData.edge = e; G.add(e);
-        }
-      }
-      root.updateMatrixWorld(true); dirty = true;
-    },
+    /* Cargo planner: the ship's cargo grids and the containers in them.
+       grids: [{m (grid attach matrix, game space, column-major), cells: [x, y, z] SCU, boxes: [{x, y, z, w, d, h, scu, color, key, id, label}]}]
+       A grid's node sits at the middle of its floor; cell (0,0,0) is its port-aft-bottom corner, 1 SCU = 1.25 m.
+       Containers are the game's own (item/crates.all.json.gz, crates.go) at their own size, centred in their slot, long
+       side along the slot's long side, with a coloured outline per contract; a plain box until the models arrive. */
+    setCargo(grids){ cargoLast = grids || []; drawCargo(); if (!crateTpl) loadCrates().then(() => { if (alive) drawCargo(); }); },
+    /* the selected container (white outline) and the contract it belongs to (others dim) */
+    setCargoSel(id, key){ cargoSel = {id: id || null, key: key || null}; drawCargo(); },
+    /* where a container would go: {gi, x, y, z, w, d, h, ok} or null */
+    setCargoGhost(g){ cargoGhostSet(g); },
+    /* the container under the pointer: its id, or null */
+    cargoAt(cx, cy){ const r = renderer.domElement.getBoundingClientRect(); if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return null;
+      cargoRay.setFromCamera(new THREE.Vector2((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1), camera);
+      const h = cargoRay.intersectObjects(cargoBoxes, false)[0]; return h ? h.object.userData.cargo.id : null; },
+    /* the grid floor under the pointer, in cells: {gi, fx, fy}; the nearest grid the ray meets inside (half a cell of slack) */
+    cargoFloor(cx, cy){ const r = renderer.domElement.getBoundingClientRect(); if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return null;
+      cargoRay.setFromCamera(new THREE.Vector2((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1), camera);
+      let best = null;
+      (cargoLast || []).forEach((g, gi) => { const G = cargoGroups[gi]; if (!G) return;
+        const inv = new THREE.Matrix4().copy(G.matrixWorld).invert(), o = cargoRay.ray.origin.clone().applyMatrix4(inv), dir = cargoRay.ray.origin.clone().add(cargoRay.ray.direction).applyMatrix4(inv).sub(o);
+        if (Math.abs(dir.z) < 1e-6) return;
+        const [cxn, cyn, czn] = g.cells, at = k => { const t = (k * CU - o.z) / dir.z; if (t < 0) return null; const p = o.clone().addScaledVector(dir, t);
+          return {fx: (p.x + cxn * CU / 2) / CU, fy: (p.y + cyn * CU / 2) / CU, p}; };
+        const inside = h => h && h.fx >= 0 && h.fy >= 0 && h.fx < cxn && h.fy < cyn;
+        /* the surface under the pointer: the top of a stack, or the floor; else where it points through the grid from above */
+        const top = (fx, fy) => { let t = 0; for (const b of g.boxes || []){ if (fx >= b.x && fx < b.x + b.w && fy >= b.y && fy < b.y + b.d) t = Math.max(t, b.z + b.h); } return t; };
+        let hit = null;
+        for (let k = czn; k >= 0 && !hit; k--){ const h = at(k); if (inside(h) && top(Math.floor(h.fx), Math.floor(h.fy)) === k) hit = h; }
+        if (!hit){ const h = at(czn); if (inside(h)) hit = h; }
+        if (!hit){ const h = at(0); if (h && h.fx > -.5 && h.fy > -.5 && h.fx < cxn + .5 && h.fy < cyn + .5) hit = h; }
+        if (!hit) return;
+        const dist = hit.p.applyMatrix4(G.matrixWorld).distanceTo(cargoRay.ray.origin); if (!best || dist < best.dist) best = {gi, fx: hit.fx, fy: hit.fy, dist}; });
+      return best; },
+    /* turn the orbit controls off while a container is dragged */
+    orbit(on){ controls.enabled = !!on; },
+    /* close in on the cargo grids, from the angle the camera has now */
+    frameCargo(){ const b = new THREE.Box3(); for (const G of cargoGroups) if (G) b.expandByObject(G); if (b.isEmpty()) return false;
+      const c = b.getCenter(new THREE.Vector3()), r = Math.max(2, b.getSize(new THREE.Vector3()).length() / 2), dir = camera.position.clone().sub(controls.target).normalize();
+      const d = r / Math.sin(THREE.MathUtils.degToRad(camera.fov) / 2) * Math.max(1, 1.1 / camera.aspect) * 1.05;
+      controls.target.copy(c); camera.position.copy(c).addScaledVector(dir, d); camera.lookAt(c); camera.updateMatrixWorld(true); controls.update?.(); dirty = true; return true; },
     /* see-through hull so the cargo shows; keys: only these boxes stay solid (null = all) */
     setGhost(on){
       const all = [hull, ...parts].filter(Boolean);
@@ -2109,16 +2278,11 @@ async function shipViewer(host, id, opts, undo){
         mt.needsUpdate = true; }
       dirty = true;
     },
-    focusCargo(keys){
-      const on = keys && keys.length ? new Set(keys) : null;
-      for (const m of cargoBoxes){ const lit = !on || on.has(m.userData.cargo.key);
-        m.material.opacity = lit ? .95 : .12; m.material.depthWrite = lit; m.userData.edge.material.opacity = lit ? .55 : .08; }
-      dirty = true;
-    },
+    focusCargo(keys){ cargoFocus = keys && keys.length ? new Set(keys) : null; drawCargo(); },
     highlight(name){ for (const p of pins) p.el.classList.toggle("on", p.h.name === name); for (const k of marks) k.el.classList.toggle("on", k.m.key === name); dirty = true; },
     /* Ship Intel: "solid" (normal), "holo" (hologram skin + wire edges), "xray" (faint ghost + edges, markers stand out).
        color: hex for the hologram tint. */
-    setHolo(mode, color = 0x5fe3ff){ holo(mode, color); baseCol.set(color); },
+    setHolo(mode, color = 0x5fe3ff, k = 1){ holoK = k; holo(mode, color); baseCol.set(color); },
     /* kept but not shown (Interlink keeps its ship while you're elsewhere): no drawing until resumed */
     setPaused(p){ paused = !!p; if (!p){ dirty = true; resize(); } },
     /* the Deck: shields(faces 0..1 or null, colour) draws / updates the shield wall; a face that dropped since the last call
@@ -2206,8 +2370,175 @@ function drawnGeo(it){
     s.setIndex(keep); s.computeBoundingSphere(); return keepGeo(s);       // shared like the mesh it draws
   }));
 }
+/* Station replicas for the Star Map (3.1, KinaImma 12-27): item/station.<base>.json.gz (station.go: the station's outside
+   from its object containers, pieces at the game's lighter detail levels) drawn with the game's materials and the armor
+   viewer's studio light and shadows, standing on a hologram projector. The same piece placed many times (a rest stop
+   places 600 kinds 8,400 times) is one instanced draw. Renders only when something changes. */
+/* (12-27) read a system's station holograms ahead (one at a time, so the page stays free): the card and the map then
+   show them at once */
+let preQ = Promise.resolve(); const PRE = new Set();
+export function preloadStationHolos(bases){
+  for (const b of bases){ if (PRE.has(b)) continue; PRE.add(b); preQ = preQ.then(() => stationHoloGeo(b)).catch(() => {}); }
+  return preQ;
+}
+/* (12-27) a station's light hologram mesh for the Star Map: {geo, bb} (stationlo.go) */
+export async function stationHoloGeo(base){
+  const d = await getItem(`stationlo.${base}`).catch(() => null);
+  if (!d?.mesh) return null;
+  const geo = await getMesh(d.mesh); if (!geo) return null;
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  return {geo, bb: d.bb};
+}
+export function createStationViewer(host, base, opts = {}){ return guarded(undo => stationViewer(host, base, opts, undo)); }
+async function stationViewer(host, base, opts, undo){
+  const rd = opts.readout === false ? null : readout(host, `LOADING ${String(opts.title || base).toUpperCase()}`);
+  rd?.mini();
+  /* (12-27) opts.lo: the light hologram (one welded mesh, no textures: stationlo.go); without it the full textured model */
+  const lo = !!opts.lo, docN = lo ? `item/stationlo.${base}.json.gz` : `item/station.${base}.json.gz`;
+  if (!lo){ await loadMatLib(); await loadMeans(); }
+  rd?.line(`fetch  ${docN}`);
+  const slow = setTimeout(() => { rd?.line("build  not cached: reading the game files"); rd?.serverLog(true); }, 350);
+  const d = lo ? await getItem(`stationlo.${base}`).catch(() => null) : await fetchT(url(docN), 600000).then(r => r.ok ? r.json() : null).catch(() => null);
+  clearTimeout(slow); rd?.serverLog(false);
+  if (lo ? !d?.mesh : !d?.interior?.length){ rd?.fail("no model for this station"); throw new Error("No model for this station"); }
+  if (d.means){ Object.assign(EXTRA_MEANS, d.means); if (means) Object.assign(means, d.means); }
+  const pref = App.settings?.app?.gpu === "low" ? "low-power" : "high-performance";
+  const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, powerPreference: pref, logarithmicDepthBuffer: true});
+  undo(() => { closeRenderer(renderer); rd?.fail("could not build this model"); });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  host.appendChild(renderer.domElement); renderer.domElement.className = "m3d-canvas";
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.9; renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = !lo; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+  const scene = new THREE.Scene(); LIVE.add(scene);
+  scene.environment = studioEnv(renderer); scene.environmentIntensity = 0.35;
+  /* the ship viewer's light (a station's pale hull washes out under the armor rig), with the armor rig's soft shadows,
+     sized to a station fitted into 2 units */
+  const key = new THREE.DirectionalLight(0xfff1dc, 1.7); key.position.set(-2.0, 3.2, -3.0);
+  key.castShadow = true; key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, {left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: .1, far: 12});
+  key.shadow.bias = -0.0004; key.shadow.normalBias = 0.004; key.shadow.radius = 3;
+  const rim = new THREE.DirectionalLight(0x9fc4ff, 1.4); rim.position.set(1.8, 1.2, 3.2);
+  const fill = new THREE.DirectionalLight(0xa8b4c8, 0.8); fill.position.set(1.0, -3.0, 1.0);
+  scene.add(key, rim, fill, new THREE.HemisphereLight(0x9aa6b8, 0x1a1c20, .5));
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 60);
+  const fit = new THREE.Group(); scene.add(fit);                 // scales the station into 2 units
+  const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; fit.add(root);   // game Z-up -> three Y-up
+  const controls = new OrbitControls(camera, renderer.domElement); undo(() => controls.dispose());
+  controls.enableDamping = true; controls.dampingFactor = 0.08; controls.screenSpacePanning = true; controls.minDistance = .06; controls.maxDistance = 9;
+  const ctx = {THREE, B: "", MODE: "final", means, renderer, vehicle: true};
+  undo(() => { LIVE.delete(scene); window.disownTex2?.(ctx); });
+  /* fit: the station's box (from the document) to 2 units, its middle over the projector */
+  const bb = d.bb && d.bb.length === 6 && isFinite(d.bb[0]) ? d.bb : null;
+  const size = bb ? Math.max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]) || 1 : 1000, k = 2 / size;
+  if (bb){ const c = [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2]; root.position.set(-c[0] * k, -c[2] * k, c[1] * k); }
+  fit.scale.setScalar(k); root.position.multiplyScalar(1 / k);
+  const hz = bb ? (bb[5] - bb[2]) * k / 2 : 1;                 // half height after fitting
+  fit.position.y = hz + .08;
+  /* the projector: a dark disc, rings, a soft cone of light up into the model */
+  const tint = new THREE.Color(opts.tint ?? 0x5fe3ff), proj = new THREE.Group(); scene.add(proj);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(1.45, 96), new THREE.MeshStandardMaterial({color: 0x05080b, roughness: .85, metalness: .2, envMapIntensity: .2}));
+  disc.rotation.x = -Math.PI / 2; disc.receiveShadow = true; proj.add(disc);
+  for (const [r0, r1, op] of [[1.38, 1.45, .9], [1.2, 1.215, .45], [.6, .61, .3]]){
+    const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 128), new THREE.MeshBasicMaterial({color: tint, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false}));
+    m.rotation.x = -Math.PI / 2; m.position.y = .002; proj.add(m); }
+  { const cone = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.42, hz * 2 + .2, 64, 1, true),
+      new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: {c: {value: tint}},
+        vertexShader: "varying float vy; void main(){ vy = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader: "uniform vec3 c; varying float vy; void main(){ gl_FragColor = vec4(c, pow(1.0 - vy, 2.2) * 0.16); }"}));
+    cone.position.y = hz + .1; proj.add(cone); }
+  /* pieces: each kind built once (geometry, game materials), drawn instanced at all its places */
+  const byItem = new Map();
+  for (const p of d.interior || []){ let L = byItem.get(p.item); if (!L) byItem.set(p.item, L = []); L.push(p.place); }
+  const kinds = [...byItem.keys()], nAll = kinds.length;
+  if (!lo) rd?.line(`doc    ${d.interior.length.toLocaleString()} pieces · ${nAll.toLocaleString()} kinds`);
+  let alive = true, dirty = true, shadowDirty = true, nDone = 0;
+  undo(() => { alive = false; });
+  const M4 = new THREE.Matrix4();
+  async function kind(id){
+    const it0 = d.items[id]; if (!it0) return null;
+    const it = Object.assign({}, it0, it0.mat !== undefined && d.mats ? {materials: d.mats[it0.mat]} : {});
+    const g = await getMesh(it.mesh); if (!g) return null;
+    g.clearGroups(); it.groups.forEach(([first, count, mat]) => g.addGroup(first, count, mat));
+    const n = Math.max(...it.groups.map(x => x[2])) + 1, mats = [];
+    for (let i = 0; i < n; i++) mats.push(await window.makeMat2(it, i, ctx));
+    prepDecals(g, mats);
+    const L = byItem.get(id), m = new THREE.InstancedMesh(g, mats, L.length);
+    L.forEach((pl, i) => { M4.fromArray(pl); m.setMatrixAt(i, M4); });
+    m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere?.();
+    const see = mats.some(x => x && x.visible !== false && !x.transparent);
+    m.castShadow = see; m.receiveShadow = true; m.frustumCulled = false;
+    return m;
+  }
+  const par = renderer.extensions.has("KHR_parallel_shader_compile"), breathe = () => new Promise(r => setTimeout(r, 0));
+  const build = (async () => {
+    if (lo){   // the hologram: a faint fresnel skin and its edges, in the projector's colour
+      rd?.progress(.15); const g = await getMesh(d.mesh); if (!g || !alive){ rd?.fail("no model for this station"); return; }
+      rd?.progress(.85);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      const skin = new THREE.Mesh(g, new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: {c: {value: tint}},
+        vertexShader: "varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = -mv.xyz; vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * mv; }",
+        fragmentShader: "uniform vec3 c; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2); gl_FragColor = vec4(c * (0.5 + 0.8 * f), 0.025 + 0.3 * f); }"}));
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 40), new THREE.LineBasicMaterial({color: tint, transparent: true, opacity: .14, depthWrite: false, blending: THREE.AdditiveBlending}));
+      skin.frustumCulled = edges.frustumCulled = false; root.add(skin, edges);
+      undo(() => edges.geometry.dispose());
+      dirty = true; rd?.line(`holo   ${(+d.tris || 0).toLocaleString()} triangles`); rd?.done(); opts.onReady?.(); return;
+    }
+    for (let i = 0; i < kinds.length && alive; i += 24){
+      const batch = new THREE.Group();
+      for (const m of await Promise.all(kinds.slice(i, i + 24).map(id => kind(id).catch(e => { if (!kind.err){ kind.err = 1; console.warn("station piece", id, e); } return null; })))) if (m) batch.add(m);
+      if (!alive) break;
+      if (par && batch.children.length) try { await renderer.compileAsync(batch, camera, scene); } catch(e){}
+      while (batch.children.length) root.add(batch.children[0]);
+      nDone = Math.min(nAll, i + 24); dirty = shadowDirty = true;
+      rd?.progress(nDone / nAll); if (i % 120 === 0) rd?.line(`pieces ${nDone.toLocaleString()} / ${nAll.toLocaleString()}`);
+      opts.onProgress?.(nDone, nAll); await breathe(); }
+    if (alive){ rd?.line("ready"); rd?.done(); spotsDraw(); opts.onReady?.(); }
+  })();
+  /* (12-27) the map inside the full model: hangars, shops, the clinic, habs… as lit dots seen through the hull, with a
+     legend; spots far outside the station (interiors the game streams in elsewhere) are left out */
+  const SPOT = {hangar: ["Hangars", 0x5fe3ff], shop: ["Shops", 0xffc04a], clinic: ["Clinic", 0xff6b7a], habs: ["Habs", 0xb48cff], lobby: ["Lobby", 0x7dff9a], refinery: ["Refinery", 0xff9a3d], cargo: ["Cargo", 0xd9e6f0]};
+  let legend = null, dots = null;
+  function spotsDraw(){
+    const L = (d.spots || []).filter(p => SPOT[p.kind] && (!bb || (p.pos[0] > bb[0] - 50 && p.pos[0] < bb[3] + 50 && p.pos[1] > bb[1] - 50 && p.pos[1] < bb[4] + 50 && p.pos[2] > bb[2] - 50 && p.pos[2] < bb[5] + 50)));
+    if (!L.length || opts.spots === false) return;
+    const dot = hex => { const c = document.createElement("canvas"); c.width = c.height = 32; const x = c.getContext("2d"), col = "#" + new THREE.Color(hex).getHexString();
+      const g = x.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, "#fff"); g.addColorStop(.25, col); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+    const count = {};
+    // (12-31) inside the station's own frame, so they sit where the pieces are (KinaImma: shops out in space); the dots
+    // keep their screen size by undoing the frame's scale
+    dots = new THREE.Group(); root.add(dots); scene.updateMatrixWorld(true);
+    const ws = new THREE.Vector3(); root.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), ws); const inv = 1 / (ws.x || 1);
+    for (const [k, [, hex]] of Object.entries(SPOT)){ const P = L.filter(p => p.kind === k); if (!P.length) continue; count[k] = P.length;
+      const mat = new THREE.SpriteMaterial({map: dot(hex), depthTest: false, depthWrite: false, transparent: true, sizeAttenuation: false});
+      for (const p of P){ const s = new THREE.Sprite(mat); s.scale.setScalar(.02 * inv); s.position.set(p.pos[0], p.pos[1], p.pos[2]); s.renderOrder = 10; dots.add(s); } }
+    legend = document.createElement("div"); legend.className = "st-legend";
+    legend.innerHTML = Object.entries(count).map(([k, n]) => `<span><i style="background:#${new THREE.Color(SPOT[k][1]).getHexString()}"></i>${SPOT[k][0]} ${n}</span>`).join("");
+    host.appendChild(legend); undo(() => legend?.remove()); dirty = true;
+  }
+  /* from the front-left, a little above, the whole station in view */
+  const home = () => { const dist = 1.18 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.max(1, 1.25 / camera.aspect);
+    controls.target.set(0, hz + .08, 0); camera.position.set(-Math.sin(.7) * dist * .86, hz + .08 + dist * .5, -Math.cos(.7) * dist * .86); controls.update(); dirty = true; };
+  const resize = () => { const w = host.clientWidth || 320, h = host.clientHeight || 240; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty = true; };
+  const ro = new ResizeObserver(resize); ro.observe(host); undo(() => ro.disconnect()); resize(); home();
+  controls.addEventListener("change", () => { dirty = true; });
+  let spin = !!opts.spin, lastT = 0;
+  (function loop(t){
+    if (!alive) return; requestAnimationFrame(loop);
+    if (spin && frameDue(t, lastT, 40)){ lastT = t; fit.rotation.y += .0035; dirty = shadowDirty = true; }
+    if (controls.update() || dirty){ if (shadowDirty){ renderer.shadowMap.needsUpdate = true; shadowDirty = false; } renderer.render(scene, camera); dirty = false; } })(0);
+  return {
+    get ready(){ return nDone >= nAll; }, loaded: build,
+    home, setSpin(on){ spin = !!on; dirty = true; }, resize,
+    _cam(az, el, dist, tx = 0, ty = 0, tz = 0){ controls.target.set(tx, hz + .08 + ty, tz); camera.position.set(controls.target.x + Math.sin(az) * Math.cos(el) * dist, controls.target.y + Math.sin(el) * dist, controls.target.z + Math.cos(az) * Math.cos(el) * dist); controls.update(); dirty = true; },
+    _debug(){ const b = new THREE.Box3().setFromObject(fit); return {kinds: root.children.length, of: nAll, box: [b.min.toArray(), b.max.toArray()].map(v => v.map(x => +x.toFixed(3)))}; },
+    dispose(){ if (!alive) return; alive = false; ro.disconnect(); legend?.remove(); controls.dispose(); LIVE.delete(scene); window.disownTex2?.(ctx);
+      root.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); closeRenderer(renderer); },
+  };
+}
+
 export function createFleetViewer(host, opts = {}){ return guarded(undo => fleetViewer(host, opts, undo)); }
 async function fleetViewer(host, opts, undo){
+  const track = barTracker(host);
   const pref = App.settings?.app?.gpu === "low" ? "low-power" : "high-performance";
   const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, powerPreference: pref}); undo(() => closeRenderer(renderer));
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.domElement.className = "m3d-canvas"; host.appendChild(renderer.domElement);
@@ -2300,7 +2631,7 @@ async function fleetViewer(host, opts, undo){
         ring.rotation.x = -Math.PI / 2; ring.position.y = .02; group.add(ring); s.ring = ring;
         const beam = new THREE.Mesh(new THREE.CylinderGeometry(.02, .02, 1, 6, 1, true), new THREE.MeshBasicMaterial({color: HOLO_COL[d.state] || HOLO_COL.ok, transparent: true, opacity: .35, depthWrite: false}));
         group.add(beam); s.beam = beam;
-        (d.ship ? shipGroup(d.ship, mat) : Promise.resolve(null)).then(m => {
+        track(d.ship ? shipGroup(d.ship, mat) : Promise.resolve(null)).then(m => {
           if (!slots.has(d.key) || slots.get(d.key) !== s || !alive) return;
           s.model = m || figure(mat); s.group.add(s.model); s.fly = !!m; placeModel(s); layout(); });
       }
@@ -2628,6 +2959,7 @@ function holoPlanet(R){
 }
 export function createBattleViewer(host, opts = {}){ return guarded(undo => battleViewer(host, opts, undo)); }
 async function battleViewer(host, opts, undo){
+  const track = barTracker(host);
   const pref = App.settings?.app?.gpu === "low" ? "low-power" : "high-performance";
   const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, powerPreference: pref}); undo(() => closeRenderer(renderer));
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.domElement.className = "m3d-canvas"; host.appendChild(renderer.domElement);
@@ -2706,7 +3038,7 @@ async function battleViewer(host, opts, undo){
     const s = {key: d.key, ship: d.ship || "", foot: !d.ship, group, base, mat, el, model: null, pos: new THREE.Vector3(), target: new THREE.Vector3(), r: .8, warp: null, d};
     slots.set(d.key, s);
     s.kitKey = JSON.stringify(d.kit || null);
-    (d.ship ? holoShipGroup(d.ship, mat) : holoKitGroup(d.kit, mat).then(m => m || holoBodyGroup(mat))).then(m => {
+    track(d.ship ? holoShipGroup(d.ship, mat) : holoKitGroup(d.kit, mat).then(m => m || holoBodyGroup(mat))).then(m => {
       if (slots.get(d.key) !== s || !alive) return;
       if (!m){ m = new THREE.Group(); const b = new THREE.Mesh(new THREE.ConeGeometry(.35, .9, 4), mat); b.rotation.x = Math.PI / 2; m.add(b); m.userData.r = .5; m.userData.h = .4; }
       s.model = m; s.r = Math.max(.6, m.userData.r || .8); s.group.add(m); base.g.scale.setScalar(s.r * .82);

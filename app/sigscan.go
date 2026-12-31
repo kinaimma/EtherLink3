@@ -14,7 +14,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,6 +54,8 @@ type sigScan struct {
 	on       bool
 	stop     chan struct{}
 	bases    []int
+	users    map[string]time.Time // who wants the reader ("mining", "hud"): until when, zero = until they say stop
+	ubases   map[string][]int     // each one's signature table; the reader uses them all
 	maxN     int
 	status   string
 	area     string
@@ -62,10 +68,11 @@ type sigScan struct {
 	pendAt   time.Time
 	looks    int
 	lastHash [2][20]byte
+	capAt    time.Time
+	capErr   string
 	stripRes [2]sigResult
 	frames   [2]*rgbImg
 	game     scrRect
-	capture  chan chan captureReply
 }
 
 type captureReply struct {
@@ -74,7 +81,7 @@ type captureReply struct {
 }
 
 func newSigScan(saveDir string) *sigScan {
-	return &sigScan{saveDir: saveDir, status: "off", maxN: 15, capture: make(chan chan captureReply, 1)}
+	return &sigScan{saveDir: saveDir, status: "off", maxN: 15, users: map[string]time.Time{}, ubases: map[string][]int{}}
 }
 
 type sigScanState struct {
@@ -88,6 +95,8 @@ type sigScanState struct {
 	How     string `json:"how,omitempty"`
 	Unsure  []int  `json:"unsure,omitempty"`
 	Looks   int    `json:"looks"`
+	CapAt   int64  `json:"capAt,omitempty"`  // the last "Save what it sees"
+	CapErr  string `json:"capErr,omitempty"` // and why it failed
 }
 
 func (s *sigScan) state() sigScanState {
@@ -96,6 +105,9 @@ func (s *sigScan) state() sigScanState {
 	st := sigScanState{On: s.on, Support: captureSupported(), Status: s.status, Area: s.area, Seq: s.seq, Looks: s.looks}
 	if s.value > 0 {
 		st.Value, st.ValueAt = s.value, s.valueAt.UnixMilli()
+	}
+	if !s.capAt.IsZero() {
+		st.CapAt, st.CapErr = s.capAt.UnixMilli(), s.capErr
 	}
 	if time.Since(s.lastAt) < 3*time.Second {
 		st.How, st.Unsure = s.last.How, s.last.Unsure
@@ -107,25 +119,44 @@ func (s *sigScan) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == http.MethodPost {
 		var req struct {
-			On    *bool `json:"on"`
-			Bases []int `json:"bases"`
-			MaxN  int   `json:"maxN"`
+			On    *bool  `json:"on"`
+			Bases []int  `json:"bases"`
+			MaxN  int    `json:"maxN"`
+			Who   string `json:"who"`   // "mining" (the Signature scanner page) or "hud" (the HUD's Signature item)
+			Lease int    `json:"lease"` // seconds: a user that stops asking is let go (the HUD window can close without a word)
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			http.Error(w, "bad request", 400)
 			return
 		}
+		who := req.Who
+		if who != "hud" {
+			who = "mining"
+		}
 		s.mu.Lock()
 		if req.Bases != nil {
-			s.bases = append([]int(nil), req.Bases...)
-			s.lastHash = [2][20]byte{} // the table changed: read every strip again
+			s.ubases[who] = append([]int(nil), req.Bases...)
 		}
 		if req.MaxN > 0 {
 			s.maxN = req.MaxN
 		}
-		s.mu.Unlock()
 		if req.On != nil {
 			if *req.On {
+				until := time.Time{}
+				if req.Lease > 0 {
+					until = time.Now().Add(time.Duration(req.Lease) * time.Second)
+				}
+				s.users[who] = until
+			} else {
+				delete(s.users, who)
+				delete(s.ubases, who)
+			}
+		}
+		s.joinBases()
+		left := len(s.users)
+		s.mu.Unlock()
+		if req.On != nil {
+			if left > 0 {
 				s.start()
 			} else {
 				s.halt()
@@ -139,42 +170,65 @@ func (s *sigScan) handle(w http.ResponseWriter, r *http.Request) {
 // the reader can be tuned on real frames. Only on request.
 func (s *sigScan) handleCapture(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	s.mu.Lock()
-	on := s.on
-	s.mu.Unlock()
-	if !on {
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Turn Auto on first."})
+	if !debugToolsOn() { // a debug tool (debugtools.go): gone from final releases
+		http.NotFound(w, r)
 		return
 	}
-	reply := make(chan captureReply, 1)
-	select {
-	case s.capture <- reply:
-	default:
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "A capture is already being saved."})
+	// (12-27) clicking the button puts Ether Link in front, so the capture waits: ?delay= seconds first (the page counts
+	// down so the player can alt-tab back), then for Star Citizen to be the active window (up to 30 s)
+	delay, _ := strconv.Atoi(r.URL.Query().Get("delay"))
+	rep := s.captureWhenFront(time.Duration(min(max(delay, 0), 30))*time.Second, 30*time.Second)
+	if rep.err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": rep.err.Error()})
 		return
 	}
-	select {
-	case rep := <-reply:
-		if rep.err != nil {
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": rep.err.Error()})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"dir": rep.dir})
-	case <-time.After(10 * time.Second):
-		// take the request back if the reader never picked it up: left in the 1-slot channel it made every later
-		// capture answer "already being saved" (stress test 12-20)
-		select {
-		case got := <-s.capture:
-			if got != reply {
-				select {
-				case s.capture <- got: // someone else's, picked up in between: put it back
-				default:
-				}
+	_ = json.NewEncoder(w).Encode(map[string]string{"dir": rep.dir})
+}
+
+var sigCapturing atomic.Bool
+
+// captureWhenFront saves what the reader looks at once Star Citizen is the active window: after wait, and within
+// patience. It doesn't need Auto on (it's for tuning the reader). The hotkey uses it with no wait.
+func (s *sigScan) captureWhenFront(wait, patience time.Duration) captureReply {
+	if !captureSupported() {
+		return captureReply{err: fmt.Errorf("Saving what it sees works on Windows only.")}
+	}
+	if !sigCapturing.CompareAndSwap(false, true) {
+		return captureReply{err: fmt.Errorf("A capture is already being saved.")}
+	}
+	defer sigCapturing.Store(false)
+	time.Sleep(wait)
+	done := make(chan captureReply, 1)
+	go func() {
+		runtime.LockOSThread() // never unlocked: the thread's DPI setting goes with it when this ends
+		captureThreadInit()
+		end := time.Now().Add(patience)
+		for {
+			_, front, running := gameWindow()
+			if !running {
+				done <- captureReply{err: fmt.Errorf("Star Citizen isn't running.")}
+				return
 			}
-		default:
+			if front {
+				time.Sleep(400 * time.Millisecond) // the game redraws after the switch
+				done <- s.saveCapture()
+				return
+			}
+			if time.Now().After(end) {
+				done <- captureReply{err: fmt.Errorf("Star Citizen never came to the front.")}
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "The game window was not in front."})
+	}()
+	rep := <-done
+	s.mu.Lock() // remembered for the Signature scanner page and the HUD item ("Saved")
+	s.capAt, s.capErr = time.Now(), ""
+	if rep.err != nil {
+		s.capErr = rep.err.Error()
 	}
+	s.mu.Unlock()
+	return rep
 }
 
 func (s *sigScan) start() {
@@ -198,6 +252,39 @@ func (s *sigScan) halt() {
 	close(s.stop)
 }
 
+// joinBases: the reader's table is every user's table together (s.mu held)
+func (s *sigScan) joinBases() {
+	seen := map[int]bool{}
+	var all []int
+	for _, b := range s.ubases {
+		for _, v := range b {
+			if !seen[v] {
+				seen[v] = true
+				all = append(all, v)
+			}
+		}
+	}
+	sort.Ints(all)
+	if fmt.Sprint(all) != fmt.Sprint(s.bases) {
+		s.bases = all
+		s.lastHash = [2][20]byte{} // the table changed: read every strip again
+	}
+}
+
+// letGo drops users whose lease ran out; it reports how many are left
+func (s *sigScan) letGo() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for who, until := range s.users {
+		if !until.IsZero() && time.Now().After(until) {
+			delete(s.users, who)
+			delete(s.ubases, who)
+		}
+	}
+	s.joinBases()
+	return len(s.users)
+}
+
 func (s *sigScan) setStatus(st, area string) {
 	s.mu.Lock()
 	s.status, s.area = st, area
@@ -218,10 +305,11 @@ func (s *sigScan) loop(stop chan struct{}) {
 		select {
 		case <-stop:
 			return
-		case rep := <-s.capture:
-			rep <- s.saveCapture()
-			continue
 		case <-tick.C:
+		}
+		if s.letGo() == 0 { // the last user's lease ran out
+			s.halt()
+			return
 		}
 		if idle > 0 { // game not running / not in front: look again about once a second
 			idle--

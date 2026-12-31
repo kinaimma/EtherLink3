@@ -128,6 +128,7 @@ func main() {
 	}
 	a.afk = newAFK()
 	a.tele = newTelemetry()
+	a.tele.qt = newQTLog(filepath.Join(appDataDir(), "qtjumps.json"))
 	a.ttool = newTeleTools(a.tele, appDataDir())
 	a.glog = newGameLog()
 	a.glog.remember(filepath.Join(appDataDir(), "handle.txt")) // (12-21) the name everywhere: the game's handle, kept for when it isn't running
@@ -407,12 +408,18 @@ func (a *app) routes() http.Handler {
 			http.Error(w, "closing", http.StatusServiceUnavailable)
 			return
 		}
+		// (RC4 check) the address carries the token: only for another copy of Ether Link (no Origin), never a web page
+		if o := r.Header.Get("Origin"); o != "" {
+			writeJSON(w, map[string]string{"app": appID})
+			return
+		}
 		writeJSON(w, map[string]string{"app": appID, "url": a.url()})
 	})
 	mux.HandleFunc("/api/info", a.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"version": appVersion, "dir": a.dir, "savePath": a.savePath, "settingsPath": a.settingsPath,
 			"exportDir": a.exportDir, "cacheDir": a.cacheDir, "platform": platformName(), "edition": editionName(),
+			"debug": debugToolsOn(), // debugtools.go: RC-only tools show on the page
 		})
 	}))
 
@@ -461,7 +468,11 @@ func (a *app) routes() http.Handler {
 			target = a.dir
 		case "gamecache": // Systems › Game folder: the ship cache, every channel and game build (the player can delete them)
 			target = a.game.cache.root
-		case "sigcaps": // Regolith › Signature Scanner › Save what it sees
+		case "sigcaps": // Regolith › Signature Scanner › Save what it sees (a debug tool, debugtools.go)
+			if !debugToolsOn() {
+				http.NotFound(w, r)
+				return
+			}
 			target = filepath.Join(appDataDir(), "signature-captures")
 		}
 		_ = os.MkdirAll(target, 0o755)
@@ -549,6 +560,7 @@ func (a *app) routes() http.Handler {
 	// Feature backends ---------------------------------------------------------
 	// Interlink (both editions): telemetry, Fleet, the game files and their cache, Game.log
 	mux.HandleFunc("/api/telemetry/state", a.auth(a.tele.handleState))
+	mux.HandleFunc("/api/telemetry/jumps", a.auth(func(w http.ResponseWriter, r *http.Request) { a.tele.qt.handle(w, r) })) // quantum jumps flown (qtlog.go)
 	mux.HandleFunc("/api/hud", a.auth(a.handleHud))
 	mux.HandleFunc("/api/fleet", a.auth(a.fleet.handle))
 	mux.HandleFunc("/api/fnav", a.auth(a.fnav.handle))
@@ -603,6 +615,12 @@ func (a *app) routes() http.Handler {
 		}
 		mux.HandleFunc("/api/sigscan", a.auth(a.sig.handle))
 		mux.HandleFunc("/api/sigscan/capture", a.auth(a.sig.handleCapture))
+		sig := a.sig
+		hudSigCap = func() { // debug tool (debugtools.go); the hotkey is pressed in game, so it's in front already
+			if debugToolsOn() {
+				sig.captureWhenFront(0, 2*time.Second)
+			}
+		}
 		mux.HandleFunc("/api/uex", a.auth(a.uex.handle))
 		mux.HandleFunc("/api/uex/history", a.auth(a.uex.handleHistory))
 		mux.HandleFunc("/api/credits-art", a.auth(a.handleCreditsArt))

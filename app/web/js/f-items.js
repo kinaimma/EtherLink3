@@ -87,7 +87,7 @@ function viewShips(){
   const lo = (rows) => rows.length ? rows[0].price : Infinity;
   if (SH.sort === "buy") list = list.slice().sort((a, b) => lo(shipSys(a.buy)) - lo(shipSys(b.buy)));
   if (SH.sort === "rent") list = list.slice().sort((a, b) => lo(shipSys(a.rent)) - lo(shipSys(b.rent)));
-  if (!list.length) return h + UIx.empty("∅", "No ships", `Nothing matches${UI.sys !== "All" ? " in " + esc(UI.sys) : ""}.`);
+  if (!list.length) return h + UIx.empty("∅", "No ships", "");
   return h + `<div class="plist">${list.map(shipRow).join("")}</div><p class="hint mt">Prices and terminals are community reports from UEX. Rental prices are for one day. Ships only sold on the pledge store aren't listed.</p>`;
 }
 const maker = it => typeof it.manufacturer === "object" ? (it.manufacturer?.name || it.manufacturer?.code || "") : (it.manufacturer || "");
@@ -206,7 +206,7 @@ function shopTable(it){
       ${shops.map((s,i) => `<tr class="${i === 0 ? "hl" : ""}"><td class="num price">${fmtNum(s.price_buy)}${i === 0 ? `<i class="best-tag">cheapest</i>` : ""}</td><td>${esc(s.terminal_name || "—")}</td><td>${UIx.sys(sysOf(s))}</td><td>${esc(placeOf(s))}</td><td class="muted">${esc(typeOf(s))}</td><td class="mono" style="font-size:11.5px">${s.date_updated ? `<span class="${ageCls(s.date_updated)}">${esc(timeAgo(s.date_updated))}</span>` : ""}${s.uex_link ? ` <a class="ext-sm" href="${esc(s.uex_link)}">UEX ↗</a>` : ""}</td></tr>`).join("")}
     </tbody></table></div>`;
   } else {
-    h += `<div class="note-box">${shopsOf(it).length ? `Not reported for sale in ${esc(UI.sys)}. Try another system.` : `No shop sells this item as far as the community knows.${it.is_lootable ? " It can be looted (see below)." : " It may be a reward, craft-only, or simply not reported yet."}`}</div>`;
+    h += `<div class="note-box">${shopsOf(it).length ? `Not sold in ${esc(UI.sys)}` : `Not sold in shops${it.is_lootable ? " · lootable" : ""}`}</div>`;
   }
   h += lootHtml(it);
   h += `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">${it.is_craftable ? `<button class="btn sm" data-bp="${esc(it.name)}">⌬ View blueprint</button>` : ""}${it.web_url ? `<a class="btn sm ghost" href="${esc(it.web_url)}">Wiki page ↗</a>` : ""}</div>`;
@@ -232,14 +232,14 @@ function viewSearch(){
   if (I.loading) return h + UIx.loading("Searching shops…");
   if (I.error) return h + `<div class="note-box bad">${esc(I.error)} <button class="btn sm ghost" data-research="1">Retry</button></div>`;
   if (!list.length && ships.length) return h + `<p class="muted">No items match “${esc(UI.q)}”${UI.sold && I.results.length ? " that are sold in shops" : ""}.</p>`;
-  if (!list.length) return h + UIx.empty("∅", "Nothing found", UI.sold && I.results.length ? `${I.results.length} item${I.results.length === 1 ? "" : "s"} matched, but none are sold in shops${UI.sys !== "All" ? " in " + esc(UI.sys) : ""}. Turn off <b>Sold in shops</b> to see them.` : `No items matched “${esc(UI.q)}”.`);
+  if (!list.length) return h + UIx.empty("∅", "Nothing found", UI.sold && I.results.length ? `${I.results.length} item${I.results.length === 1 ? "" : "s"} matched, none sold in shops${UI.sys !== "All" ? " in " + esc(UI.sys) : ""}.` : "");
   h += `<div class="plist">${list.map(itemRow).join("")}</div>`;
   if (I.meta && I.meta.current_page < I.meta.last_page) h += `<div style="text-align:center;margin-top:14px"><button class="btn" data-more="1" ${I.loadingMore ? "disabled" : ""}>${I.loadingMore ? '<span class="spin"></span>' : "Load more"}</button></div>`;
   return h;
 }
 function viewSaved(){
   let h = UIx.head("Item Finder", "Saved items", cfg.saved.length ? `<button class="btn ghost" data-act="refreshSaved">⟳ Refresh</button>` : "");
-  if (!cfg.saved.length) return h + UIx.empty("☆", "No saved items", "Click ☆ on an item in search to keep its shop list one click away.", `<p class="mt"><button class="btn primary" data-nav-go="search">Find items</button></p>`);
+  if (!cfg.saved.length) return h + UIx.empty("☆", "No saved items", "", `<p class="mt"><button class="btn primary" data-nav-go="search">Find items</button></p>`);
   const items = cfg.saved.map(s => I.saved[s.uuid] || {uuid: s.uuid, name: s.name, _pending: true});
   h += `<div class="toolbar"><div class="chips">${sysChips()}</div></div>`;
   h += `<div class="plist">${items.map(it => it._pending ? `<div class="prow"><div class="prow-main" style="cursor:default"><span class="spin"></span><div class="prow-name">${esc(it.name)}</div></div></div>` : it.error ? `<div class="prow"><div class="prow-main" style="cursor:default;grid-template-columns:1fr auto"><div><div class="prow-name">${esc(it.name)}</div><div class="prow-rw" style="color:var(--red)">${esc(it.error)}</div></div><button class="x-btn" data-unsave="${esc(it.uuid)}">✕</button></div></div>` : itemRow(it)).join("")}</div>`;
@@ -292,7 +292,7 @@ function viewMaterial(){
   }
   const exact = BX.names.filter(n => n.toLowerCase() === ql);
   const names = exact.length ? exact : BX.names.filter(n => n.toLowerCase().includes(ql));
-  if (!names.length) return h + UIx.empty("⌬", "No blueprint uses that", `Nothing in ${fmtNum(BX.list.length)} blueprints lists “${esc(q)}” as an ingredient.`);
+  if (!names.length) return h + UIx.empty("⌬", "No blueprint uses that", "");
   for (const n of names.slice(0, 12)){
     const uses = BX.idx.get(n).slice().sort((a, b) => String(a.bp.output_name).localeCompare(String(b.bp.output_name)));
     h += `<div class="panel mt"><div class="panel-title">${esc(n)} <span class="muted" style="font-weight:400;letter-spacing:0;text-transform:none">· used in ${uses.length} blueprint${uses.length === 1 ? "" : "s"}</span> ${Inv.badge(n, {unit: "SCU"})}</div>
@@ -396,7 +396,7 @@ function nearPicker(){
 }
 function viewNearby(){
   let h = UIx.head("Item Finder", "Nearby loot");
-  if (!App.desktop) return h + UIx.empty("◎", "Needs the desktop app", "Nearby loot reads the loot data built into SCEtherLink.exe and your Game.log.");
+  if (!App.desktop) return h + UIx.empty("◎", "Needs the desktop app", "");
   nearList();
   if (nearFollow() && !NL.glTimer) NL.glTimer = setTimeout(nearPoll, 0);
   if (!nearFollow()) setTimeout(nearLoad, 0);
@@ -407,7 +407,7 @@ function viewNearby(){
     if (w.from === "telemetry") where = `<b style="font-size:16px">${esc(w.place || w.body)}</b>${w.place && w.body ? ` <span class="muted">· ${esc(w.body)}</span>` : ""}${w.system ? ` ${UIx.sys(w.system)}` : ""} ${UIx.help("Your location, from the game's telemetry.")}`;
     else if (NL.gl?.error) where = `<span class="muted">Can't read your Game.log: ${esc(NL.gl.error)}</span>`;
     else if (!NL.gl) where = `<span class="muted"><span class="spin"></span> Reading your Game.log…</span>`;
-    else if (!w.body) where = `<span class="muted">No location in your Game.log yet. Start the game (or move somewhere), or pick a place.</span>`;
+    else if (!w.body) where = `<span class="muted">No location</span>`;
     else where = `<b style="font-size:16px">${esc(w.body)}</b>${w.system ? ` ${UIx.sys(w.system)}` : ""}${st.BodyType || st.bodyType ? ` <span class="tag">${esc(st.BodyType || st.bodyType)}</span>` : ""} ${UIx.help("Your location, read from the game's Game.log.")}`;
   } else where = w.body || w.place ? `<b style="font-size:16px">${esc(w.place || w.body)}</b>${w.place && w.body ? ` <span class="muted">· ${esc(w.body)}</span>` : ""}${w.system ? ` ${UIx.sys(w.system)}` : ""}` : `<span class="muted">Pick a place below.</span>`;
   h += `<div class="panel"><div class="panel-title">Where you are ${UIx.help("Shows what can spawn as loot at the sites on this planet or moon, or at the site you're at, from your game files. The chance is per item picked at a spawn spot. More spots at a site means more rolls.")}</div>
@@ -417,7 +417,7 @@ function viewNearby(){
   if (NL.err) return h + `<div class="note-box bad mt">${esc(NL.err)}</div>`;
   if (NL.loading && !d) return h + `<div class="panel mt"><span class="spin"></span> ${NL.building ? "Reading the loot data from your game files (once per game build, about a minute)…" : "Reading the loot data…"}</div>`;
   if (!d) return h;
-  if (!d.sites.length) return h + UIx.empty("◎", "No loot sites here", `The loot data has no sites for ${esc(d.place || d.body || "this place")}. Stations, cities and space often have none; try the planet or moon below you.`);
+  if (!d.sites.length) return h + UIx.empty("◎", "No loot sites here", "");
   const {items, sites, catCount} = nearRows();
   const here = d.sites.filter(s => s.here);
   const kinds = {}; for (const s of d.sites) kinds[s.kind] = (kinds[s.kind] || 0) + 1;
@@ -603,7 +603,7 @@ function viewPlace(){
   const all = [...PL.terms.values()];
   let terms = all.filter(t => PLACE_KEYS.some(k => String(t[k] || "").toLowerCase() === ql));
   if (!terms.length) terms = all.filter(t => PLACE_KEYS.slice(0, 6).some(k => String(t[k] || "").toLowerCase().includes(ql)) || String(t.name || "").toLowerCase().includes(ql));
-  if (!terms.length) return h + UIx.empty("⌂", "No shops there", `No terminal is listed at “${esc(q)}”.`);
+  if (!terms.length) return h + UIx.empty("⌂", "No shops there", "");
   const exactName = PL.places.find(n => n.toLowerCase() === ql) || "";
   h += `<div class="toolbar"><button class="btn sm ghost" data-pq="">← All places</button>${placeSelect(exactName)}</div>`;
   if (exactName && PL.index.find(p => p.name === exactName && (p.kind === "City" || p.kind === "Station"))) h += placeHead(exactName);
@@ -613,7 +613,7 @@ function viewPlace(){
   const shown = rows.filter(r => !f || [r.name, r.cat, r.t?.name].join(" ").toLowerCase().includes(f)).sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.price - b.price);
   const places = [...new Set(terms.map(termPlace))];
   h += `<p class="muted sm">${fmtNum(shown.length)} for sale at ${terms.length} terminal${terms.length === 1 ? "" : "s"} · ${esc(places.slice(0, 4).join(" / "))}${places.length > 4 ? ` and ${places.length - 4} more` : ""} · UEX community prices</p>`;
-  if (!shown.length) return h + UIx.empty("∅", "Nothing listed", "No buy prices are reported for these terminals" + (f ? " that match the filter." : "."));
+  if (!shown.length) return h + UIx.empty("∅", "Nothing listed", "");
   h += `<div class="panel"><div class="tbl-wrap" style="max-height:66vh;overflow:auto"><table class="tbl"><thead><tr><th>Item</th><th>Type</th><th class="num">Price (aUEC)</th><th>Terminal</th><th>Place</th></tr></thead><tbody>
     ${shown.slice(0, 600).map(r => `<tr><td>${r.item ? `<button class="linkish" data-q="${esc(r.name)}" data-qgo="1">${esc(r.name)}</button>` : esc(r.name)} ${Inv.badge(r.name)}</td><td class="muted">${esc(r.cat)}</td><td class="num mono" style="color:var(--acc2)">${fmtNum(r.price)}${r.unit ? ` <small class="muted">${r.unit}</small>` : ""}</td><td>${esc(r.t?.name || "—")}</td><td class="muted">${esc(r.t ? termPlace(r.t) : "")}</td></tr>`).join("")}
     </tbody></table></div>${shown.length > 600 ? `<p class="muted">Showing 600 of ${fmtNum(shown.length)}. Use the filter to narrow it down.</p>` : ""}</div>`;

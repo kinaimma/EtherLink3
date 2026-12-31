@@ -27,7 +27,10 @@ async function poll(bg){
   T.busy = true;
   try { T.state = await App.api("/api/telemetry/state", {timeout: 5000}); T.okAt = Date.now(); T.fails = 0; } catch(e){ pollFailed(); return; } finally { T.busy = false; }
   track(T.state?.frame);
-  if (!bg && Date.now() - T.glAt > 2000){ T.glAt = Date.now(); App.api("/api/gamelog").then(r => { T.gl = r; }).catch(() => {}); }
+  if (!bg && Date.now() - T.glAt > 2000){ T.glAt = Date.now(); const sent = Date.now(); App.api("/api/gamelog").then(r => {
+    // a quick read that came back after this one was asked for is newer: its gear stays (else a draw could flicker back)
+    if (r?.state && T.fq && T.fq.got > sent){ r.state.gear = T.fq.gear; r.state.inj = T.fq.inj || r.state.inj; }
+    T.gl = r; }).catch(() => {}); }
   if (!bg && Date.now() - (T.setupAt || 0) > 10000){ T.setupAt = Date.now(); fetchSetup(); }
   if (!bg && UI.view === "raw" && App.cur?.id === "telemetry" && Date.now() - (T.ttAt || 0) > 900){ T.ttAt = Date.now(); fetchTests(); }
   if (bg || document.hidden) return;
@@ -65,7 +68,16 @@ function deckCtx(){
   computeAlerts(f);
   return {frame: f, state: s, gl: T.gl, alerts: T.alerts || [], cfg};
 }
-function deckTick(){ if (!document.body.classList.contains("dk-on") || document.hidden) return; try { Deck.show(deckCtx()); } catch(e){ console.error(e); } }
+function deckTick(){ if (!document.body.classList.contains("dk-on") || document.hidden) return; footQuick(); try { Deck.show(deckCtx()); } catch(e){ console.error(e); } }
+/* (12-27) the figure on screen: its gear and injuries read four times a second (the full Game.log state every 2 s left a
+   draw or holster up to 2.5 s behind the game) */
+function footQuick(){
+  if (!App.desktop || !Deck.footOn || T.fqBusy || Date.now() - (T.fqAt || 0) < 250 || !T.gl?.state) return;
+  T.fqAt = Date.now(); T.fqBusy = true;
+  App.api("/api/gamelog?part=foot", {timeout: 3000}).then(r => { if (r && "gear" in r && T.gl?.state){ T.fq = {got: Date.now(), gear: r.gear || {}, inj: r.inj};
+      T.gl.state.gear = T.fq.gear; T.gl.state.inj = r.inj || T.gl.state.inj; if (r.diedAt) T.gl.state.diedAt = r.diedAt; } })
+    .catch(() => {}).finally(() => { T.fqBusy = false; });
+}
 /* show the deck for a feature (telemetry, or fleet with its tab): returns the placeholder for App.main */
 function showDeck(owner, tab){
   if (tab) Deck.tab = tab;
@@ -233,7 +245,7 @@ function rawRows(){
   return {n: rows.length, html: rows.map(([k,v]) => `<tr><td class="mono" style="font-size:12px">${esc(k)}</td><td class="mono" style="font-size:12px;color:var(--acc2)">${esc(typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(3)) : String(v))}</td></tr>`).join("")};
 }
 function rawFields(){
-  if (!T.state?.frame) return UIx.empty("⌁", T.state?.enabled ? "Waiting for the game" : "Not connected", "Raw fields appear once the game streams telemetry.");
+  if (!T.state?.frame) return UIx.empty("⌁", T.state?.enabled ? "Waiting for the game" : "Not connected", "");
   const r = rawRows();
   return `<div class="panel"><div class="toolbar"><div class="search"><input class="inp" placeholder="Filter fields, e.g. fuel" value="${esc(UI.rawQ)}" data-fkey="rawq" data-input="rawQ"></div><span class="muted mono" style="font-size:12px"><span id="rawN">${r.n}</span> fields · fields at their default value (0 / false / empty) aren't sent</span></div>
     <div class="tbl-wrap" style="max-height:62vh;overflow:auto" data-keepscroll="rawtbl"><table class="tbl"><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody id="rawBody">${r.html}</tbody></table></div></div>`;
@@ -298,9 +310,9 @@ function testsPanel(){
     <p class="hint">Switches your ship's lights through telemetry, to check game actions work. Sit in a ship first. ${UIx.help("In the game, Options › Comms, FOIP, VR & Head Tracking › Game Telemetry Actions must be set to Yes. Only the lights can be switched from here.")}</p>
     <div class="toolbar">${part("ttBtns", ' class="tt-inl"')}${UIx.help("Click the second button, then click into the game: it checks it works with the game in front.")}</div>
     ${part("ttTests")}</div>
-  <div class="panel"><div class="panel-title">Telemetry recording <span class="chip static">Test</span></div>
+  ${App.debugTools() ? `<div class="panel"><div class="panel-title">Telemetry recording <span class="dbg-tag" title="Test builds only">Debug</span></div>
     <p class="hint">Saves the telemetry stream to a file on this PC, for debugging. ${UIx.help("Stops by itself after 30 minutes or 50 MB. Each recording is a new file in the telemetry-recordings folder of Ether Link's data folder. Nothing is sent anywhere.")}</p>
-    ${part("ttRecBtn")}${part("ttRecLine")}</div>
+    ${part("ttRecBtn")}${part("ttRecLine")}</div>` : ""}
   <div class="panel"><div class="panel-title">Game actions</div>
     <p class="hint">The actions your game build takes through telemetry. Reading the list sends nothing.</p>
     ${part("ttActs")}</div>
@@ -337,6 +349,19 @@ function liveFrame(){ const s = T.state || {}; return (s.status === "live" || s.
 /* where you are, from a frame's actor.state.location. display_name is in the player's game language; id is the game's
    own record name. The system is matched on either, so a translated game still reads "Stanton", "Pyro" or "Nyx". */
 const SYSTEMS = ["Stanton", "Pyro", "Nyx"];
+/* (12-31) the jump tunnel from the game itself (KinaImma's Nyx → Pyro recording): at a jump gate, in navigation mode and
+   not in quantum travel, the quantum fuel drains; the system changes the moment the tunnel ends. Game.log only goes
+   quiet, ~40 s before the tunnel starts. */
+const TUN = {fuel: null, drainAt: 0, on: false, sys: "", offAt: -1e12};
+function tunnelOf(fr, sysId, ids){
+  const vs = fr?.vehicle?.state, qf = +vs?.flight?.instruments?.quantum_fuel, qts = String(vs?.quantum_travel?.state || ""), now = Date.now();
+  if (Number.isFinite(qf)){ if (TUN.fuel != null && qf < TUN.fuel - 1e-6) TUN.drainAt = now; TUN.fuel = qf; }
+  const nav = vs?.master_mode?.mode === "VEHICLE_MASTER_MODE_NAVIGATION", qt = qts === "QUANTUM_TRAVEL_STATE_TRAVELING";
+  // (not again for a minute after one: the fuel's last drop arrives just after the far side)
+  if (!TUN.on && nav && !qt && now - TUN.drainAt < 4000 && now - TUN.offAt > 60000 && ids.some(id => /^RR_JP_/i.test(id))){ TUN.on = true; TUN.sys = sysId; }
+  else if (TUN.on && (sysId !== TUN.sys || qt || !vs || now - TUN.drainAt > 10000)){ TUN.on = false; TUN.offAt = now; }
+  return TUN.on;
+}
 function whereOf(fr){
   const gs = fr?.game?.state;
   if (gs && gs !== "GAME_STATE_IN_GAME") return null;   // main menu or loading: the last location isn't where you are
@@ -345,7 +370,7 @@ function whereOf(fr){
   const path = hier.map(x => x.display_name || x.id), ids = hier.map(x => x.id || "");
   const known = SYSTEMS.find(n => [hier[0].display_name, hier[0].id].some(v => new RegExp(n, "i").test(v || "")));
   return {system: known || path[0].replace(/\s+system$/i, ""), knownSystem: !!known, path: [known || path[0], ...path.slice(1)], ids,
-    armistice: !!loc.armistice_zone, jurisdiction: loc.jurisdiction?.display_name || ""};
+    armistice: !!loc.armistice_zone, jurisdiction: loc.jurisdiction?.display_name || "", tunnel: tunnelOf(fr, ids[0], ids), vehicle: !!fr?.vehicle?.state};
 }
 function liveWhere(){ return whereOf(liveFrame()); }
 /* the status box: Settings and Telemetry setup (full), the deck (a strip) */

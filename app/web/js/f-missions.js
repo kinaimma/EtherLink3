@@ -130,7 +130,7 @@ function startPage(){
   } else h += `<div class="panel ms-c ms-wait"><div class="panel-title">Every contract</div>${caching}</div>`;
   return h + `</div>`;
 }
-const needDesktop = t => App.desktop ? "" : UIx.head("Missions", t) + UIx.empty("◇", "Needs the desktop app", "Mission data loads through SCEtherLink.exe.");
+const needDesktop = t => App.desktop ? "" : UIx.head("Missions", t) + UIx.empty("◇", "Needs the desktop app", "");
 function viewSearch(){
   const nd = needDesktop("Search"); if (nd) return nd;
   let h = UIx.head("Missions", "Search", MS.res ? `<span class="muted mono" style="font-size:12px">${fmtNum(MS.res.length)} result${MS.res.length === 1 ? "" : "s"}</span>` : "");
@@ -139,7 +139,7 @@ function viewSearch(){
   if (MS.loading) return h + `<div class="mt">${UIx.loading("Searching contracts…")}</div>`;
   if (MS.err) return h + `<div class="note-box bad mt">${esc(MS.err)} <button class="btn sm ghost" data-mretry>Retry</button></div>`;
   const groups = groupByTitle(MS.res || []);
-  if (!groups.length) return h + `<div class="mt">${UIx.empty("∅", "No contracts found", `Nothing has “${esc(UI.q)}” in its title. Try one word, or Browse.`)}</div>`;
+  if (!groups.length) return h + `<div class="mt">${UIx.empty("∅", "No contracts found", "")}</div>`;
   h += `<div class="plist mt">${groups.map(groupRow).join("")}</div>`;
   if (MS.meta && MS.meta.total > (MS.res || []).length) h += `<p class="hint">Showing the first ${fmtNum(MS.res.length)} of ${fmtNum(MS.meta.total)} matches. Add another word to narrow it down.</p>`;
   return h;
@@ -170,7 +170,7 @@ function viewBrowse(){
     <div class="ar-c grow"><label>Filter</label><input class="inp" placeholder="Filter by title, giver or type  ( / )" value="${esc(UI.bq)}" data-mbq data-fkey="mbq"></div>
     <label class="opt-chk ar-c"><input type="checkbox" data-mbp ${UI.bp ? "checked" : ""}> Awards blueprints</label></div>`;
   h += `<h3 class="ar-h">${fmtNum(groups.length)} contract${groups.length === 1 ? "" : "s"} <span class="muted">(${fmtNum(list.length)} versions)</span></h3>`;
-  h += groups.length ? `<div class="plist">${groups.slice(0, 300).map(groupRow).join("")}</div>${groups.length > 300 ? `<p class="hint">Showing the first 300. Narrow it with the filters.</p>` : ""}` : UIx.empty("∅", "Nothing matches", "Loosen the filters.");
+  h += groups.length ? `<div class="plist">${groups.slice(0, 300).map(groupRow).join("")}</div>${groups.length > 300 ? `<p class="hint">Showing the first 300. Narrow it with the filters.</p>` : ""}` : UIx.empty("∅", "Nothing matches", "");
   return h;
 }
 /* Descriptions carry placeholders the game fills in when it offers the contract: "~mission(Destination|Address)" or

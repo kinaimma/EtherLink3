@@ -6,6 +6,9 @@
 (() => {
 const UI = {view: "stanton", q: "", sel: null, from: null, to: null, list: "all", lq: ""};
 const M = {data: null, err: "", loading: false, eng: null, host: null, sysShown: "", loot: null, mod: null, qd: null, qdLoading: false};
+/* the selected station's model (station.go → viewer.js createStationViewer): one viewer, kept on its own element and moved
+   into each new card, so a redraw doesn't rebuild it */
+const ST = {host: null, v: null, base: "", big: false, busy: false, err: ""};
 const SYS = [["stanton", "Stanton"], ["pyro", "Pyro"], ["nyx", "Nyx"]];
 const SYS_NAME = Object.fromEntries(SYS);
 let cfg;
@@ -80,6 +83,13 @@ function searchHits(){
   d.places.forEach((p, i) => { if (p.name.toLowerCase().includes(q)) out.push({sel: {kind: "place", idx: i}, name: p.name, t: typeLabel(p), sub: p.body ? bodyName(p.body) : ""}); });
   return out.slice(0, 14);
 }
+/* (12-31) what the place offers, as the game's own map lists it (its amenities, with the game's icons) */
+function amenities(o){
+  if (!o.am?.length) return "";
+  const enc = v => encodeURIComponent(v).replace(/['()]/g, c => "%" + c.charCodeAt(0).toString(16));   // inside url('…') in a style attribute
+  const ic = p => p && App.desktop ? ` style="--ic:url('/api/asset?t=${enc(App.token)}&p=${enc(p)}')"` : "";
+  return `<div class="sm-am">${o.am.map(a => `<div class="sm-ami" title="${esc(a.n)}"><i class="${a.ic && App.desktop ? "" : "none"}"${ic(a.ic)}></i><span>${esc(a.n)}</span></div>`).join("")}</div>`;
+}
 function card(){
   const sys = sysKey(), o = objOf(UI.sel); if (!o) return `<div class="sm-card sm-empty"><div class="muted">Click a planet, moon, station or outpost.<br>Double-click to fly to it again.</div></div>`;
   const parent = o.kind === "body" && o.parent ? bodyName(o.parent) : o.kind === "place" && o.body ? bodyName(o.body) : "";
@@ -92,7 +102,9 @@ function card(){
   let h = `<div class="sm-card"><div class="sm-ctype">${esc(typeLabel(o))}${parent ? ` · ${esc(parent)}` : ""}</div>
     <button class="sm-x" data-smclose title="Close">✕</button>
     <h3>${esc(o.name)}<button class="sm-star ${fav ? "on" : ""}" data-smfav title="${fav ? "Remove from favorites" : "Add to favorites"}">${fav ? "★" : "☆"}</button></h3>
+    ${o.st && App.desktop ? `<div class="sm-model ${ST.big ? "big" : ""}" data-smmodel>${ST.err && ST.base === o.st ? `<div class="sm-merr">No model for this station</div>` : ""}<button class="sm-mbig" data-smmbig title="${ST.big ? "Smaller" : "Bigger"}">${ST.big ? "⤡" : "⤢"}</button></div>` : ""}
     <div class="tags">${o.r ? `<span class="tag">${fmtKm(o.r)} radius</span>` : ""}${o.lat != null ? `<span class="tag">${o.lat.toFixed(1)}°, ${o.lon.toFixed(1)}°</span>` : ""}${o.alt != null && o.lat == null ? `<span class="tag">${fmtKm(o.alt)} up</span>` : ""}${loot ? `<span class="tag fav">Loot</span>` : ""}${visited ? `<span class="tag">Visited</span>` : ""}</div>
+    ${amenities(o)}
     ${o.desc ? `<p class="sm-desc">${esc(o.desc.replace(/\\n/g, "\n"))}</p>` : ""}
     ${moons.length ? `<div class="sm-sub">Moons: ${moons.map(m => `<a data-smgo="b:${esc(m.id)}">${esc(m.name)}</a>`).join(", ")}</div>` : ""}
     ${kids ? `<div class="sm-sub">${kids} named place${kids > 1 ? "s" : ""}${nSites ? ` and ${nSites} small sites` : ""} — zoom in to see them on the surface.</div>` : ""}
@@ -104,8 +116,13 @@ function card(){
       <button class="btn ghost sm" data-smvisit>${visited ? "Unmark visited" : "Mark visited"}</button></div></div>`;
   return h;
 }
-/* quantum drives from the Star Citizen Wiki API (same list as Shipyard; speeds from the game files, see drive()): speed + the wiki's 10 Gm trip time, whose excess
-   over 10 Gm / speed is the spool-up/acceleration/braking overhead; a trip of d km ~ overhead + d / speed */
+/* ---------- quantum travel times ----------
+   Drives from the player's own game files (ItemDB "shipparts": QuantumDriveParams driveSpeed, stageOneAccelRate,
+   stageTwoAccelRate, spoolUpTime); the Star Citizen Wiki's list only for the web build, where there are no game files.
+   The trip (Star Citizen Wiki, Guide:Quantum travel mechanics, measured in game): the acceleration ramps from stage one's
+   rate to stage two's while the drive comes up to speed, T = 2·Vmax / (a1 + a2); then cruise at Vmax; braking mirrors
+   it. A trip too short to reach Vmax speeds up to half way and brakes along the same curve.
+   Checked against the jumps the player flies (qtlog.go records the game's own ETA and the real time of every jump). */
 function loadDrives(){
   if (M.qd || M.qdLoading || !App.wiki) return;
   M.qdLoading = true;
@@ -114,50 +131,208 @@ function loadDrives(){
     do { const r = await App.wiki("/api/items", {"filter[type]": "QuantumDrive", "page[size]": 100, "page[number]": page});
       for (const it of r.data || []){ const q = it.quantum_drive || {}, sj = q.standard_jump || {};
         const v = +sj.drive_speed, t10 = +(q.travel_time_10gm?.seconds);
-        if (it.uuid && v > 0 && !/PLACEHOLDER|test/i.test(it.name || "")) out.push({id: it.uuid, cls: it.class_name, name: it.name, size: +it.size || 0, wv: v, t10: t10 > 0 ? t10 : null, wspool: +sj.spool_up_time || 0}); }
+        if (it.uuid && v > 0 && !/PLACEHOLDER|test/i.test(it.name || "")) out.push({id: it.uuid, cls: it.class_name, name: it.name, size: +it.size || 0, v,
+          a1: +sj.stage_one_accel_rate || 0, a2: +sj.stage_two_accel_rate || 0, spool: +sj.spool_up_time || 0, t10: t10 > 0 ? t10 : null}); }
       last = r.meta?.last_page || 1; page++; } while (page <= last && page <= 10);
-    out.sort((a, b) => a.size - b.size || b.wv - a.wv || a.name.localeCompare(b.name));
+    out.sort((a, b) => a.size - b.size || b.v - a.v || a.name.localeCompare(b.name));
     M.qd = out;
   })().catch(() => { M.qd = []; }).finally(() => { M.qdLoading = false; if (here()) App.render(); });
 }
-/* the drive's speed and spool-up from the player's own game files (ItemDB, 12-25), the Wiki's otherwise; the Wiki's
-   10 Gm trip time still gives the acceleration overhead (worked out against the Wiki's own speed) */
-function drive(d){
-  const g = typeof ItemDB !== "undefined" ? ItemDB.part(d.cls)?.x?.qd?.params : null;
-  return {v: +g?.driveSpeed || d.wv, spool: +g?.spoolUpTime || d.wspool, game: !!g?.driveSpeed};
+function drives(){
+  const P = typeof ItemDB !== "undefined" ? ItemDB.parts() : null;
+  if (P){
+    if (M.qdg?.src === P) return M.qdg.list;
+    const list = [];
+    for (const [k, p] of Object.entries(P)){ const q = p.x?.qd?.params;
+      if (p.t !== "QuantumDrive" || !(q?.driveSpeed > 0) || !p.n || p.n.includes("_") || /test|placeholder|template|_ai_|^ai_/i.test(k + " " + p.n)) continue;   // no raw class names
+      list.push({id: k, cls: p.cls || k, name: p.n || k, size: +p.sz || 0, v: +q.driveSpeed, a1: +q.stageOneAccelRate || 0, a2: +q.stageTwoAccelRate || 0, spool: +q.spoolUpTime || 0}); }
+    list.sort((a, b) => a.size - b.size || b.v - a.v || a.name.localeCompare(b.name));
+    if (list.length){ M.qdg = {src: P, list}; return list; }
+  }
+  loadDrives(); return M.qd;
 }
-function qtSeconds(km, d){
-  const q = drive(d), over = d.t10 ? Math.max(0, d.t10 - 1e10 / d.wv) : q.spool;
-  return over + km * 1000 / q.v;
+/* Stage one (constant a1) runs up to an engagement speed that's the same for every drive of a size: none for size 1,
+   about 84,000 km/s for size 2 and 190,000 km/s for size 3 (worked out from the Wiki's measured stage times, 12-27:
+   a1 × stage-one time comes out the same within 0.5% across all 18 size 2 and 15 size 3 drives). Size 4 isn't measured:
+   size 3's is used, and the jumps the player flies show how close it is. */
+const VE = {1: 0, 2: 84.1e6, 3: 190.1e6, 4: 190.1e6};
+/* seconds at quantum speed for m metres (spool-up not included) */
+function qtTravel(m, d){
+  const v = d.v; if (!(v > 0) || !(m > 0)) return 0;
+  if (!(d.a1 > 0 && d.a2 > 0)) return (d.t10 ? Math.max(0, d.t10 - 1e10 / v) : 0) + m / v;   // a list without accelerations
+  const ve = Math.min(VE[d.size] ?? 0, v * .999), T1 = ve / d.a1, D1 = .5 * d.a1 * T1 * T1;
+  const T2 = 2 * (v - ve) / (d.a1 + d.a2), jerk = (d.a2 - d.a1) / T2, T = T1 + T2;
+  const s = t => t <= T1 ? .5 * d.a1 * t * t : (u => D1 + ve * u + .5 * d.a1 * u * u + jerk * u * u * u / 6)(t - T1), D = s(T);
+  if (m >= 2 * D) return 2 * T + (m - 2 * D) / v;
+  let lo = 0, hi = T; for (let i = 0; i < 60; i++){ const mid = (lo + hi) / 2; if (s(mid) < m / 2) lo = mid; else hi = mid; }
+  return 2 * lo;
 }
 const mmss = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}:${String(x).padStart(2, "0")}`; };
+/* jumps flown (qtlog.go), asked for at most every 15 s while a route is open */
+function jumps(){
+  if (!App.desktop) return [];
+  if (!M.jl || Date.now() - M.jl.at > 15000){ M.jl = {at: Date.now(), list: M.jl?.list || []};
+    App.api("/api/telemetry/jumps").then(d => { const L = d?.jumps || []; if (L.length !== M.jl.list.length){ M.jl.list = L; M.jfit = null; if (here()) App.render(); } }).catch(() => {}); }
+  return M.jl.list;
+}
+/* which drive each ship flew, from its jumps: the drive whose time is closest to the game's ETA (within 6%) */
+function jumpFit(){
+  const L = jumps(), D = drives(); if (!L.length || !D?.length) return {byShip: {}, byDrive: {}};
+  if (M.jfit?.n === L.length && M.jfit.dn === D.length) return M.jfit;
+  const byShip = {}, byDrive = {};
+  for (const j of L){ if (!(j.dist > 1e6 && j.eta > 1)) continue;
+    let best = null, be = 1;
+    for (const d of D){ const e = Math.abs(qtTravel(j.dist, d) - j.eta) / j.eta; if (e < be){ be = e; best = d; } }
+    if (!best || be > .06) continue;
+    if (j.ship) byShip[j.ship] = best.id;
+    (byDrive[best.id] ||= []).push(Math.abs(qtTravel(j.dist, best) - j.eta)); }
+  return M.jfit = {n: L.length, dn: D.length, byShip, byDrive};
+}
+/* the ship flying now (telemetry), for "your drive" */
+const curShip = () => M.teShip || M.jl?.list?.at(-1)?.ship || "";
 function routeBox(){
   if (!UI.from && !UI.to) return "";
-  const sys = sysKey(), a = UI.from && objOf(UI.from), b = UI.to && objOf(UI.to);
+  const a = UI.from && objOf(UI.from), b = UI.to && objOf(UI.to);
   const km = a && b && M.eng ? M.eng.distance(UI.from, UI.to) : null;
   return `<div class="sm-card sm-route"><div class="sm-ctype">Route</div>
-    <div class="sm-rrow"><span>From</span><b>${a ? esc(a.name) : `<i class="muted">pick a place</i>`}</b></div>
-    <div class="sm-rrow"><span>To</span><b>${b ? esc(b.name) : `<i class="muted">pick a place</i>`}</b></div>
-    ${km != null ? `<div class="sm-rdist">${fmtKm(km)}<span class="muted"> straight line</span></div>${qtBlock(km)}` : ""}
+    <div class="sm-rrow"><span>From</span><b>${a ? esc(a.name) : `<i class="muted">—</i>`}</b></div>
+    <div class="sm-rrow"><span>To</span><b>${b ? esc(b.name) : `<i class="muted">—</i>`}</b></div>
+    ${km != null ? `<div class="sm-rdist">${fmtKm(km)}</div>${qtBlock(km, a, b)}` : ""}
     <button class="btn ghost sm" data-smroute="clear">Clear route</button></div>`;
 }
-function qtBlock(km){
-  loadDrives();
-  if (!M.qd) return `<div class="muted sm-qt">Loading quantum drives…</div>`;
-  if (!M.qd.length) return "";
-  const d = M.qd.find(x => x.id === cfg.qd) || M.qd.find(x => /^Atlas$/i.test(x.name)) || M.qd[0];
-  const sizes = [...new Set(M.qd.map(x => x.size))];
-  return `<label class="sm-qt"><span class="muted">Quantum drive</span><select class="inp" data-smqd>${sizes.map(sz => `<optgroup label="Size ${sz}">${M.qd.filter(x => x.size === sz).map(x => `<option value="${esc(x.id)}" ${x === d ? "selected" : ""}>${esc(x.name)} · ${fmtNum(drive(x).v / 1e6, 0)} Mm/s</option>`).join("")}</optgroup>`).join("")}</select></label>
-    <div class="sm-qtt">≈ ${mmss(qtSeconds(km, d))}<span class="muted"> in quantum, one jump</span></div>
-    <div class="muted sm-qtn">Estimated from the drive's speed${drive(d).game ? " (your game files)" : ""} and its 10 Gm trip time (Star Citizen Wiki). Straight line in one jump, ignoring bodies in the way and fuel; spool-up (${fmtNum(drive(d).spool, 0)} s) comes first.</div>`;
+const sameName = (x, y) => { const p = norm(x), q = norm(y); return !!p && !!q && (p === q || p.includes(q) || q.includes(p)); };
+function qtBlock(km, a, b){
+  const D = drives();
+  if (!D) return `<div class="muted sm-qt">Loading quantum drives…</div>`;
+  if (!D.length) return "";
+  const fit = jumpFit(), mine = fit.byShip[curShip()];
+  const d = D.find(x => x.id === cfg.qd) || D.find(x => x.id === mine) || D.find(x => /^Atlas$/i.test(x.name)) || D[0];
+  const sizes = [...new Set(D.map(x => x.size))], t = qtTravel(km * 1000, d);
+  const flown = jumps().filter(j => j.dist > 0 && sameName(j.from, a?.name) && sameName(j.to, b?.name)).at(-1);
+  const chk = fit.byDrive[d.id];
+  const off = chk?.length ? chk.reduce((x, y) => x + y, 0) / chk.length : null;
+  return `<label class="sm-qt"><span class="muted">Quantum drive</span><select class="inp" data-smqd>${sizes.map(sz => `<optgroup label="Size ${sz}">${D.filter(x => x.size === sz).map(x => `<option value="${esc(x.id)}" ${x === d ? "selected" : ""}>${esc(x.name)}${x.id === mine ? " (yours)" : ""} · ${fmtNum(x.v / 1e6, 0)} Mm/s</option>`).join("")}</optgroup>`).join("")}</select></label>
+    <div class="sm-qtt">${mmss(t)}<span class="muted"> in quantum${d.spool ? ` · +${fmtNum(d.spool, 1)} s spool` : ""}</span></div>
+    ${flown ? `<div class="sm-qtf"><span class="muted">You flew it in</span> <b>${mmss(flown.dur)}</b> <span class="muted">· ${esc(new Date(flown.at).toLocaleDateString())}</span></div>` : ""}
+    ${off != null ? `<div class="muted sm-qtn">Within ${off < 1 ? "1" : fmtNum(off, 0)} s of the game on ${chk.length} jump${chk.length > 1 ? "s" : ""} you flew</div>` : ""}`;
 }
+/* ---------- trips: stops in order (Shipyard's buy route, Cargo Planner, contracts) ----------
+   showTrip({title, stops: [{names: ["Port Tressler", …], sys, tag, note, group}]}): each stop is found on the map by the
+   first of its names that matches (most exact first); "group" ties a pick-up to its deliveries so Fastest order never
+   delivers before picking up. */
+const TAGS = {buy: "Buy", pick: "Pick up", drop: "Deliver", go: "Go to"};
+function findAny(names, sys){
+  const order = [sys, ...SYS.map(x => x[0]).filter(k => k !== sys)].filter(isSys);
+  for (const n of names) for (const k of order){ const sel = n && findSel(k, n); if (sel) return {sys: k, sel}; }
+  return null;
+}
+function showTrip(t){
+  const stops = (t.stops || []).map(x => { const f = findAny([].concat(x.names || x.name || []), isSys(norm(x.sys).split(" ")[0]) ? norm(x.sys).split(" ")[0] : sysKey());
+    return {...x, name: [].concat(x.names || x.name || [])[0] || "?", at: f}; });
+  UI.trip = {title: t.title || "Route", stops, src: t.src || ""};
+  UI.from = UI.to = null; UI.conOpen = false;
+  const first = stops.find(x => x.at)?.at;
+  if (first){ UI.view = first.sys; cfg.sys = first.sys; persist(); }
+  if (App.cur?.id !== "starmap") App.switchTo("starmap"); else App.render();
+}
+/* stops' places; the trip starts where the player is when "From where I am" is on */
+function tripStops(){
+  const T = UI.trip; if (!T) return [];
+  const L = T.stops.slice(), P = M.player;
+  if (T.fromMe && P?.sel) L.unshift({name: P.label || "You", tag: "you", at: {sys: P.sys, sel: P.sel}});
+  return L;
+}
+function legSec(a, b){
+  if (!a?.at || !b?.at || a.at.sys !== b.at.sys || a.at.sys !== sysKey() || !M.eng) return null;
+  const km = M.eng.distance(a.at.sel, b.at.sel); if (km == null) return null;
+  const d = curDrive(); return km < 1 ? 0 : qtTravel(km * 1000, d) + (d?.spool || 0);
+}
+function curDrive(){ const D = drives() || []; const mine = jumpFit().byShip[curShip()];
+  return D.find(x => x.id === cfg.qd) || D.find(x => x.id === mine) || D.find(x => /^Atlas$/i.test(x.name)) || D[0] || null; }
+/* Fastest order: every order of up to 8 stops (pick-ups before their group's deliveries), else nearest next stop */
+function fastOrder(){
+  const T = UI.trip; if (!T || !M.eng) return;
+  const fixed = T.fromMe && M.player?.sel ? {at: {sys: M.player.sys, sel: M.player.sel}} : null;
+  const S = T.stops, n = S.length, ok = (seq, i) => S[i].tag !== "drop" || !S[i].group || !S.some((x, j) => j !== i && x.group === S[i].group && x.tag === "pick" && !seq.includes(j));
+  const cost = (a, b) => { const t = legSec(a, b); return t == null ? (a?.at && b?.at && a.at.sys !== b.at.sys ? 1e5 : 0) : t; };
+  let best = null, bc = Infinity;
+  if (n <= 8){
+    const go = (seq, c) => { if (c >= bc) return; if (seq.length === n){ bc = c; best = seq.slice(); return; }
+      for (let i = 0; i < n; i++) if (!seq.includes(i) && ok(seq, i)){ const prev = seq.length ? S[seq.at(-1)] : fixed; seq.push(i); go(seq, c + (prev ? cost(prev, S[i]) : 0)); seq.pop(); } };
+    go([], 0);
+  } else {
+    const seq = []; let prev = fixed;
+    while (seq.length < n){ let bi = -1, bt = Infinity; for (let i = 0; i < n; i++) if (!seq.includes(i) && ok(seq, i)){ const c = prev ? cost(prev, S[i]) : 0; if (c < bt){ bt = c; bi = i; } }
+      if (bi < 0) bi = [...Array(n).keys()].find(i => !seq.includes(i)); seq.push(bi); prev = S[bi]; }
+    best = seq;
+  }
+  if (best) T.stops = best.map(i => S[i]);
+}
+function tripBox(){
+  const T = UI.trip; if (!T) return "";
+  const L = tripStops(), sys = sysKey();
+  let total = 0, jumpsN = 0, unknown = false;
+  const rows = L.map((x, i) => {
+    const t = i ? legSec(L[i - 1], x) : null;
+    if (i){ if (t == null) unknown = true; else if (t > 0){ total += t; jumpsN++; } }
+    const other = x.at && x.at.sys !== sys, go = x.at && !other ? (x.at.sel.kind === "body" ? "b:" + x.at.sel.id : "p:" + x.at.sel.idx) : "";
+    return `<li class="${x.tag === "you" ? "you" : ""}" ${go ? `data-smgo="${esc(go)}"` : ""}><span class="sm-sn">${x.tag === "you" ? "◉" : i + (L[0]?.tag === "you" ? 0 : 1)}</span>
+      <div><b>${esc(x.at ? objOf(x.at.sel, x.at.sys)?.name || x.name : x.name)}</b>${x.tag && x.tag !== "you" ? ` <span class="sm-stag ${x.tag}">${TAGS[x.tag] || esc(x.tag)}</span>` : ""}
+        ${x.note ? `<div class="muted sm-snote">${esc(x.note)}</div>` : ""}${!x.at ? `<div class="muted sm-snote">Not on the map</div>` : other ? `<div class="muted sm-snote">${SYS_NAME[x.at.sys]}</div>` : ""}</div>
+      <span class="sm-leg">${i ? (t == null ? "—" : t ? mmss(t) : "") : ""}</span></li>`; }).join("");
+  const D = drives() || [], d = curDrive(), mine = jumpFit().byShip[curShip()];
+  return `<div class="sm-card sm-trip"><div class="sm-ctype">${esc(T.title)}</div><button class="sm-x" data-smtrip="clear" title="Close">✕</button>
+    <ol class="sm-stops">${rows}</ol>
+    <div class="sm-ttot"><span class="muted">Total</span> <b>${mmss(total)}</b>${unknown ? `<span class="muted"> + legs in other systems</span>` : ""}<span class="muted"> · ${jumpsN} jump${jumpsN === 1 ? "" : "s"}</span></div>
+    <div class="sm-acts">${T.stops.length > 2 ? `<button class="btn ghost sm" data-smtrip="fast">Fastest order</button>` : ""}${M.player?.sel ? `<button class="btn ${T.fromMe ? "" : "ghost"} sm" data-smtrip="me">From where I am</button>` : ""}</div>
+    ${D.length ? `<label class="sm-qt"><span class="muted">Quantum drive</span><select class="inp" data-smqd>${[...new Set(D.map(x => x.size))].map(sz => `<optgroup label="Size ${sz}">${D.filter(x => x.size === sz).map(x => `<option value="${esc(x.id)}" ${x === d ? "selected" : ""}>${esc(x.name)}${x.id === mine ? " (yours)" : ""}</option>`).join("")}</optgroup>`).join("")}</select></label>` : ""}</div>`;
+}
+function tripSels(){ const sys = sysKey(); return tripStops().map(x => x.at && x.at.sys === sys ? x.at.sel : null); }
+
+/* ---------- contracts (Game.log objectives; telemetry's tracked contract) ---------- */
+const DONE = /complete|fail|abandon|withdraw|deactivat|expire/i;
+function objPlace(o){
+  const t = String(o.text || "");
+  const m = t.match(/\babove (.+?)$/i) || t.match(/\bto (.+?)$/i) || t.match(/\b(?:at|from) (.+?)$/i);
+  const tag = /^pickup_/i.test(o.id || "") || /^(pick ?up|collect|load)/i.test(t) ? "pick" : /^dropoff_/i.test(o.id || "") || /^(deliver|drop)/i.test(t) ? "drop" : "go";
+  return {tag, names: [m?.[1], t].filter(Boolean)};
+}
+function contracts(){
+  const L = (M.gl?.contracts || []).filter(c => !DONE.test(c.state || "") && (c.objs?.length || c.cargo?.length)).slice().reverse();
+  const out = L.map(c => ({id: c.id, title: c.title || "Contract", objs: (c.objs?.length ? c.objs : (c.cargo || []).map(g => ({text: `Deliver ${g.commodity} to ${g.dest}`, id: "dropoff_"}))).map(o => ({...o, ...objPlace(o)}))}));
+  const tc = M.tracked;
+  if (tc?.title){ const hit = out.find(c => c.title === tc.title);
+    if (hit) hit.tracked = true;
+    else if (tc.current_objective?.text) out.unshift({id: "tracked", title: tc.title, tracked: true, objs: [{text: tc.current_objective.text, ...objPlace({text: tc.current_objective.text})}]}); }
+  return out;
+}
+function contractStops(list){
+  const stops = [];
+  for (const c of list) for (const o of c.objs){ const f = findAny(o.names, sysKey());
+    const key = (f ? f.sys + JSON.stringify(f.sel) : o.names[0]) + o.tag;
+    const same = stops.find(x => x._k === key);
+    if (same){ same.note = [same.note, c.title].filter((v, i, a) => v && a.indexOf(v) === i).join(" · "); continue; }
+    stops.push({names: o.names, tag: o.tag, note: c.title, group: c.id, _k: key}); }
+  return stops;
+}
+function conDrawer(){
+  if (!App.desktop || !UI.conOpen) return "";
+  const L = contracts();
+  return `<aside class="sm-drawer"><div class="sm-dh"><b>Contracts</b><button class="sm-x" data-smcon title="Close">✕</button></div>
+    ${!L.length ? `<div class="muted sm-dnone">No active contracts</div>` : `${L.length > 1 ? `<button class="btn sm" data-smconall>Route all</button>` : ""}
+    ${L.map(c => `<div class="sm-con ${c.tracked ? "trk" : ""}"><div class="sm-cht"><b>${esc(c.title)}</b>${c.tracked ? ` <span class="sm-stag go">Tracked</span>` : ""}</div>
+      ${c.objs.map(o => { const f = findAny(o.names, sysKey()), go = f ? `${f.sys}|${f.sel.kind === "body" ? "b:" + f.sel.id : "p:" + f.sel.idx}` : "";
+        return `<div class="sm-cobj"><span class="sm-stag ${o.tag}">${TAGS[o.tag]}</span> ${go ? `<a data-smopen="${esc(go)}">${esc(objOf(f.sel, f.sys)?.name || o.names[0])}</a>` : `<span class="muted">${esc(o.text)}</span>`}</div>`; }).join("")}
+      <button class="btn ghost xs" data-smconroute="${esc(c.id)}">Show route</button></div>`).join("")}`}</aside>`;
+}
+
 function viewSystem(){
   load(); if (App.desktop) pollPlayer();
   const sys = sysKey();
   let h = `<div class="sm-page sys-${sys}">`;
-  if (M.err) return h + UIx.empty("✶", "No star map data", (M.err === "nogame" ? (GameCache.st?.game ? "The star map is built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.') : esc(M.err))) + "</div>";
+  if (M.err) return h + UIx.empty("✶", "No star map data", (M.err === "nogame" ? (GameCache.st?.game ? "" : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.') : esc(M.err))) + "</div>";
   if (!M.data) return h + UIx.loading("Loading the star map…") + "</div>";
-  const hits = searchHits(), P = M.player, card_ = UI.sel || UI.from || UI.to;
+  const hits = searchHits(), P = M.player, card_ = UI.sel || UI.from || UI.to || UI.trip;
   h += `<div class="sm-stage" id="smStage">
       <div class="sm-holo"></div>
       <div class="sm-top">
@@ -165,11 +340,12 @@ function viewSystem(){
         <div class="sm-search"><svg class="sm-sicon" viewBox="0 0 16 16" width="15" height="15"><circle cx="6.8" cy="6.8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14.5 14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input class="inp" placeholder="Search ${SYS_NAME[sys]}  ( / )" value="${esc(UI.q)}" data-smq data-fkey="smq" autocomplete="off">
           ${hits.length ? `<div class="sm-hits">${hits.map(x => `<button data-smgo="${x.sel.kind === "body" ? "b:" + esc(x.sel.id) : "p:" + x.sel.idx}"><b>${esc(x.name)}</b><span>${esc(x.t)}${x.sub ? " · " + esc(x.sub) : ""}</span></button>`).join("")}</div>`
             : UI.q.trim() ? `<div class="sm-hits"><div class="sm-nohit">Nothing in ${SYS_NAME[sys]} matches “${esc(UI.q)}”.</div></div>` : ""}</div>
-        <div class="sm-ctl">${youChip()}<button class="btn sm ghost" data-smcam="home" title="Whole system">⌂</button><button class="btn sm ghost" data-smcam="top" title="Top-down">Top</button><button class="btn sm ghost" data-smcam="tilt" title="Tilted">Tilt</button></div>
+        <div class="sm-ctl">${App.desktop ? (n => `<button class="btn sm ${UI.conOpen ? "" : "ghost"}" data-smcon>Contracts${n ? ` <i class="sm-cn">${n}</i>` : ""}</button>`)(contracts().length) : ""}${youChip()}<button class="btn sm ghost" data-smcam="home" title="Whole system">⌂</button><button class="btn sm ghost" data-smcam="top" title="Top-down">Top</button><button class="btn sm ghost" data-smcam="tilt" title="Tilted">Tilt</button></div>
       </div>
-      ${card_ ? `<aside class="sm-side">${UI.mate ? mateBox() : UI.sel ? card() : ""}${routeBox()}</aside>` : ""}
+      ${card_ ? `<aside class="sm-side">${UI.sel ? card() : ""}${UI.trip ? tripBox() : routeBox()}</aside>` : ""}
+      ${conDrawer()}
       <div class="sm-help">Drag to turn · scroll to zoom · right-drag to move · click to select</div>
-      <div class="sm-legend"><span><i class="lg-orb"></i>Station</span><span><i class="lg-surf"></i>Surface</span><span><i class="lg-gate"></i>Jump gate</span>${M.loot ? `<span><i class="lg-loot"></i>Has loot</span>` : ""}${App.desktop ? `<span><i class="lg-you"></i>You</span>` : ""}${hasSites() ? `<button class="btn sm ${cfg.sites ? "" : "ghost"}" data-smsites title="Camps, security posts, outlaw caches and other small named sites">${cfg.sites ? "Small sites shown" : "Small sites"}</button>` : ""}${(M.fleet || []).length ? `<span><i class="lg-mate"></i>Fleet</span><button class="btn sm ${cfg.shipModels !== false ? "" : "ghost"}" data-smships title="Each fleet member's ship as a hologram beside their marker">${cfg.shipModels !== false ? "Ships shown" : "Show ships"}</button>` : ""}</div>
+      <div class="sm-legend"><span><i class="lg-orb"></i>Station</span><span><i class="lg-surf"></i>Surface</span><span><i class="lg-gate"></i>Jump gate</span>${M.loot ? `<span><i class="lg-loot"></i>Has loot</span>` : ""}${App.desktop ? `<span><i class="lg-you"></i>You</span>` : ""}${hasSites() ? `<button class="btn sm ${cfg.sites ? "" : "ghost"}" data-smsites title="Camps, security posts, outlaw caches and other small named sites">${cfg.sites ? "Small sites shown" : "Small sites"}</button>` : ""}</div>
       <div class="sm-foot">Positions, sizes and names from the game files. Distances on the map are compressed to fit; route distances are real.</div>
     </div></div>`;
   return h;
@@ -208,9 +384,10 @@ function pollPlayer(){
     let gl = null, te = null;
     try { gl = await App.api("/api/gamelog"); } catch(e){}
     try { te = await App.api("/api/telemetry/state"); } catch(e){}
+    if (te?.frame?.vehicle?.state?.class_name) M.teShip = te.frame.vehicle.state.class_name;
+    M.gl = gl?.state || gl || null; M.tracked = te?.frame?.actor?.state?.tracked_contract?.details || null;
     const p = locate(gl, te);
-    M.fleet = fleetMarks(); M.eng?.setFleet(M.fleet); mateRefresh();
-    const k = JSON.stringify([p, M.fleet.length]);
+    const k = JSON.stringify([p, contracts().map(c => [c.id, c.objs.length])]);
     if (k === M.pk) return; M.pk = k; M.player = p; M.eng?.setPlayer(p);
     if (p && cfg.follow && p.sys !== sysKey()){ goSys(p.sys); return; }
     if (p && cfg.follow && M.eng){ M.eng.flyToPlayer(); }
@@ -239,32 +416,6 @@ function locate(gl, te){
   return {sys, sel, label: o?.name || label, where: [o?.name, o?.kind === "place" && o.body ? bodyName(o.body, sys) : ""].filter(Boolean).join(" · "), src, qt,
     qtName: qt ? objOf(qt, sys)?.name : ""};
 }
-/* Fleet module members, resolved to map places the same way as you */
-function fleetMarks(){
-  const L = App.byId.fleet?.positions?.() || [], T = M.trips ||= {};
-  return L.map(m => { const l = m.loc || {}, sys = norm(l.system).split(" ")[0]; if (!isSys(sys)) return null;
-    let sel = null; for (const n of [...(l.hier || [])].reverse()){ sel = findSel(sys, n); if (sel) break; }
-    sel = sel || findSel(sys, l.body) || findSel(sys, l.place);
-    /* in quantum: from the place they left (kept from before the jump) to the target, as far along as the distance left */
-    let travel = null; const to = m.qt?.to ? findSel(sys, m.qt.to) : null;
-    if (to && /TRAVEL/.test(m.qt.state)){ const t = T[m.id] ||= {from: T[m.id + "@"] || sel, start: 0};
-      if (m.qt.left != null) t.start = Math.max(t.start, m.qt.left);
-      const from = t.from || sel; if (from) travel = {from, to, k: m.qt.left != null && t.start > 0 ? Math.max(0, Math.min(1, 1 - m.qt.left / t.start)) : null};
-      if (from) sel = from; }
-    else { delete T[m.id]; if (sel) T[m.id + "@"] = sel; }
-    return sel ? {sys, sel, id: m.id, name: m.name, state: m.state, travel, shipName: m.onFoot ? "On foot" : m.shipName || "", ship: /^[A-Za-z0-9_\-]+$/.test(m.ship || "") ? m.ship : ""} : null; }).filter(Boolean);
-}
-/* a fleet member's live status (the Fleet page's panel), opened by clicking them on the map */
-function mateBox(){
-  if (!UI.mate) return "";
-  const h = App.byId.fleet?.memberCard?.(UI.mate) || "";
-  return h ? `<div class="sm-card sm-mate bgd" data-smmate>${h}</div>` : "";
-}
-function mateRefresh(){
-  const box = document.querySelector("[data-smmate]"); if (!box || !UI.mate) return;
-  const h = App.byId.fleet?.memberCard?.(UI.mate) || ""; if (!h){ UI.mate = null; return App.render(); }
-  if (box._h !== h){ const sc = box.scrollTop; box._h = h; box.innerHTML = h; box.scrollTop = sc; }
-}
 function youChip(){
   if (!App.desktop) return "";
   const P = M.player;
@@ -283,7 +434,7 @@ function viewList(){
   load();
   const favs = UI.view === "favs";
   let h = UIx.head("Star Map", favs ? "Favorites & visited" : "All places");
-  if (M.err) return h + UIx.empty("✶", "No star map data", (M.err === "nogame" ? (GameCache.st?.game ? "The star map is built with the game cache." : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.') : esc(M.err)));
+  if (M.err) return h + UIx.empty("✶", "No star map data", (M.err === "nogame" ? (GameCache.st?.game ? "" : 'Star Citizen could not be automatically located. Set the game folder in <a href="#" data-feature-go="systems" data-view="folder">Systems</a>.') : esc(M.err)));
   if (!M.data) return h + UIx.loading("Loading the star map…");
   const q = UI.lq.trim().toLowerCase();
   let rows = placeRows();
@@ -293,7 +444,7 @@ function viewList(){
   h += `<div class="panel sm-lctl"><input class="inp" placeholder="Filter places  ( / )" value="${esc(UI.lq)}" data-smlq data-fkey="smlq">
     <div class="seg"><button class="${UI.list === "all" ? "on" : ""}" data-smlist="all">All</button><button class="${UI.list === "loot" ? "on" : ""}" data-smlist="loot" ${M.loot ? "" : "disabled"}>Has loot</button></div>
     <span class="muted">${rows.length} places</span></div>`;
-  if (!rows.length) return h + UIx.empty(favs ? "★" : "✶", favs ? "Nothing saved yet" : "No match", favs ? "Star a place on the map, or mark it visited, and it shows up here." : "Try another name.");
+  if (!rows.length) return h + UIx.empty(favs ? "★" : "✶", favs ? "Nothing saved" : "No match", "");
   h += `<div class="tbl-wrap"><table class="tbl sm-tbl"><thead><tr><th>Place</th><th>Type</th><th>Around</th><th>System</th><th></th></tr></thead><tbody>${rows.slice(0, 600).map(r => {
     const k = favKey(r.sys, r.o), go = `${r.sys}|${r.sel.kind === "body" ? "b:" + r.sel.id : "p:" + r.sel.idx}`;
     return `<tr class="sm-tr" data-smopen="${esc(go)}"><td><b>${esc(r.o.name)}</b>${cfg.fav.includes(k) ? ` <span class="sm-fv">★</span>` : ""}${cfg.visited.includes(k) ? ` <span class="tag">Visited</span>` : ""}${hasLoot(r.o) ? ` <span class="tag fav">Loot</span>` : ""}</td>
@@ -311,25 +462,51 @@ async function mount(){
     try { M.mod ||= await import("/js/m3d/starmap3d.js"); }
     catch(e){ M.err = "3D view failed to load: " + e.message; return here() && App.render(); }
     if (M.eng || !here() || !M.host.isConnected) return;     // left the page while it loaded: no engine on a detached host
-    M.eng = M.mod.createStarmap(M.host, {onPick: s => pick(s), onMate: id => openMate(id), texUrl: code => m3url(`tex/planet.${code}.webp`), m3url, shipModels: cfg.shipModels !== false});
+    M.eng = M.mod.createStarmap(M.host, {onPick: s => pick(s), texUrl: code => m3url(`tex/planet.${code}.webp`), m3url,
+      stationGeo: App.desktop ? base => import("/js/m3d/viewer.js").then(V => V.stationHoloGeo(base)) : null});
     if (M.loot) M.eng.setLoot(M.loot);
   }
   const sys = sysKey();
-  if (M.sysShown !== sys){ M.sysShown = sys; M.eng.setSystem(sys, M.data[sys]); M.eng._pk = null; if (UI.sel) M.eng.select(UI.sel, true); }
-  M.eng.setPlayer(M.player || null); M.eng._fk = null; M.eng.setFleet(M.fleet || []);
+  if (M.sysShown !== sys){ M.sysShown = sys; M.eng.setSystem(sys, M.data[sys]); M.eng._pk = null; if (UI.sel) M.eng.select(UI.sel, true); preStations(M.data[sys]); }
+  M.eng.setPlayer(M.player || null);
   M.eng.setRoute(UI.from, UI.to);
+  M.eng.setTrip(tripSels());
 }
-function openMate(id){
-  UI.mate = id; const m = (M.fleet || []).find(x => x.id === id);
-  if (m){ if (m.sys !== sysKey()) goSys(m.sys); UI.sel = m.sel; M.eng?.select(m.sel, true); }
-  App.render();
+/* (12-27) the system's station holograms read ahead, one after another, so a click shows the station at once (KinaImma:
+   they took a while to come in). The cache build makes them; here they're only fetched and decoded. */
+function preStations(d){
+  if (!App.desktop || !d?.places) return;
+  const bases = [...new Set(d.places.map(p => p.st).filter(Boolean))];
+  if (bases.length) import("/js/m3d/viewer.js").then(V => V.preloadStationHolos?.(bases)).catch(() => {});
 }
+async function mountStation(){
+  const slot = document.querySelector("[data-smmodel]"), o = slot ? objOf(UI.sel) : null, base = o?.st || "";
+  /* (12-27) the light hologram by default; maximized, the full textured model with the map inside */
+  const lo = !ST.big;
+  if (base !== ST.base || (ST.v && ST.lo !== lo)){ ST.v?.dispose?.(); ST.v = null; ST.err = ""; ST.base = base; if (ST.host) ST.host.textContent = ""; }
+  if (!slot) return;
+  if (!ST.host){ ST.host = document.createElement("div"); ST.host.className = "sm-mhost"; }
+  if (ST.host.parentNode !== slot) slot.prepend(ST.host);
+  if (base && !ST.v && !ST.busy && !ST.err){
+    ST.busy = true;
+    try { const V = await import("/js/m3d/viewer.js"), v = await V.createStationViewer(ST.host, base, {title: o.name, lo});
+      if (ST.base === base && lo === !ST.big){ ST.v = v; ST.lo = lo;
+        // (12-27) the detailed model asked for in the background while the hologram shows, so ⤢ has less to wait for
+        if (lo && !ST.warm?.has(base)) setTimeout(() => { if (ST.base !== base) return; (ST.warm ||= new Set()).add(base); fetch(m3url(`item/station.${base}.json.gz`)).catch(() => {}); }, 2000); }
+      else v.dispose(); }
+    catch(e){ if (ST.base === base){ ST.err = String(e?.message || e); if (here()) App.render(); } }
+    ST.busy = false;
+    if (ST.base !== base || lo !== !ST.big) mountStation();
+  }
+  ST.v?.resize?.();
+}
+function dropStation(){ ST.v?.dispose?.(); ST.v = null; ST.base = ""; ST.err = ""; if (ST.host) ST.host.textContent = ""; }
 function pick(s, fly = true){
-  UI.sel = s; UI.q = ""; UI.mate = null;
+  UI.sel = s; UI.q = "";
   M.eng?.select(s, fly);
   App.render();
 }
-function drop(){ if (M.eng){ M.eng.dispose(); M.eng = null; M.sysShown = ""; } }
+function drop(){ dropStation(); if (M.eng){ M.eng.dispose(); M.eng = null; M.sysShown = ""; } }
 function goSys(k){ if (!isSys(k)) return; UI.view = k; cfg.sys = k; persist(); if (k !== M.sysShown){ UI.sel = null; UI.from = UI.to = null; } App.render(); }
 function parseGo(v){ const [k, id] = [v.slice(0, 1), v.slice(2)]; return k === "b" ? {kind: "body", id} : {kind: "place", idx: +id}; }
 
@@ -340,14 +517,20 @@ function onClick(e){
   const cm = t.closest("[data-smcam]"); if (cm){ const k = cm.dataset.smcam; if (k === "home") M.eng?.home(); else if (k === "top") M.eng?.top(); else M.eng?.tilt(); return; }
   const go = t.closest("[data-smgo]"); if (go) return pick(parseGo(go.dataset.smgo));
   const lr = t.closest("[data-smlootrow]"); if (lr){ e.stopPropagation(); const [sys, g] = lr.dataset.smlootrow.split("|"); return openLoot(objOf(parseGo(g), sys), sys, false); }
-  const op = t.closest("[data-smopen]"); if (op){ const [sys, g] = op.dataset.smopen.split("|"); UI.view = sys; cfg.sys = sys; UI.sel = parseGo(g); UI.from = UI.to = null; persist(); App.render(); return; }
+  const op = t.closest("[data-smopen]"); if (op){ const [sys, g] = op.dataset.smopen.split("|"), same = sys === M.sysShown; UI.view = sys; cfg.sys = sys; UI.sel = parseGo(g); UI.from = UI.to = null; persist(); App.render(); if (same) M.eng?.select(UI.sel, true); return; }
   if (t.closest("[data-smyou]")){ const P = M.player; if (!P) return; if (P.sys !== sysKey()){ goSys(P.sys); setTimeout(() => M.eng?.flyToPlayer(), 300); return; }
     if (P.sel){ UI.sel = P.sel; M.eng?.flyToPlayer(); return App.render(); } return; }
   if (t.closest("[data-smsites]")){ cfg.sites = !cfg.sites; persist(); applySites(); M.sysShown = ""; if (UI.sel?.kind === "place" && !S()?.places[UI.sel.idx]) UI.sel = null; return App.render(); }
-  if (t.closest("[data-smships]")){ cfg.shipModels = cfg.shipModels === false; persist(); M.eng?.setShipModels(cfg.shipModels); return App.render(); }
-  if (t.closest("[data-smmclose]")){ UI.mate = null; return App.render(); }
-  const rd = t.closest("[data-smread]"); if (rd){ const id = rd.dataset.smread; App.switchTo("telemetry"); setTimeout(() => window.Deck?.pickWho?.(id), 50); return; }
   if (t.closest("[data-smfollow]")){ cfg.follow = !cfg.follow; persist(); if (cfg.follow && M.player){ if (M.player.sys !== sysKey()) goSys(M.player.sys); else M.eng?.flyToPlayer(); } return App.render(); }
+  const tr = t.closest("[data-smtrip]"); if (tr){ const k = tr.dataset.smtrip;
+    if (k === "clear"){ UI.trip = null; M.eng?.setTrip([]); }
+    else if (k === "fast") fastOrder();
+    else if (k === "me") UI.trip.fromMe = !UI.trip.fromMe;
+    M.eng?.setTrip(tripSels()); return App.render(); }
+  if (t.closest("[data-smcon]")){ UI.conOpen = !UI.conOpen; return App.render(); }
+  if (t.closest("[data-smconall]")) return showTrip({title: "Contracts", src: "contracts", stops: contractStops(contracts())});
+  const cr = t.closest("[data-smconroute]"); if (cr){ const c = contracts().find(x => x.id === cr.dataset.smconroute); if (c) showTrip({title: c.title, src: "contracts", stops: contractStops([c])}); return; }
+  if (t.closest("[data-smmbig]")){ ST.big = !ST.big; return App.render(); }
   if (t.closest("[data-smclose]")){ UI.sel = null; M.eng?.select(null, false); return App.render(); }
   const sl = t.closest("[data-smlist]"); if (sl){ UI.list = sl.dataset.smlist; return App.render(); }
   const sys = sysKey(), o = objOf(UI.sel);
@@ -355,7 +538,7 @@ function onClick(e){
   if (t.closest("[data-smfav]") && o){ const k = favKey(sys, o), i = cfg.fav.indexOf(k); if (i >= 0) cfg.fav.splice(i, 1); else cfg.fav.push(k); persist(); return App.render(); }
   if (t.closest("[data-smvisit]") && o){ const k = favKey(sys, o), i = cfg.visited.indexOf(k); if (i >= 0) cfg.visited.splice(i, 1); else cfg.visited.push(k); persist(); return App.render(); }
   const rt = t.closest("[data-smroute]"); if (rt){ const k = rt.dataset.smroute;
-    if (k === "clear") UI.from = UI.to = null; else if (UI.sel) UI[k] = UI.sel;
+    if (k === "clear") UI.from = UI.to = null; else if (UI.sel){ UI[k] = UI.sel; UI.trip = null; M.eng?.setTrip([]); }
     M.eng?.setRoute(UI.from, UI.to); return App.render(); }
 }
 const reRender = debounce(() => App.render(), 100);
@@ -385,11 +568,12 @@ App.register({
   nav: () => [["Systems"], ...SYS.map(([k, n]) => [k, "✶", n]), ["Lists"], ["all", "☰", "All places"], ["favs", "★", "Favorites & visited", (cfg?.fav.length || 0) + (cfg?.visited.length || 0) || ""], ["About"], ["about", "ⓘ", "Data Source"]],
   onNav: key => { UI.view = key; if (isSys(key)){ if (key !== M.sysShown){ UI.sel = null; UI.from = UI.to = null; } cfg.sys = key; persist(); } },
   render: () => { if (!isSys(UI.view)) drop(); return isSys(UI.view) ? viewSystem() : UI.view === "about" ? viewAbout() : viewList(); },
-  after: () => { if (isSys(UI.view)) setTimeout(mount, 0); },
+  after: () => { if (isSys(UI.view)) setTimeout(() => { mount(); mountStation(); }, 0); },
   leave: () => { drop(); stopPlayer(); },
   wide: () => isSys(UI.view),
   onClick, onInput, onChange,
   focusSearch: () => document.querySelector("[data-smq],[data-smlq]")?.focus(),
+  showTrip,
   sideFoot: () => "DATA · GAME FILES",
 });
 })();

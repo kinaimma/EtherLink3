@@ -9,7 +9,7 @@ let LOC, ORES, SHIP_ORES, HEADS, HEAD, GADGETS, GADGET, MODS, MOD;
 const K_W_PER_KG = 0.36; // crack threshold, W per kg of rock: SCMiner's 5.0 calculator (3,900 W cracks 10,833 kg at 0% resistance)
 const DATA = {version: MN_VERSION, date: MN_DATE, game: false};
 function derive(src){
-  LOC = src.locs.map(([sys,name,type,g,hazard,laser,roc,fps,env,gear,ground]) => ({sys, name, type, g, hazard, laser:parseOres(laser), roc:parseOres(roc), fps:parseOres(fps), env: env || "", gear: gear ?? MN_HAZARD_GEAR[hazard] ?? "",
+  LOC = src.locs.map(([sys,name,type,g,hazard,laser,roc,fps,env,gear,ground,inside]) => ({sys, name, type, g, hazard, laser:parseOres(laser), roc:parseOres(roc), fps:parseOres(fps), env: env || "", gear: gear ?? MN_HAZARD_GEAR[hazard] ?? "", inside: inside || {},
     ground: (ground || []).map(([m, where, kind, dens, ores]) => ({m, where, kind, dens, ores: parseOres(ores)}))}));
   ORES = {};
   for (const [name,value,rs,head,gadget] of src.ores) ORES[name] = {name, value, rs, head, gadget, method:"Ship"};
@@ -107,7 +107,7 @@ async function pickFromShipyard(){
   let list = [];
   try { list = await sy.miningLoadouts(); } catch(e){}
   const el = document.getElementById("mnPick"); if (!el) return;
-  if (!list.length){ el.innerHTML = `<p class="hint" style="margin-top:0">No mining loadouts in Shipyard yet. Load a Prospector, Golem or MOLE there (or save one to the hangar) and it shows up here.</p>`; return; }
+  if (!list.length){ el.innerHTML = `<p class="hint" style="margin-top:0">No mining loadouts in Shipyard</p>`; return; }
   el.innerHTML = `<div class="plist">${list.map((f, i) => `<div class="prow"><div class="prow-main" data-mnpick="${i}" style="grid-template-columns:1fr auto;cursor:pointer"><div><div class="prow-name">${esc(f.label)}</div><div class="prow-rw">${esc(f.shipName)} · ${f.lasers.map(l => esc(l.head || "empty") + (l.mods.length ? " + " + l.mods.map(esc).join(", ") : "")).join(" | ")}</div></div><span class="chev">＋</span></div></div>`).join("")}</div>`;
   el.onclick = e => { const b = e.target.closest("[data-mnpick]"); if (!b) return; App.closeModal(); addFit(list[+b.dataset.mnpick]); };
 }
@@ -173,7 +173,8 @@ function fromGame(doc){
     seen.add(key);
     const gh = gameHazard(g);
     const grav = g.kind === "Belt" ? 0 : g.gravity > 0 ? g.gravity : b ? b[3] : 0;   // the game's surface gravity
-    src.locs.push([g.system, name, g.kind, grav, gh.label, listStr(ship), listStr(g.roc), listStr(g.fps), envText(g), gh.gear]);
+    // (12-25) shipIn: the rock types an ore only comes inside there (Titanium on Daymar: inside Agricium rocks)
+    src.locs.push([g.system, name, g.kind, grav, gh.label, listStr(ship), listStr(g.roc), listStr(g.fps), envText(g), gh.gear, undefined, lag ? null : g.shipIn || null]);
   }
   for (const r of MN_LOCATIONS_RAW) if (!seen.has(r[0] + "|" + r[1]) && !(doc.locations || []).some(g => bakedLoc(g) === r)) src.locs.push(r);
   src.locs.sort((a, b) => a[1].localeCompare(b[1]));
@@ -237,7 +238,7 @@ function whereFor(ore){
       if (!hit || !(hit.p > 0)) continue;
       // (12-24) SCMiner lists some planets (Nyx I) by ground type: the share is of rocks on that ground
       const on = l.ground.filter(g => g.m === method && g.ores.some(o => o.ore === ore)).sort((a, b) => b.ores.find(o => o.ore === ore).p - a.ores.find(o => o.ore === ore).p);
-      rows.push({l, p: on.length ? on[0].ores.find(o => o.ore === ore).p : hit.p, method, on});
+      rows.push({l, p: on.length ? on[0].ores.find(o => o.ore === ore).p : hit.p, method, on, inside: method === "Ship" ? l.inside[ore] || null : null});
     }
   }
   return rows.sort((a,b) => b.p - a.p || a.l.name.localeCompare(b.l.name));
@@ -306,9 +307,9 @@ function viewWhere(){
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sm ghost" data-uex="sell|${esc(o.name)}">Where to sell ${esc(o.name)} ▲</button><button class="btn sm ghost" data-uex="buy|${esc(o.name)}">Where to buy it ▼</button></div>
     <div class="toolbar mt"><div class="chips">${["All", ...SYSTEMS].map(s => `<button class="chip sys-chip ${s !== "All" ? "c-" + s.toLowerCase() : ""} ${UI.oreSys === s ? "on" : ""}" data-oresys="${s}">${s}<span class="n">${s === "All" ? whereFor(o.name).length : whereFor(o.name).filter(r => r.l.sys === s).length}</span></button>`).join("")}</div></div>
     ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Location</th><th>System</th><th>Type</th><th>Method</th><th>Abundance</th><th>Gravity</th><th>Hazard</th><th>Suggested gear</th></tr></thead><tbody>
-      ${rows.map(r => `<tr class="${best.includes(r) ? "hl" : ""}"><td><button class="linkish" data-loc="${esc(r.l.name)}">${esc(r.l.name)}</button>${r.on?.length ? `<div class="mn-on">on ${onTxt(r.on)}</div>` : ""}</td><td>${UIx.sys(r.l.sys)}</td><td>${esc(r.l.type)}</td><td>${r.method}</td><td><div class="pctbar">${UIx.pctBar(r.p)}<span>${r.p}%</span></div></td><td class="num">${gTxt(r.l)}</td><td title="${esc(r.l.env)}">${esc(r.l.hazard || "—")}${r.l.env ? ` <span class="muted" style="font-size:11px">ⓘ</span>` : ""}</td><td class="muted">${esc(r.l.gear || "—")}</td></tr>`).join("")}
+      ${rows.map(r => `<tr class="${best.includes(r) ? "hl" : ""}"><td><button class="linkish" data-loc="${esc(r.l.name)}">${esc(r.l.name)}</button>${r.on?.length ? `<div class="mn-on">on ${onTxt(r.on)}</div>` : ""}</td><td>${UIx.sys(r.l.sys)}</td><td>${esc(r.l.type)}</td><td>${r.method}</td><td><div class="pctbar">${UIx.pctBar(r.p)}<span>${r.p}%</span></div>${r.inside ? `<div class="mn-on">inside ${esc(r.inside.join(" / "))} rocks</div>` : ""}</td><td class="num">${gTxt(r.l)}</td><td title="${esc(r.l.env)}">${esc(r.l.hazard || "—")}${r.l.env ? ` <span class="muted" style="font-size:11px">ⓘ</span>` : ""}</td><td class="muted">${esc(r.l.gear || "—")}</td></tr>`).join("")}
     </tbody></table></div>` : `<div class="empty" style="padding:24px">No ${esc(o.name)} listed in ${esc(UI.oreSys)}.</div>`}
-    <p class="hint mt">Abundance is the share of deposits at that location that roll this ore${DATA.game ? ", from your game files, in SCMiner's way of counting (Lagrange fields: share of all spawns there, salvage included)" : ", as listed by SCMiner"}. Rows don't always add up to 100%. Hover a hazard for the full atmosphere.</p>
+    <p class="hint mt">Abundance is the share of deposits at that location that roll this ore${DATA.game ? ", from your game files, in SCMiner's way of counting (Lagrange fields: share of all spawns there, salvage included)" : ", as listed by SCMiner"}. Rows don't always add up to 100%. "Inside" means there are no rocks of this ore there: it comes in another ore's rocks, and the share is of those rocks. Hover a hazard for the full atmosphere.</p>
   </div>`;
   return h;
 }
@@ -317,7 +318,7 @@ function viewLocations(){
   let list = LOC.filter(l => (UI.locSys === "All" || l.sys === UI.locSys) && (UI.locType === "All" || l.type === UI.locType));
   if (q) list = list.filter(l => (l.name + " " + l.sys + " " + [...l.laser, ...l.roc, ...l.fps].map(o => o.ore).join(" ")).toLowerCase().includes(q));
   const oreRows = arr => arr.slice().sort((a,b) => b.p - a.p).map(o => `<div style="display:grid;grid-template-columns:120px 1fr 40px;gap:8px;align-items:center;margin:4px 0"><button class="linkish" data-ore="${esc(o.ore)}" style="text-align:left">${esc(o.ore)}</button>${UIx.pctBar(o.p)}<span class="mono" style="font-size:12px;color:var(--acc2);text-align:right">${o.p}%</span></div>`).join("");
-  const oreList = (label, arr) => arr.length ? `<div class="lbl" style="margin-top:10px">${label}</div>${arr.slice().sort((a,b) => b.p - a.p).map(o => `<div style="display:grid;grid-template-columns:120px 1fr 40px;gap:8px;align-items:center;margin:4px 0"><button class="linkish" data-ore="${esc(o.ore)}" style="text-align:left">${esc(o.ore)}</button>${UIx.pctBar(o.p)}<span class="mono" style="font-size:12px;color:var(--acc2);text-align:right">${o.p}%</span></div>`).join("")}` : "";
+  const oreList = (label, arr, ins = {}) => arr.length ? `<div class="lbl" style="margin-top:10px">${label}</div>${arr.slice().sort((a,b) => b.p - a.p).map(o => `<div style="display:grid;grid-template-columns:120px 1fr 40px;gap:8px;align-items:center;margin:4px 0"><button class="linkish" data-ore="${esc(o.ore)}" style="text-align:left" ${ins[o.ore] ? `title="No ${esc(o.ore)} rocks here: it comes inside ${esc(ins[o.ore].join(" / "))} rocks"` : ""}>${esc(o.ore)}${ins[o.ore] ? `<small class="muted"> in ${esc(ins[o.ore].join("/"))}</small>` : ""}</button>${UIx.pctBar(o.p)}<span class="mono" style="font-size:12px;color:var(--acc2);text-align:right">${o.p}%</span></div>`).join("")}` : "";
   // (12-24) by ground type, with the biomes SCMiner puts each ground in
   const groundList = l => [["Ship", "Ship mining"], ["ROC", "ROC"], ["FPS", "Hand mining"]].map(([m, label]) => {
     const gs = l.ground.filter(g => g.m === m); if (!gs.length) return "";
@@ -327,10 +328,10 @@ function viewLocations(){
   h += `<div class="toolbar"><div class="search"><input class="inp" id="searchBox" placeholder="Search locations or ores…  ( / )" value="${esc(UI.locQ)}" data-fkey="locq" data-input="locQ"></div>
     <div class="chips">${["All", ...SYSTEMS].map(s => `<button class="chip sys-chip ${s !== "All" ? "c-" + s.toLowerCase() : ""} ${UI.locSys === s ? "on" : ""}" data-locsys="${s}">${s}</button>`).join("")}</div>
     <div class="chips">${["All","Planet","Moon","Belt"].map(s => `<button class="chip ${UI.locType === s ? "on" : ""}" data-loctype="${s}">${s}</button>`).join("")}</div></div>`;
-  if (!list.length) return h + UIx.empty("∅", "No matches", "Try another search or filter.");
+  if (!list.length) return h + UIx.empty("∅", "No matches", "");
   h += `<div class="lgrid">` + list.map(l => `<div class="panel lcard" id="loc-${slug(l.name)}"><h4>${esc(l.name)}</h4>
     <div style="display:flex;gap:6px;flex-wrap:wrap">${UIx.sys(l.sys)}<span class="tag">${esc(l.type)}</span><span class="tag">${gTxt(l)}</span>${l.hazard ? `<span class="tag fav">${esc(l.hazard)}</span>` : ""}</div>
-    ${l.ground.length ? groundList(l) : oreList("Ship mining", l.laser) + oreList("ROC", l.roc) + oreList("Hand mining", l.fps)}
+    ${l.ground.length ? groundList(l) : oreList("Ship mining", l.laser, l.inside) + oreList("ROC", l.roc) + oreList("Hand mining", l.fps)}
     ${l.env ? `<div class="hint mt">Atmosphere (game files): ${esc(l.env)}</div>` : ""}
     ${l.gear ? `<div class="hint mt">Gear: ${esc(l.gear)}</div>` : ""}</div>`).join("") + `</div>`;
   return h;
@@ -343,8 +344,24 @@ function viewLocations(){
 const SIG_OTHER = [["ROC deposit", "ground", 4000, "Size only: the gem can't be identified from this value"], ["Hand deposit", "ground", 3000, "Size only: the gem can't be identified from this value"],
   ["Salvage panel", "debris", 2000, ""], ["Wreck debris S", "debris", 1700, ""], ["Wreck debris M", "debris", 1850, ""], ["Wreck debris L", "debris", 2400, ""], ["Wreck debris (capital)", "debris", 3000, ""]];
 const SIG_KIND = {ship: "Ship rock", ground: "ROC / hand", debris: "Salvage"};
-function sigTable(){
-  const kinds = UI.sigKinds || "ship,ground,debris";
+/* (KinaImma 12-27) hand and ROC deposits share signatures with salvage, but salvage is only ever in space and hand
+   mining only on a planet or moon: where you are (Game.log) settles it */
+const envOf = bt => /^(planet|moon|outpost|city)$/.test(bt || "") ? "ground" : /^(space|station|lagrange|jumppoint)$/.test(bt || "") ? "space" : "";
+const ENV_SKIP = {ground: "debris", space: "ground"};
+/* (12-27) a hand or ROC deposit scans the same whatever the gem, but each planet or moon has its own: on one, list the
+   gems it can be (from the game's mining locations) */
+function locHere(){
+  const b = String(AS.body || "").toLowerCase(), inner = (b.match(/\(([^)]+)\)/) || [])[1];
+  if (!b || AS.env !== "ground") return null;
+  return LOC.find(l => l.name.toLowerCase() === b) || (inner && LOC.find(l => l.name.toLowerCase() === inner)) || LOC.find(l => b.includes(l.name.toLowerCase()) && /moon|planet/i.test(l.type)) || null;
+}
+function gemsHere(r){
+  const l = r.name === "Hand deposit" ? "fps" : r.name === "ROC deposit" ? "roc" : ""; if (!l) return "";
+  const at = locHere(); if (!at) return "";
+  return at[l].length ? at[l].map(x => `${x.ore}${x.p ? ` ${x.p}%` : ""}`).join(", ") : "none known here";
+}
+function sigTable(useEnv = true){
+  const skip = useEnv ? ENV_SKIP[AS.env] : "", kinds = (UI.sigKinds || "ship,ground,debris").split(",").filter(k => k !== skip).join(",");
   const rows = Object.values(ORES).filter(o => o.rs).map(o => ({name: o.name, kind: "ship", base: o.rs, o}));
   for (const [name, kind, base, note] of SIG_OTHER) rows.push({name, kind, base, note});
   return rows.filter(r => kinds.includes(r.kind));
@@ -370,8 +387,8 @@ function logScan(sig){
 }
 /* Auto mode: the app reads the scan number off the HUD (sigscan.go, a port of sc-signature's reader) while
    Star Citizen is the active window, and fills it in here. Screen pixels only; the game is never touched. */
-const AS = {st: null, seq: -1, timer: 0, msg: "", key: ""};
-const sigBases = () => [...new Set(sigTable().map(r => r.base))];
+const AS = {st: null, seq: -1, timer: 0, msg: "", key: "", env: "", body: "", envAt: 0};
+const sigBases = () => [...new Set(sigTable(false).map(r => r.base))];
 async function autoSync(){
   if (!App.desktop) return;
   try {
@@ -381,7 +398,14 @@ async function autoSync(){
   autoRefresh(); autoTimer();
 }
 function autoTimer(){ clearTimeout(AS.timer); if (UI.sigAuto && App.desktop) AS.timer = setTimeout(autoPoll, 700); }
+function envPoll(){
+  if (!App.desktop || Date.now() - AS.envAt < 3000) return; AS.envAt = Date.now();
+  if (!AS.glOn){ AS.glOn = true; App.api("/api/gamelog", {json: {enabled: true, user: "mining"}}).catch(() => {}); }
+  App.api("/api/gamelog").then(r => { const st = r?.state || r || {}, env = envOf(st.bodyType), body = st.body || "";
+    if (env !== AS.env || body !== AS.body){ AS.env = env; AS.body = body; if (App.cur?.id === "mining" && UI.view === "scanner") App.render(true); } }).catch(() => {});
+}
 async function autoPoll(){
+  envPoll();
   try {
     const st = await App.api("/api/sigscan");
     AS.st = st;
@@ -414,15 +438,21 @@ function autoStatus(){
   if (st.value) line += ` · last read <b>${fmtNum(st.value)}</b> <span class="muted">${esc(new Date(st.valueAt).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}))}</span>`;
   return line;
 }
+/* (12-27) the button puts Ether Link in front, so it counts down 5 s for you to alt-tab back, then saves once the game
+   is in front. A hotkey (HUD › Settings) saves straight away from inside the game. */
 async function autoCapture(){
-  AS.msg = "Saving…"; App.render(true);
+  if (AS.capping) return; AS.capping = true;
+  for (let n = 5; n > 0; n--){ AS.msg = `Switch to Star Citizen · saving in ${n}`; App.render(true); await new Promise(r => setTimeout(r, 1000)); }
+  AS.msg = "Waiting for Star Citizen"; App.render(true);
   try {
-    const r = await App.api("/api/sigscan/capture", {method: "POST"});
-    AS.msg = r.error ? r.error : "Saved. Alt-tab out and send the newest files from the captures folder.";
+    const r = await App.api("/api/sigscan/capture?delay=0", {method: "POST", timeout: 45000});
+    AS.msg = r.error ? r.error : "Saved. Send the newest files from the captures folder.";
   } catch(e){ AS.msg = e.message; }
-  App.render(true);
+  AS.capping = false; App.render(true);
 }
+const capKey = () => App.sec("hud")?.keys?.sigcap || "";
 function viewScanner(){
+  envPoll();
   const sig = Math.round(parseFloat(String(UI.sig).replace(/[^\d.]/g, "")));
   const matches = sigMatches(sig, +UI.tol || 1);
   const ores = Object.values(ORES).filter(o => o.rs).sort((a,b) => a.rs - b.rs);
@@ -434,15 +464,16 @@ function viewScanner(){
     <div class="toolbar" style="margin-bottom:10px"><div class="chips"><button class="chip ${UI.sigAuto ? "" : "on"}" data-sigauto="0">Manual</button><button class="chip ${UI.sigAuto ? "on" : ""}" data-sigauto="1" ${App.desktop ? "" : "disabled"}>Auto</button></div>
       ${UI.sigAuto ? `<span style="font-size:13px">${autoStatus()}</span>` : `<span class="hint" style="margin:0">Auto reads the number off your HUD while you play.</span>`}</div>
     ${UI.sigAuto ? `<div class="toolbar" style="margin:-2px 0 10px"><span class="hint" style="margin:0">Reads the pin readout above the compass while Star Citizen is the active window. Screen pixels only; nothing in the game is touched. A number shows only when the reader is sure.</span>
-      <button class="btn sm ghost" data-sigcap title="Saves a screenshot of the game window and the two strips the reader looks at, so it can be tuned">Save what it sees</button><button class="btn sm ghost" data-sigcapdir>Captures folder</button></div>
-      ${AS.msg ? `<div class="note-box" style="margin:0 0 10px">${esc(AS.msg)}</div>` : ""}` : ""}
+      ${App.debugTools() ? `<span class="dbg-tag" title="Test builds only">Debug</span><button class="btn sm ghost" data-sigcap ${AS.capping ? "disabled" : ""} title="Saves a screenshot of the game window and the two strips the reader looks at, so it can be tuned">Save what it sees${capKey() ? ` · ${esc(capKey())}` : ""}</button><button class="btn sm ghost" data-sigcapdir>Captures folder</button>` : ""}</div>
+      ${AS.msg && App.debugTools() ? `<div class="note-box" style="margin:0 0 10px">${esc(AS.msg)}</div>` : ""}` : ""}
     <div class="search big"><input class="inp" id="searchBox" inputmode="numeric" placeholder="${UI.sigAuto ? "Filled in from your HUD; you can still type a number" : "Type the signature you see, e.g. 9510, then Enter to log it"}" value="${esc(UI.sig)}" data-fkey="sig" data-input="sig" data-siglog></div>
-    <div class="toolbar mt"><div class="chips">${Object.entries(SIG_KIND).map(([k, l]) => `<button class="chip ${kinds.includes(k) ? "on" : ""}" data-sigkind="${k}">${l}</button>`).join("")}</div>
+    <div class="toolbar mt"><div class="chips">${Object.entries(SIG_KIND).map(([k, l]) => { const out = ENV_SKIP[AS.env] === k;
+        return `<button class="chip ${kinds.includes(k) && !out ? "on" : ""} ${out ? "off" : ""}" data-sigkind="${k}" ${out ? `title="${AS.env === "ground" ? `Not on ${esc(AS.body || "a planet or moon")}` : "Not in space"}"` : ""}>${l}</button>`; }).join("")}</div>
       <span class="lbl" style="margin:0 0 0 auto">If nothing fits exactly</span><div class="chips">${[0.5,1,2].map(t => `<button class="chip ${+UI.tol === t ? "on" : ""}" data-tol="${t}">±${t}%</button>`).join("")}</div></div>
     ${!UI.sig ? `<p class="hint">A cluster scans as one rock's signature times the number of rocks, so 9,510 is 3 × Quantainium (3,170). Every exact fit is listed. When two fit, check where you are.</p>` :
       matches.length ? `${exact ? (matches.length > 1 ? `<div class="note-box warn" style="margin:8px 0">${matches.length} things fit this number exactly. Check where you are.</div>` : "") : `<div class="note-box" style="margin:8px 0">No exact fit. Closest within ±${UI.tol}%:</div>`}
         <div class="plist">${matches.slice(0, 8).map((m,i) => `<div class="prow ${i === 0 && exact ? "on" : ""}"><div class="prow-main" style="grid-template-columns:auto 1fr auto;cursor:default"><span class="tag ${m.exact ? "good" : ""}" style="font-size:13px;padding:5px 10px">${m.n}×</span>
-          <div><div class="prow-name">${esc(m.r.name)} <span class="muted" style="font-size:12px">${SIG_KIND[m.r.kind]}</span> ${m.o ? Inv.badge(m.o.name, {unit: "SCU"}) : ""}</div><div class="prow-rw">${fmtNum(m.r.base)} × ${m.n} = ${fmtNum(m.v)}${m.exact ? " · exact" : ` · off by ${m.d.toFixed(2)}%`}${m.r.note ? ` · ${esc(m.r.note)}` : ""}</div></div>
+          <div><div class="prow-name">${esc(m.r.name)} <span class="muted" style="font-size:12px">${SIG_KIND[m.r.kind]}</span> ${m.o ? Inv.badge(m.o.name, {unit: "SCU"}) : ""}</div><div class="prow-rw">${fmtNum(m.r.base)} × ${m.n} = ${fmtNum(m.v)}${m.exact ? " · exact" : ` · off by ${m.d.toFixed(2)}%`}${gemsHere(m.r) ? ` · ${esc(AS.body)}: ${esc(gemsHere(m.r))}` : m.r.note ? ` · ${esc(m.r.note)}` : ""}</div></div>
           <div class="prow-tags">${m.o?.value ? `<span class="tag fav">${fmtNum(m.o.value)} /SCU</span>` : ""}${m.o ? `<button class="btn sm ghost" data-ore="${esc(m.o.name)}" data-goto="where">Where</button>` : ""}</div></div></div>`).join("")}</div>` :
       `<div class="note-box">Nothing fits within ±${UI.tol}%. It may be a cluster of more than 15, a ship, or something not in the table.</div>`}
     ${sigLog().length ? `<div class="panel-title mt">Recent scans <button class="linkish" data-sigclear style="margin-left:8px;font-weight:400;letter-spacing:0;text-transform:none">clear</button></div>

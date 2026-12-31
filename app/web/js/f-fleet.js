@@ -5,7 +5,6 @@
    - What you send is built here, once a second, from what this app already reads: telemetry (when the game serves it:
      ship, hull, shield faces, vitals, location) and Game.log (system, planet or station, quantum target), plus what you
      set by hand (ship, status, a short note). Each part can be switched off. aUEC is never sent.
-   - The Star Map shows fleet members too (App.byId.fleet.positions()).
    - Hosting can open the port on the router by itself (UPnP / NAT-PMP / PCP, portmap.go); the address box says whether it
      worked, whether the internet provider's shared address (CGNAT) blocks it, and whether the fleet answers from outside. */
 (() => {
@@ -42,15 +41,11 @@ function packId(cls){
 /* ---------- my status ---------- */
 /* what you wear and hold on foot, from Game.log (KinaImma 12-19 19:34: on-foot members as their own armour hologram, gun
    in hand when it's out): armour classes, the gun in your right hand and its kind (pistol or rifle stance), the helmet */
-function gearNames(){
-  if (F.gn || (F.gnAsk || 0) > Date.now()) return F.gn; F.gnAsk = Date.now() + 30000;
-  App.api("/api/gamedata?name=gearnames").then(r => { if (r?.items) F.gn = r.items; }).catch(() => {});
-  return null;
-}
+function gearNames(){ return Names.gearTable(); }   // (12-26) one shared copy, asked again every 5 s while it's built
 const KIT_PORTS = ["wep_stocked_2", "wep_stocked_3", "wep_sidearm", "utility_attach_1", "utility_attach_2", "medPen_attach_1", "medPen_attach_2",
   "oxyPen_attach_1", "oxyPen_attach_2", "grenade_attach_1", "grenade_attach_2", "grenade_attach_3", "grenade_attach_4"];
 function myKit(vs){
-  const gear = F.gl?.state?.gear; if (!gear || vs) return null;
+  const gear = F.gl?.state?.gear; if (!gear) return null;   // (12-25) sent in a ship too: On foot shows a seated crew member's armour
   const isH = x => x && /helmet/.test(x.class) && !/backpack/.test(x.class);
   const helm = gear.Armor_Helmet ? "on" : isH(gear.weapon_attach_hand_right) || isH(gear.weapon_attach_hand_left) ? "hand" : isH(gear.helmethook_attach) ? "hook" : "off";
   const p = ["Armor_Undersuit", "Armor_Torso", "Armor_Arms", "Armor_Legs", "backpack", "Armor_Helmet"].map(k => gear[k]?.class).filter(Boolean);
@@ -83,7 +78,8 @@ function myStatus(){
   const vs = fr?.vehicle?.state, act = fr?.actor || {}, vit = act.vitals || {}, ast = act.state || {};
   const g = x => x && x.max ? Math.max(0, Math.min(1, x.current / x.max)) : null;
   /* no timestamp in here: the live link only sends my status when it changes, and the host stamps "seen" itself */
-  const out = {v: 1, tag: autoTag(fr), note: "", src: fr ? "telemetry" : F.gl ? "gamelog" : "none"};
+  const out = {v: 1, tag: autoTag(fr), note: "", src: fr ? "telemetry" : F.gl ? "gamelog" : "none",
+    gl: F.gl?.path && !F.gl.error ? 1 : 0};   // (12-25) whether my Game.log reads: crew can tell why my armour or ship owner is missing
   if (cfg.share.ship){
     const tid = vs ? packId(vs.class_name) : "";
     const id = tid;
@@ -102,7 +98,12 @@ function myStatus(){
     if (ast.locomotion) out.vitals.move = ast.locomotion; }
   if (cfg.share.loc){
     const hier = ast.location?.hierarchy || [];
-    out.loc = {system: s.system || "", body: s.body || "", type: s.bodyType || "", place: s.location || "", armistice: !!s.armistice, jur: s.jurisdiction || "",
+    /* (12-25) the game's own location (telemetry, top-down: Stanton System › Stanton › Crusader › Cellin) beats Game.log's,
+       which 5.0 only updates at landing areas: it kept "Jump point (Pyro)" all the way to Cellin, so Fleet showed the wrong
+       place and split one MOLE's crew in two */
+    const hn = hier.map(h => h.display_name || h.id).filter(Boolean), inGame = !fr?.game?.state || fr.game.state === "GAME_STATE_IN_GAME";
+    const tb = inGame && hn.length > 1 ? hn[hn.length - 1] : "", ts = inGame && hn.length ? hn[0].replace(/\s+system$/i, "") : "";
+    out.loc = {system: ts || s.system || "", body: tb || s.body || "", type: tb && tb !== s.body ? "" : s.bodyType || "", place: s.location || "", armistice: !!s.armistice, jur: s.jurisdiction || "",
       qt: s.qtTarget && (s.qtSelectedAt || 0) > (s.qtArrivedAt || 0) && Date.now() - s.qtSelectedAt < 600000 ? s.qtTarget : "",
       hier: hier.map(h => h.display_name || h.id).filter(Boolean).slice(-4)};
   }
@@ -215,7 +216,7 @@ function stateOf(m, now){
 const RANK = {crit: 0, warn: 1, lost: 2, ok: 3, you: 4};
 function view(){
   ships();
-  if (!App.desktop) return demoOn() ? viewFleet(demoSnap()) : UIx.head("Fleet", "Fleet") + UIx.empty("⬡", "Needs the desktop app", "Fleets connect Ether Link apps to each other.");
+  if (!App.desktop) return demoOn() ? viewFleet(demoSnap()) : UIx.head("Fleet", "Fleet") + UIx.empty("⬡", "Needs the desktop app", "");
   const s = F.snap;
   if (!s) return demoOn() ? viewFleet(demoSnap()) : UIx.head("Fleet", "Fleet") + UIx.loading("Starting the fleet link…");
   if (!s.mode) return demoOn() && !UI.setup ? viewFleet(demoSnap()) : viewSetup();
@@ -297,7 +298,7 @@ function killsUpdate(s){
   for (const ls of document.querySelectorAll("[data-flkl]")){ const key = vk + "#" + K.slice(0, 30).map(k => k.who + k.at).join("|") + Math.floor(now / 30000);
     if (ls._k !== key){ ls._k = key;
       ls.innerHTML = K.length ? K.slice(0, 30).map(k => killRow(k, now, false)).join("")
-        : `<p class="bg-empty">${viewOf() === "party" ? "No kills yet this session" : "No kills in this fleet view yet"}</p>`; } }
+        : `<p class="bg-empty">No kills</p>`; } }
 }
 function shareH(){
   return `<div class="panel fl-share"><div class="lbl">Data share settings</div>
@@ -340,7 +341,7 @@ function viewSetup(){
    Squads A–E: the host puts anyone in one; everyone can pick or leave one for themselves (fleet.go). ---------- */
 const SQUADS = ["A", "B", "C", "D", "E"];
 const SQC = {A: "#a98bff", B: "#5ee08a", C: "#ff7ab8", D: "#6fa8ff", E: "#ffd257", "": "#7fa3b6"};
-const placeOf = st => { const l = st?.loc || {}; return {key: ((l.body || l.place || "") + "|" + (l.system || "")).toLowerCase(), name: l.body || l.place || "", sys: l.system || "", near: (l.hier || [])[1] || ""}; };
+const placeOf = st => { const l = st?.loc || {}; return {key: ((l.body || l.place || "") + "|" + (l.system || "")).toLowerCase(), name: l.body || l.place || "", sys: l.system || "", near: (l.hier || []).length > 2 ? l.hier[l.hier.length - 2] : ""}; };   // the place's parent (Cellin → Crusader); hier runs top-down
 /* who's here: members at the same planet / moon / station as you (everyone when your own location isn't known) */
 function battleGroup(s, list){
   const fl = s.fleet || {}, me = list.find(x => x.m.id === fl.you);
@@ -489,7 +490,7 @@ function partyH(s, list, now){
         <small>${sh?.name || sh?.id ? esc(Names.ship(sh.name || sh.cls) || shipName(sh.id)) + (crew(x) > 1 ? ` · ${crew(x)} aboard` : "") + (sh.from ? ` · from the ${esc(shortShip(sh.from))}` : "") : x.st.onFoot ? "On foot" : "—"}</small></div>
         <div class="bg-pml"><b>${esc(p.name || "—")}</b><small>${esc([p.near, p.sys].filter(Boolean).join(" · "))}</small></div><span class="bg-dots">⋮</span></div>
       ${open ? `<div class="bg-menu">${canMove(s, x.m) ? `<div class="bg-sqbtns">${[...SQUADS, ""].map(q => `<button class="${(x.m.squad || "") === q ? "on" : ""}" style="--sq:${SQC[q]}" data-flsquad="${esc(x.m.id)}:${q}">${q || "None"}</button>`).join("")}</div>` : ""}
-        <div class="bg-mb"><button class="btn ghost xs" data-flview="${esc(x.m.id)}">View ship</button>${me ? "" : `<button class="btn ghost xs ${customSet().has(x.m.name) ? "on" : ""}" data-flcustom="${esc(x.m.name)}">${customSet().has(x.m.name) ? "In Custom Fleet ✓" : "Add to Custom Fleet"}</button>`}${x.st.loc?.system && App.byId.starmap ? `<button class="btn ghost xs" data-flmap="${esc(x.m.id)}">Star Map</button>` : ""}
+        <div class="bg-mb"><button class="btn ghost xs" data-flview="${esc(x.m.id)}">View ship</button>${me ? "" : `<button class="btn ghost xs ${customSet().has(x.m.name) ? "on" : ""}" data-flcustom="${esc(x.m.name)}">${customSet().has(x.m.name) ? "In Custom Fleet ✓" : "Add to Custom Fleet"}</button>`}
         ${host && !x.m.host ? `<button class="btn ghost xs ${UI.kick === x.m.id ? "bad" : ""}" data-flkick="${esc(x.m.id)}">${UI.kick === x.m.id ? "Tap again to remove" : "Remove from fleet"}</button>` : ""}</div>
         ${x.st.note ? `<div class="fl-note">“${esc(x.st.note)}”</div>` : ""}<div class="muted bg-seen">${x.state === "lost" ? "No contact · " : ""}${ago(now - x.m.seen)}</div></div>` : ""}</div>`; };
   const rest = list.filter(x => x !== mine);
@@ -565,12 +566,6 @@ function detail(fresh){
      doesn't blink and keeps its scroll (data-keepscroll) */
   F.dOn = true; F.dHtml = html;
 }
-/* one member's card for other apps (the Star Map, KinaImma 12-19): the same panel, with "View in Interlink" */
-function memberCard(id){
-  const s = F.snap?.mode ? F.snap : demoOn() ? demoSnap() : null; if (!s) return "";
-  const x = listOf(s).find(y => y.m.id === id); if (!x) return "";
-  return detailHtml(s, [x], Date.now(), {close: "data-smmclose", read: "data-smread"});
-}
 function detailHtml(s, crew, now, o = {}){
   const fl = s.fleet || {};
   const demoT = (now - (F.t0 ||= now)) / 1000;
@@ -615,7 +610,7 @@ function detailHtml(s, crew, now, o = {}){
       ${kv("Doors", vs?.doors ? en(vs.doors.lock_state, /^DOOR_LOCK_STATE_/) : null)}</div>
     ${vs?.power ? `<div class="bgd-pw">${PW.filter(([k]) => k in pw).map(([k, l]) => `<span class="${pw[k] ? "on" : ""}"><i></i>${l}</span>`).join("")}</div>` : ""}</div>`;
   // the crew
-  const gn = c => gearNames()?.[c]?.[0] || String(c || "").replace(/_/g, " ");
+  const gn = c => Names.gear(c);
   const kit = lead.st.onFoot && lead.st.kit && typeof lead.st.kit === "object" ? lead.st.kit : null, kitP = Array.isArray(kit?.p) ? kit.p : [], kitH = !kit ? "" : `<div class="bgd-sec"><div class="bgd-st">Loadout</div><div class="bgd-grid">
       ${kv("In hands", kit.h ? gn(kit.h) : "Nothing")}${kv("Helmet", ({on: "On", off: "Off", hook: "On the belt", hand: "In hand"})[String(kit.hm)] || "—")}
       ${kitP.filter(c => !/undersuit|helmet|backpack/i.test(c)).slice(0, 1).map(c => kv("Armour", gn(c))).join("")}${kitP.filter(c => /backpack/i.test(c)).map(c => kv("Backpack", gn(c))).join("")}
@@ -687,17 +682,6 @@ async function mount(here, s){
 const slotKeyOf = id => F.slotOf?.[id] || id;
 function drop(){ if (F.viewer){ F.viewer.dispose(); F.viewer = null; } }
 
-/* ---------- star map hook ---------- */
-function positions(){
-  const s = F.snap; if (!s?.mode) return [];
-  const fl = s.fleet || {}, now = fl.now || Date.now();
-  return (fl.members || []).filter(m => m.id !== fl.you && m.status?.loc?.system).map(m => { const st = m.status, qt = st.tele?.vehicle?.state?.quantum_travel || {};
-    return {id: m.id, name: m.name, state: stateOf(m, now), loc: st.loc, ship: st.ship?.id || "", shipName: st.ship?.name || "", onFoot: !!st.onFoot,
-      // in quantum: where to, the game's state, and (with Readouts shared) the distance left, for the marker's place on the line
-      qt: /TRAVEL|SPOOL|ALIGN|CALIBRAT/.test(String(st.ship?.qt || qt.state || "")) ? {to: st.loc?.qt || qt.destination?.display_name || "", state: String(st.ship?.qt || qt.state || ""),
-        left: qt.remaining_distance_m != null ? +qt.remaining_distance_m : null, eta: qt.eta_seconds != null ? +qt.eta_seconds : null} : null}; });
-}
-
 /* ---------- actions ---------- */
 function setSquad(id, sq){
   if (F.snap?.mode) return act({action: "squad", id: id === F.snap.fleet?.you ? "" : id, squad: sq});
@@ -751,8 +735,6 @@ function onClick(e){
   if ((el = q("[data-flsqed]"))){ e.stopPropagation(); UI.sqEdit = el.dataset.flsqed; UI.sqDraft = null; return App.render(true); }
   if ((el = q("[data-flcustom]"))){ e.stopPropagation(); const n = el.dataset.flcustom, c = customSet(); c.has(n) ? c.delete(n) : c.add(n); cfg.fleetCustom = [...c]; App.saveSettings(); return App.render(); }
   if ((el = q("[data-flmenu]"))){ UI.menu = UI.menu === el.dataset.flmenu ? null : el.dataset.flmenu; UI.kick = null; return App.render(); }
-  if ((el = q("[data-flmap]"))){ e.stopPropagation(); const m = members().find(x => x.id === el.dataset.flmap); const sys = String(m?.status?.loc?.system || "").toLowerCase();
-    App.switchTo("starmap"); const sm = App.byId.starmap; if (sm && ["stanton", "pyro", "nyx"].includes(sys)){ sm.ui.view = sys; App.render(); } return; }
   if ((el = q("[data-flfocus]"))){ if (q("button,input,select")) return; const id = el.dataset.flfocus; if (F.slotOf?.[id]) F.viewer?.pick(slotKeyOf(id)); return; }
 }
 function onInput(e){
@@ -780,7 +762,7 @@ window.FleetMembers = () => { try { return members().map(m => m.name); } catch(e
 window.FleetMode = () => F.snap?.mode || "";
 App.register({
   id: "fleet", name: "Fleet", tagline: "Your wing, live", icon: "⬡", theme: "fleet", rgb: "95,227,255",
-  desc: "Link Ether Link apps with friends: everyone's ship, health and location on one holo table, and on the Star Map.",
+  desc: "Link Ether Link apps with friends: everyone's ship, health and location on one holo table.",
   hidden: true,   // lives inside Interlink as its Fleet tab (KinaImma, 2026-12-03): not in the menu or taskbar
   ui: UI, init, wide: () => !!F.snap?.mode,
   nav: () => [["Fleet"], ["fleet", "⬡", F.snap?.mode ? (F.snap.fleet?.name || "Fleet") : "Host or join"]],
@@ -790,6 +772,6 @@ App.register({
   leave: () => { drop(); App.byId.telemetry?.hideDeck("fleet"); },
   onClick, onInput, onChange,
   sideFoot: () => F.snap?.mode ? `LINK · ${F.snap.mode === "host" ? "HOSTING" : String(F.snap.state || "").toUpperCase()}` : "LINK · OFFLINE",
-  positions, party, memberCard, TAG: () => TAG,
+  party, TAG: () => TAG,
 });
 })();

@@ -45,8 +45,11 @@ var (
 	reSmGenrc = regexp.MustCompile(`(?i)^(asteroid cluster|keeger belt cluster|asteroid mining base)$`)
 	// 5.0's settlements (Nyx I): MissionLocationTemplate entities placed in the planet's own container, named
 	// "location_<template> (<place name>)", e.g. "location_ht_a_habitation_m_hubremote_001 (Nam's Hub)"
-	reMLoc   = regexp.MustCompile(`^location_(.+?)\s+\(([^()]+)\)\s*$`)
-	reMLKind = regexp.MustCompile(`outlaw_supplycache|supplycache|securitypost|habitation|agriculture|surveyance|extraction|logistics|construction|campsite|science|research|medical|communications|compound|cave|moisture|data_centre|power`)
+	reMLoc = regexp.MustCompile(`^location_(.+?)\s+\(([^()]+)\)\s*$`)
+	// a station's own container (rest stops, gateways, orbital platforms, comm arrays, Pyro's stations); not Lagrange
+	// clouds, outposts or derelicts
+	reStationOC = regexp.MustCompile(`/loc/mod/.*station|/station/|reststop|commarray|comm_array|/orbital/`)
+	reMLKind    = regexp.MustCompile(`outlaw_supplycache|supplycache|securitypost|habitation|agriculture|surveyance|extraction|logistics|construction|campsite|science|research|medical|communications|compound|cave|moisture|data_centre|power`)
 )
 
 // smEnts: the entities of one object container (path as records/entities name it, with or without Data/).
@@ -166,6 +169,39 @@ func (s *Source) StarMap() map[string]any {
 		hide                    bool
 		rings                   int
 		ok                      bool
+		am                      []any
+	}
+	// (12-31) what a place offers, as the game's own map lists it (StarMapAmenityTypeEntry): its name and icon
+	amc := map[string]map[string]any{}
+	amen := func(v any) []any {
+		l, _ := v.([]any)
+		var out []any
+		for _, a := range l {
+			g := refG(a)
+			if g == "" {
+				continue
+			}
+			e, ok := amc[g]
+			if !ok {
+				if i, ok2 := s.DB.ByGUID[g]; ok2 {
+					r := s.DB.Record(i, 1)
+					n := L(r["displayName"])
+					if n == "" || strings.HasPrefix(n, "@") {
+						n = str(r["name"])
+					}
+					ic := strings.ToLower(strings.ReplaceAll(str(r["icon"]), "\\", "/"))
+					e = map[string]any{"n": n, "k": strings.TrimPrefix(str(r["displayName"]), "@Maps_Amenities_")}
+					if strings.HasSuffix(ic, ".svg") {
+						e["ic"] = ic
+					}
+				}
+				amc[g] = e
+			}
+			if e != nil {
+				out = append(out, e)
+			}
+		}
+		return out
 	}
 	smc := map[string]smInfo{}
 	sm := func(g string) smInfo {
@@ -188,16 +224,16 @@ func (s *Source) StarMap() map[string]any {
 			}
 			rings, _ := x["asteroidRings"].([]any)
 			res = smInfo{name: L(x["name"]), desc: runeCut(L(x["description"]), 400), typ: tname, parent: refG(x["parent"]),
-				size: fnum(x["size"]), hide: x["hideInStarmap"] == true, rings: len(rings), ok: true}
+				size: fnum(x["size"]), hide: x["hideInStarmap"] == true, rings: len(rings), ok: true, am: amen(x["amenities"])}
 		}
 		smc[g] = res
 		return res
 	}
 	type obj struct {
 		smInfo
-		id, via string
-		pos     [3]float64
-		depth   int
+		id, via, oc string
+		pos         [3]float64
+		depth       int
 	}
 	out := map[string]any{}
 	for _, p := range paks {
@@ -218,7 +254,7 @@ func (s *Source) StarMap() map[string]any {
 			for i := range pos {
 				pk[i] = round(pos[i]/1000, 3)
 			}
-			objs[k] = &obj{smInfo: sm(e.sm), id: k, via: via, pos: pk, depth: depth}
+			objs[k] = &obj{smInfo: sm(e.sm), id: k, via: via, oc: e.oc, pos: pk, depth: depth}
 		}
 		for _, e := range raw[p.name] {
 			pp := parsePos(e.pos)
@@ -283,6 +319,13 @@ func (s *Source) StarMap() map[string]any {
 				bid = o.parent[:8]
 			}
 			e := map[string]any{"name": nm, "type": o.typ, "pos": o.pos, "body": nil, "desc": strings.ReplaceAll(cleanName(o.desc), `\n`, "\n")}
+			if len(o.am) > 0 {
+				e["am"] = o.am
+			}
+			// stations: their own object container, for the station's model (station.go)
+			if strings.HasPrefix(o.typ, "Manmade") && o.oc != "" && reStationOC.MatchString(strings.ToLower(strings.ReplaceAll(o.oc, "\\", "/"))) {
+				e["st"] = StationBase(o.oc)
+			}
 			if bid != "" {
 				body = bodyAt[bid]
 				e["body"] = bid

@@ -34,6 +34,8 @@ function debounce(fn, ms){ let t; return (...a) => { clearTimeout(t); t = setTim
 
 const QS = new URLSearchParams(location.search);
 /* Feature groups for the menu. Features not listed land in "More". */
+/* (12-27 menu redesign) the app menu is one page: the groups sit in three columns, balanced by hand */
+const MENU_COLS = [["Ships & combat", "Missions & factions"], ["Items & crafting", "Trade & industry"], ["Navigation & cockpit", "App"]];
 const GROUPS = [
   ["Ships & combat", ["shipyard", "intel", "armory", "outfits"]],
   ["Items & crafting", ["items", "tracker", "blueprints", "wikelo"]],
@@ -50,6 +52,31 @@ const APP_LINES = {
   starmap: "Map of Stanton, Pyro and Nyx", telemetry: "Live ship, crew and fleet status", radio: "Listen to in-game radio stations", mfd: "Ship screens", streamdeck: "Ether Link on your Stream Deck",
   systems: "Anti-AFK, game folder and app settings", about: "Credits and sources",
 };
+/* (12-27) the apps' icons, drawn in Interlink's line style (24 px, stroke 1.6, round ends); class a2 is the dimmer detail */
+const APP_SVG = {
+  home: `<path d='M12 3l8 5v8l-8 5-8-5V8z'/><path class='a2' d='M12 8l4 2.5v3L12 16l-4-2.5v-3z'/>`,
+  shipyard: `<path d='M12 2.5l2 5.5 1 4 5.5 3.5V18l-5.5-1.5-1 2.5h-4l-1-2.5L3.5 18v-2.5L9 12l1-4z'/><path class='a2' d='M12 8v5M10 19.5V21M14 19.5V21'/>`,
+  intel: `<circle cx='12' cy='12' r='7.5'/><path d='M12 2v4M12 18v4M2 12h4M18 12h4'/><path class='a2' d='M12 9.5l2.5 2.5-2.5 2.5L9.5 12z'/>`,
+  armory: `<path d='M2.5 11h14l1.5-1.5h3.5v3h-4l-1 1.5h-5l-1 4H7.5l.8-4H2.5z'/><path class='a2' d='M7 11V8.5h6V11M9 8.5V7h2v1.5'/>`,
+  outfits: `<path d='M5 13.5a7 7 0 0 1 14 0V17l-2.2 3H7.2L5 17z'/><path d='M7.5 13h9l-1 3h-7z'/><path class='a2' d='M12 4v2.5'/>`,
+  missions: `<path d='M12 2.5l9.5 9.5-9.5 9.5L2.5 12z'/><path class='a2' d='M8.3 12l2.6 2.6 4.8-5'/>`,
+  factions: `<path d='M6 21V4M6 4h11l-2.5 4L17 12H6'/>`,
+  items: `<circle cx='10.5' cy='10.5' r='6'/><path d='M15 15l5.5 5.5'/><path class='a2' d='M8 9.5l2.5-1.5 2.5 1.5v2.5L10.5 13.5 8 12z'/>`,
+  tracker: `<path d='M4 7.5L12 3l8 4.5v9L12 21l-8-4.5z'/><path d='M4 7.5l8 4.5 8-4.5M12 12v9'/><path class='a2' d='M15.5 14.5l1.5 1.5 2.5-3'/>`,
+  blueprints: `<path d='M4 4h16v16H4z'/><path class='a2' d='M4 9h16M9 4v16'/><path d='M12 17l3-7 3 7M13.3 14.2h3.4'/>`,
+  wikelo: `<path d='M7 4h10l4 5-9 11L3 9z'/><path class='a2' d='M3 9h18M9.5 4L12 20M14.5 4L12 20'/>`,
+  uex: `<path d='M3 20h18'/><path class='a2' d='M6 20v-5M10 20v-8M14 20v-6M18 20v-10'/><path d='M4 12l5-4.5 4 3L20 4M16 4h4v4'/>`,
+  cargo: `<path d='M3 8h18v12H3z'/><path d='M3 8l2-4h14l2 4'/><path class='a2' d='M7.5 11v6M12 11v6M16.5 11v6'/>`,
+  mining: `<path d='M4.5 6.5c3.5-3 9-3.5 15-1.5-4-.5-7.5.5-10 2.5'/><path d='M12.5 6L7 20'/><path class='a2' d='M13 21l2.5-4 3 1.5 2 2.5'/>`,
+  starmap: `<circle cx='12' cy='12' r='2.6'/><ellipse cx='12' cy='12' rx='9.5' ry='4.6' transform='rotate(-20 12 12)'/><circle class='a2' cx='19.5' cy='8.6' r='1.6'/>`,
+  telemetry: `<path d='M3 12h3.5l2-5 3.5 10 2.5-7 1.5 2H21'/><path class='a2' d='M3 5V3h4M21 5V3h-4M3 19v2h4M21 19v2h-4'/>`,
+  fleet: `<path d='M12 3l3 6-3 1.5L9 9z'/><path d='M5 12l3 6-3 1.5L2 18z'/><path d='M19 12l3 6-3 1.5-3-1.5z'/>`,
+  radio: `<circle cx='12' cy='12' r='2.2'/><path d='M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6'/><path class='a2' d='M5.2 5.2a9.6 9.6 0 0 0 0 13.6M18.8 5.2a9.6 9.6 0 0 1 0 13.6'/>`,
+  hud: `<path d='M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5'/><circle class='a2' cx='12' cy='12' r='4'/><path d='M12 9.5v1.2M12 13.3v1.2M9.5 12h1.2M13.3 12h1.2'/>`,
+  streamdeck: `<rect x='3' y='5' width='18' height='14' rx='2'/><path class='a2' d='M7 9h2M11 9h2M15 9h2M7 12h2M11 12h2M15 12h2M7 15h2M11 15h2M15 15h2'/>`,
+  systems: `<path d='M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1'/><circle cx='15' cy='6' r='2'/><circle cx='9' cy='12' r='2'/><circle cx='17' cy='18' r='2'/>`,
+  about: `<path d='M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z'/><path d='M12 11v5.5'/><circle class='a2' cx='12' cy='8' r='.6'/>`
+};
 const App = {
   token: QS.get("t"),
   /* a pop-out window shows one feature next to the main window */
@@ -59,7 +86,8 @@ const App = {
   features: [], byId: {}, cur: null, settings: {}, info: {},
   main: null,
 
-  register(f){ f.ui = f.ui || {}; this.features.push(f); this.byId[f.id] = f; },
+  register(f){ f.ui = f.ui || {}; this.features.push(f); this.byId[f.id] = f;
+    f.iconH = APP_SVG[f.id] ? `<svg class="app-ic" viewBox="0 0 24 24" aria-hidden="true">${APP_SVG[f.id]}</svg>` : esc(f.icon || ""); },
 
   /* ---------- backend calls ---------- */
   /* opts.timeout: ms before the call gives up with "timed out" (0: never). A hung request used to leave its page busy for
@@ -204,6 +232,8 @@ const App = {
 
   /* "Click again to …" buttons: true when the confirming click came too soon after the first (armedAt, ms) or is the
      second click of a double-click, so a double-click never passes the question (stress test 12-20) */
+  /* debug tools (debugtools.go): RC and test builds only; every one checks this */
+  debugTools(){ return !!this.info?.debug; },
   confirmTooSoon(armedAt, e){ const d = Date.now() - (+armedAt || 0); return (d >= 0 && d < 400) || (e?.detail || 0) > 1; },   // a clock set back meanwhile doesn't hold the confirm
 
   /* ---------- status pill ---------- */
@@ -228,7 +258,7 @@ const App = {
       const ok = GameCache.ready(id), pc = ok ? 100 : s.total ? s.done / s.total * 100 : 0;
       return `<div class="lk-row ${ok ? "ok" : s.state || ""}"><span>${esc(s.label)}</span><b>${ok ? "READY" : s.total ? `${s.done} / ${s.total}` : s.state === "running" ? "…" : "WAITING"}</b><i><em style="width:${pc}%"></em></i></div>`; }).join("");
     return `<div class="lk-page" style="--f-rgb:${f.rgb}"><div class="lk-card">
-      <div class="lk-ic">${f.icon}</div><div class="lk-h">${esc(((only && f.nav?.().find(n => n[0] === f.ui.view)?.[2]) || f.name).toUpperCase())} · LOCKED</div>
+      <div class="lk-ic">${f.iconH}</div><div class="lk-h">${esc(((only && f.nav?.().find(n => n[0] === f.ui.view)?.[2]) || f.name).toUpperCase())} · LOCKED</div>
       ${!st.game && !st.fallback ? `<p class="lk-p">${only ? "This view" : esc(f.name)} is built from your Star Citizen files, and no game folder was found. Set it in <button class="linkish" data-feature-go="systems">Systems → Game folder</button>, or import a game cache made on another PC (Systems → Game folder → Import cache).</p>`
         : `<p class="lk-p">${only ? "This view" : esc(f.name)} opens as soon as the game cache has what it needs from your game files.</p>`}
       ${rows}
@@ -329,7 +359,7 @@ const App = {
     const lk = this.locked(f.id);
     const badge = lk ? "BUILDING" : f.badge && f.badge();
     return `<div class="feat ${f === this.cur ? "on" : ""} ${lk ? "locked" : ""}" style="--f-rgb:${f.rgb}">
-      <button class="feat-main" data-feature="${f.id}"><span class="fi">${f.icon}</span><span class="ft"><b class="fn">${esc(f.name)}</b></span>${badge ? `<span class="fb">${esc(badge)}</span>` : ""}</button>
+      <button class="feat-main" data-feature="${f.id}"><span class="fi">${f.iconH}</span><span class="ft"><b class="fn" data-t="${esc(f.name)}">${esc(f.name)}</b><span class="fd">${esc(this.line(f))}</span></span>${badge ? `<span class="fb">${esc(badge)}</span>` : ""}</button>
       <span class="feat-acts">${UIx.help(esc(this.line(f)), "fa-h")}<button class="fa ${pinned ? "on" : ""}" data-pin="${f.id}" title="${pinned ? "Unpin" : "Pin to the top"}">${pinned ? "★" : "☆"}</button>${this.desktop ? `<button class="fa" data-popout="${f.id}" title="Open in a new window">⧉</button>` : ""}</span>
     </div>`;
   },
@@ -342,15 +372,24 @@ const App = {
       h = hits.length ? `<div class="feat-grid">${hits.map(f => this.featTile(f, pins.includes(f.id))).join("")}</div>`
         : `<p class="menu-none">No apps match “${esc(this.menuQ)}”.</p>`;
     } else {
-      if (pins.length) h += `<h2>Pinned</h2><div class="feat-grid">${pins.map(id => this.featTile(this.byId[id], true)).join("")}</div>`;
-      for (const [name, fs] of this.menuGroups()) h += `<h2>${esc(name)}</h2><div class="feat-grid">${fs.map(f => this.featTile(f, pins.includes(f.id))).join("")}</div>`;
+      const G = this.menuGroups(), sec = (name, fs, cls = "") => `<section class="mg ${cls}"><h2>${esc(name)}<em>${fs.length}</em></h2><div class="feat-grid">${fs.map(f => this.featTile(f, pins.includes(f.id))).join("")}</div></section>`;
+      if (pins.length) h += sec("Pinned", pins.map(id => this.byId[id]), "pinned");
+      const placed = new Set(MENU_COLS.flat()), cols = MENU_COLS.map(c => c.map(n => G.find(g => g[0] === n)).filter(Boolean));
+      for (const g of G) if (!placed.has(g[0])) cols[cols.length - 1].push(g);
+      h += `<div class="menu-board">${cols.map(c => `<div class="mcol">${c.map(([n, fs]) => sec(n, fs)).join("")}</div>`).join("")}</div>`;
     }
-    body.innerHTML = h;
+    if (body._h !== h){ body.innerHTML = h; body._h = h; }   // unchanged: left alone, so a hover's animation isn't restarted by every redraw
   },
   renderDrawer(){
-    $("#drawer").innerHTML = `<div class="menu-top"><input class="inp menu-q" id="menuQ" placeholder="Search apps  (Ctrl+K)" value="${esc(this.menuQ)}" autocomplete="off" spellcheck="false">
-      ${this.desktop && this.cur ? `<button class="btn ghost sm" data-popout="${this.cur.id}" data-popview="1" title="Open the page you're on in its own window">⧉ Pop out this page</button>` : ""}</div>
-      <div id="drawerBody"></div><div class="side-nav-mobile"><h2>${esc(this.cur?.name || "")}</h2>${this.sideNavHtml()}</div>`;
+    /* built once, then only the parts that changed: a full rebuild on every redraw restarted the hover animations and the
+       cache build redraws a lot */
+    const dr = $("#drawer");
+    if (!$("#drawerBody")) dr.innerHTML = `<div class="menu-top"><input class="inp menu-q" id="menuQ" placeholder="Search apps  (Ctrl+K)" value="${esc(this.menuQ)}" autocomplete="off" spellcheck="false"><span id="menuPop"></span></div>
+      <div id="drawerBody"></div><div class="side-nav-mobile"></div>`;
+    const set = (el, h) => { if (el && el._h !== h){ el.innerHTML = h; el._h = h; } };
+    set($("#menuPop"), this.desktop && this.cur ? `<button class="btn ghost sm" data-popout="${this.cur.id}" data-popview="1" title="Open the page you're on in its own window">⧉ Pop out this page</button>` : "");
+    set(dr.querySelector(".side-nav-mobile"), `<h2>${esc(this.cur?.name || "")}</h2>${this.sideNavHtml()}`);
+    const q = $("#menuQ"); if (q && q.value !== this.menuQ && document.activeElement !== q) q.value = this.menuQ;
     this.renderDrawerBody();
   },
   sideNavHtml(){
@@ -365,7 +404,7 @@ const App = {
   },
   renderSidebar(){
     const f = this.cur;
-    $("#sidebar").innerHTML = `<div class="side-feature"><span class="sfi">${f.icon}</span><div><div class="sfn">${esc(f.name)}</div><div class="sfd">${esc(this.line(f))}</div></div></div>`
+    $("#sidebar").innerHTML = `<div class="side-feature"><span class="sfi">${f.iconH}</span><div><div class="sfn">${esc(f.name)}</div><div class="sfd">${esc(this.line(f))}</div></div></div>`
       + this.sideNavHtml() + (f.sideFoot ? `<div class="side-foot">${f.sideFoot()}</div>` : "") + Term.readout();
     if (document.body.classList.contains("drawer-open")) this.renderDrawer();
   },
@@ -588,7 +627,7 @@ const UIx = {
   /* the app's own name in what the player reads: Ether Link, or Interlink Portable (the same pages run in both) */
   app: window.EL_EDITION === "interlink" ? "Interlink Portable" : "Ether Link",
   head: (kicker, title, right = "") => `<div class="page-head"><h1><small>${esc(kicker)}</small>${esc(title)}</h1><div class="sp"></div>${right}</div>`,
-  empty: (icon, title, text, extra = "") => `<div class="panel empty"><div class="big">${icon}</div><h3>${esc(title)}</h3><p>${text}</p>${extra}</div>`,
+  empty: (icon, title, text = "", extra = "") => `<div class="panel empty"><div class="big">${icon}</div><h3>${esc(title)}</h3>${text ? `<p>${text}</p>` : ""}${extra}</div>`,   // (12-26) no subtext unless it's an error or a fix
   loading: (text = "Loading…") => `<div class="panel empty term-load" style="padding:36px"><span class="tl">&gt; ${esc(String(text).replace(/…$/, "").toUpperCase())}</span><i class="tl-dots"></i><i class="tl-cur"></i></div>`,
   pctBar: (p, cls = "") => `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></div>`,
   ext: (url, label) => `<a href="${esc(url)}">${esc(label)}</a>`,
@@ -731,10 +770,29 @@ const Names = {
     const w = App.byId.shipyard?.nameOf?.(c); if (w) return w;
     return this.tidy(raw);
   },
+  real: n => n && !/<=|placeholder/i.test(n) ? n : "",
+  /* (12-26) ship guns by the game files' own name first (the item database), then Armory's list, then the class tidied */
   weapon(raw){
     if (!raw) return "";
     if (!this.isClass(raw)) return String(raw);
-    return App.byId.armory?.weaponName?.(this.cls(raw)) || this.tidy(raw);
+    const c = this.cls(raw), DB = typeof ItemDB !== "undefined" ? ItemDB : null;
+    return this.real(DB?.weapon(c)?.n) || this.real(DB?.part(c)?.n) || App.byId.armory?.weaponName?.(c) || this.tidy(raw);
+  },
+  /* the game's names for worn and carried items (data set "gearnames": class → [name, kind, hold]). Asked again every
+     5 s while the set is still being built (12-26: right after a cache rebuild On foot showed raw class names). */
+  gn: null, gnAt: 0,
+  gearTable(){
+    if (this.gn || this.gnAt > Date.now() || !App.desktop) return this.gn;
+    this.gnAt = Date.now() + 5000;
+    App.api("/api/gamedata?name=gearnames").then(r => { if (r?.items){ this.gn = r.items; App.queueRender?.(); } else if (!r?.building) this.gnAt = Date.now() + 30000; })
+      .catch(() => { this.gnAt = Date.now() + 30000; });
+    return null;
+  },
+  /* a worn or carried item's name: "" while the names are still loading (never the raw class name) */
+  gear(raw){
+    if (!raw) return "";
+    const c = this.cls(raw).toLowerCase(), t = this.gearTable(), DB = typeof ItemDB !== "undefined" ? ItemDB : null;
+    return this.real(t?.[c]?.[0]) || this.real(DB?.armor(c)?.n) || this.real(DB?.weapon(c)?.n) || (t ? this.tidy(raw) : "");
   },
 };
 
@@ -829,13 +887,17 @@ const ShipPics = {
       const it = await fetch(`/api/m3d?t=${encodeURIComponent(App.token)}&n=${encodeURIComponent(`item/${id}.json.gz`)}`).then(r => r.ok ? r.json() : null);
       if (!it) throw new Error("no model");
       const t = it.type || "";
+      /* (12-26) armour stands on the same armoured hologram as Outfits' Try On: the legacy ADP set in every other armour
+         slot (f-outfits.js ADP), so all the pictures match. Undersuits stay on their own, or the armour would hide them. */
+      const ADP = {Char_Armor_Helmet: "cds_legacy_armor_heavy_helmet_01_01_01", Char_Armor_Torso: "cds_legacy_armor_heavy_core_01_01_01",
+        Char_Armor_Arms: "cds_legacy_armor_heavy_arms_01_01_01", Char_Armor_Legs: "cds_legacy_armor_heavy_legs_01_01_01"};
+      const adpBut = slot => Object.entries(ADP).filter(([k]) => k !== slot).map(([, v]) => v);
       let ids = [id], head = false;
       if (/Clothing_(Hands|Feet)/.test(t)) ids = [id];
       else if (/Clothing_Hat|Accessory_Eyes/.test(t)){ ids = [BODY, ...HEAD, id]; head = true; }
       else if (t.startsWith("Char_Clothing")) ids = [BODY, ...HEAD, id];
       else if (t === "Char_Armor_Undersuit") ids = [id, ...HEAD];
-      else if (t === "Char_Armor_Helmet") ids = [BODY, id];
-      else if (t.startsWith("Char_Armor")) ids = [BODY, ...HEAD, id];
+      else if (t.startsWith("Char_Armor")) ids = [BODY, ...adpBut(t), id];   // helmet, core, arms, legs, backpack
       // one studio for the whole run: the body, head and undersuit stay loaded, only the piece changes
       if (!this.studio){
         const host = document.createElement("div");

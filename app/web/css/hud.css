@@ -34,7 +34,10 @@
 .hud-root .hi.st-crit.tile{animation:hpulse 1.2s ease-in-out infinite}
 .hud-root .hi.st-na{opacity:calc(var(--hto) * .55)}
 /* looks: Glass (default), Box, Text only */
-.hud-root .hi.tile,.hud-root .hu{position:relative;background:rgba(8,22,34,calc(var(--ibox,var(--hbox)) * .8));border:1px solid rgba(95,227,255,calc(.18 + var(--ibox,var(--hbox)) * .3))}
+/* (12-27) tiles stay absolute (the corner brackets only need a positioned box): "relative" here stacked every tile
+   below the ones before it, so a piece could never reach the top of the screen */
+.hud-root .hu{position:relative}
+.hud-root .hi.tile,.hud-root .hu{background:rgba(8,22,34,calc(var(--ibox,var(--hbox)) * .8));border:1px solid rgba(95,227,255,calc(.18 + var(--ibox,var(--hbox)) * .3))}
 .hud-root .hi.tile::before,.hud-root .hi.tile::after,.hud-root .hu::before,.hud-root .hu::after{content:"";position:absolute;width:.55em;height:.55em;pointer-events:none}
 .hud-root .hi.tile::before,.hud-root .hu::before{left:-1px;top:-1px;border-left:2px solid var(--hc);border-top:2px solid var(--hc)}
 .hud-root .hi.tile::after,.hud-root .hu::after{right:-1px;bottom:-1px;border-right:2px solid var(--hc);border-bottom:2px solid var(--hc)}

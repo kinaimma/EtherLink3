@@ -637,6 +637,10 @@ func ovKeyActions() {
 			continue
 		}
 		ovLastKey[act] = time.Now()
+		if act == "sigcap" {
+			go hudSigCap()
+			continue
+		}
 		hud.Lock()
 		switch act {
 		case "show":

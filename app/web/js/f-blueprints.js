@@ -189,7 +189,7 @@ function viewSearch(){
   if (B.results.length && (types.length > 1)) h += `<div class="toolbar mt"><div class="chips">${["All", ...types].map(t => `<button class="chip ${UI.type === t ? "on" : ""}" data-type="${esc(t)}">${esc(t)}</button>`).join("")}</div><div class="chips">${[["All","Any"],["Default","Default"],["Unlock","Needs unlock"]].map(([k,l]) => `<button class="chip ${UI.avail === k ? "on" : ""}" data-avail="${k}">${l}</button>`).join("")}</div></div>`;
   if (B.loading) return h + `<div class="mt">${UIx.loading("Searching the Star Citizen Wiki…")}</div>`;
   if (B.error) return h + `<div class="note-box bad mt">${esc(B.error)} <button class="btn sm ghost" data-research="1">Retry</button></div>`;
-  if (!list.length) return h + `<div class="mt">${UIx.empty("∅", "No blueprints found", `Nothing matched “${esc(UI.q)}”. Try part of the item name.`)}</div>`;
+  if (!list.length) return h + `<div class="mt">${UIx.empty("∅", "No blueprints found", "")}</div>`;
   h += `<div class="plist mt">${list.map(bpRow).join("")}</div>`;
   if (B.meta && B.meta.current_page < B.meta.last_page) h += `<div style="text-align:center;margin-top:14px"><button class="btn" data-more="1" ${B.loadingMore ? "disabled" : ""}>${B.loadingMore ? '<span class="spin"></span>' : "Load more"}</button></div>`;
   return h;
@@ -208,7 +208,7 @@ function startPage(){
   h += `<div class="panel bp-a"><div class="panel-title">${cfg.recent.length ? "Recent searches" : "Quick search"}</div><div class="chips">${quick.map(r => `<button class="chip" data-q="${esc(r)}">${esc(r)}</button>`).join("")}</div>
     <p class="hint mt">Search any craftable item for its ingredients, minimum material quality, craft time and <b>which missions drop the blueprint</b>. Click ☆ on a blueprint to track it.</p></div>`;
   if (!cfg.tracked.length){
-    h += `<div class="panel bp-b">${UIx.empty("☆", "Nothing tracked yet", "Click ☆ on a blueprint to track it. Tracked blueprints collect here with a combined shopping list.")}</div>`;
+    h += `<div class="panel bp-b">${UIx.empty("☆", "Nothing tracked", "")}</div>`;
     return h + `</div>`;
   }
   const drops = t => { const d = B.detail[t.uuid]; if (!d || d.loading) return `<span class="spin sm"></span>`; if (d.error) return "—";
@@ -222,7 +222,7 @@ function startPage(){
 }
 function viewTracked(){
   let h = UIx.head("Blueprints", "Tracked");
-  if (!cfg.tracked.length) return h + UIx.empty("☆", "Nothing tracked yet", "Click ☆ on a blueprint to track it. Tracked blueprints collect here with a combined shopping list.", `<p class="mt"><button class="btn primary" data-nav-go="search">Search blueprints</button></p>`);
+  if (!cfg.tracked.length) return h + UIx.empty("☆", "Nothing tracked", "", `<p class="mt"><button class="btn primary" data-nav-go="search">Search blueprints</button></p>`);
   const tot = {};
   for (const t of cfg.tracked) for (const i of t.ingredients){ const k = i.name + "|" + i.unit; tot[k] = tot[k] || {name:i.name, unit:i.unit, q:0, by:[]}; tot[k].q += +i.q || 0; tot[k].by.push(t.name); }
   const rows = Object.values(tot).sort((a,b) => a.name.localeCompare(b.name));

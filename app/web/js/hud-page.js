@@ -26,6 +26,29 @@ async function pollTele(){
   if (S.st?.shown) try { const t = await api("/api/telemetry/state"); S.fr = (t.status === "live" || t.status === "stale") && t.frame && t.frame.game?.state !== "GAME_STATE_FRONT_END" ? t.frame : null; } catch(e){ S.fr = null; }
   setTimeout(pollTele, S.st?.shown ? 250 : 1000);
 }
+/* Signature scan item: while it's on the HUD and the HUD is showing, keep the signature reader on (a 20 s lease,
+   renewed every 5 s, so a closed HUD lets it go) and read its last number */
+const sigWanted = () => !!(S.st?.shown && (S.cfg?.items || []).some(x => x.type === "sigscan"));
+let sigAsked = 0, sigOn = false, sigWhereAt = 0, sigGl = false;
+async function pollSig(){
+  const want = sigWanted();
+  try {
+    if (want && !S.sigTable) loadSigTable();
+    if (want && Date.now() - sigAsked > 5000){ sigAsked = Date.now(); sigOn = true;
+      S.sig = await api("/api/sigscan", {who: "hud", on: true, lease: 20, maxN: 15, bases: [...new Set((S.sigTable || []).map(r => r.base))]}); }
+    else if (want) S.sig = await api("/api/sigscan");
+    else if (sigOn){ sigOn = false; sigAsked = 0; await api("/api/sigscan", {who: "hud", on: false}); S.sig = null; }
+    if (want && Date.now() - sigWhereAt > 3000){ sigWhereAt = Date.now();   // where you are: planet or moon, or space (Game.log)
+      if (!sigGl){ sigGl = true; api("/api/gamelog", {enabled: true, user: "hud"}).catch(() => {}); }
+      const g = await api("/api/gamelog"), st = g?.state || g || {}; S.sigBody = st.bodyType || ""; S.sigPlace = st.body || ""; }
+  } catch(e){}
+  setTimeout(pollSig, want ? 700 : 1500);
+}
+let sigTableAt = 0;
+async function loadSigTable(){
+  if (Date.now() - sigTableAt < 15000) return; sigTableAt = Date.now();
+  try { const doc = await api("/api/gamedata?name=mining"); if (doc?.ores){ S.sigTable = HUD.sigTableOf(doc.ores); S.sigLocs = doc.locations || []; sigAsked = 0; } } catch(e){}
+}
 async function pollFleet(){
   if (S.st?.shown) try { const f = await api("/api/fleet"); S.fleet = f?.mode ? f : null; } catch(e){ S.fleet = null; }
   setTimeout(pollFleet, 1000);
@@ -36,7 +59,7 @@ function data(){
   const live = !!(S.fr || S.fleet);
   if (!live && S.setup){ const d = HUD.sample(); d.pic = pic; $("#sample").hidden = false; return d; }   // setup without a game: sample data, so sizes can be judged
   $("#sample").hidden = true;
-  return {fr: S.fr, fleet: S.fleet, now: Date.now(), afk: S.afk, pic};
+  return {fr: S.fr, fleet: S.fleet, now: Date.now(), afk: S.afk, pic, sig: S.sig, sigTable: S.sigTable, sigBody: S.sigBody, sigPlace: S.sigPlace, sigLocs: S.sigLocs};
 }
 function draw(){
   if (!S.cfg) S.cfg = HUD.defaultCfg();
@@ -64,7 +87,7 @@ root.addEventListener("pointerdown", e => {
   S.sel = el.dataset.hid; remember();
   const r = el.getBoundingClientRect();
   S.drag = {el, it, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, moved: false};
-  el.classList.add("drag");
+  el.classList.add("drag"); document.body.classList.add("dragging");   // the setup bar fades and lets the drag through
 });
 root.addEventListener("pointermove", e => {
   const g = S.drag; if (!g) return;
@@ -97,7 +120,15 @@ function placeAt(it, x, y, w, h){
   it.x = +((hx === "l" ? x : hx === "r" ? x + w : cx) / W).toFixed(4);
   it.y = +((vy === "t" ? y : vy === "b" ? y + h : cy) / H).toFixed(4);
 }
-const endDrag = () => { const g = S.drag; if (!g) return; S.drag = null; g.el.classList.remove("drag"); clearGuides(); if (g.moved) save(); else S.undo.pop(); tbPlace(); };
+const endDrag = () => { const g = S.drag; if (!g) return; S.drag = null; g.el.classList.remove("drag"); document.body.classList.remove("dragging"); clearGuides(); if (g.moved){ save(); barClear(g.el); } else S.undo.pop(); tbPlace(); };
+/* (KinaImma 12-27) an item dropped at the top went under the setup bar and couldn't be picked up again: the bar steps
+   aside, below the item (or above it when there's no room) */
+function barClear(el){
+  const r = el.getBoundingClientRect(), b = bar.getBoundingClientRect();
+  if (r.right < b.left || r.left > b.right || r.bottom < b.top || r.top > b.bottom) return;
+  const y = r.bottom + 10 + b.height < innerHeight - 6 ? r.bottom + 10 : Math.max(6, r.top - 10 - b.height);
+  barPos = {x: b.left / innerWidth, y: y / innerHeight}; barPut(barPos.x, barPos.y); barSave();
+}
 root.addEventListener("pointerup", endDrag); root.addEventListener("pointercancel", endDrag); root.addEventListener("lostpointercapture", endDrag);
 
 /* the selected item's toolbar */
@@ -111,8 +142,9 @@ function tbPlace(){
   tb.style.top = (r.bottom + th + 12 < innerHeight ? r.bottom + 10 : Math.max(8, r.top - th - 10)) + "px";
   const bg = it.bg || S.cfg.look?.bg || "glass";
   for (const b of tb.querySelectorAll("[data-l]")) b.classList.toggle("on", b.dataset.l === bg);
-  tb.querySelector("[data-o]").classList.toggle("on", !!it.onlyBad);
-  tb.querySelector("[data-o]").style.display = HUD.ITEMS[it.type]?.party ? "none" : "";
+  tb.querySelector('[data-o="bad"]').classList.toggle("on", !!it.onlyBad);
+  const al = tb.querySelector('[data-o="always"]'); al.classList.toggle("on", !!it.showNA); al.style.display = it.type === "sigscan" ? "" : "none";   // (12-27, Ladle) the signature scan can stay up between scans
+  tb.querySelector('[data-o="bad"]').style.display = HUD.hasWarn(it.type) ? "" : "none";
   $("#tbs").textContent = Math.round((it.scale || 1) * 100) + "%";
 }
 $("#tb").addEventListener("click", e => {
@@ -120,7 +152,8 @@ $("#tb").addEventListener("click", e => {
   remember();
   if (b.dataset.l) it.bg = b.dataset.l;
   if (b.dataset.s) it.scale = Math.max(.6, Math.min(2, +((it.scale || 1) + .1 * +b.dataset.s).toFixed(2)));
-  if (b.dataset.o) it.onlyBad = !it.onlyBad;
+  if (b.dataset.o === "bad") it.onlyBad = !it.onlyBad;
+  if (b.dataset.o === "always") it.showNA = !it.showNA;
   if (b.dataset.x){ S.cfg.items = S.cfg.items.filter(x => x !== it); S.sel = null; }
   save(); tbPlace();
 });
@@ -201,5 +234,5 @@ document.addEventListener("keydown", e => {
 document.addEventListener("contextmenu", e => e.preventDefault());
 
 barState();
-pollHud(); pollTele(); pollFleet(); draw();
+pollHud(); pollTele(); pollFleet(); pollSig(); draw();
 })();

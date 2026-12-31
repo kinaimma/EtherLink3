@@ -22,6 +22,7 @@
   .ui{font-family:"Bahnschrift","Segoe UI",sans-serif;color:#dff6ff;font-size:13px}
   #bar{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:none;align-items:stretch;z-index:10;touch-action:none;max-width:calc(100vw - 12px);flex-wrap:wrap;background:linear-gradient(180deg,#0a1a27,#06121c);border:1px solid #1d5578;box-shadow:0 10px 40px rgba(0,0,0,.6)}
   body.setup #bar{display:flex}
+  body.setup.dragging #bar,body.setup.dragging .tb{opacity:.15;pointer-events:none;transition:opacity .15s}
   #bar>*{display:flex;align-items:center;padding:0 12px;min-height:38px;border-right:1px solid #143a55}
   #bar b{color:#5fe3ff;letter-spacing:.18em;font-size:12px}
   #bar .grip{cursor:grab;color:#5fe3ff;font-size:15px;letter-spacing:0;padding:0 8px 0 10px;user-select:none}
@@ -63,7 +64,7 @@
 <div id="grid"></div>
 <div id="root" class="hud-root"></div>
 <div id="frame"></div>
-<div id="edit"><i></i>EDITING HUD <span>· the game doesn't get your clicks</span></div>
+<div id="edit"><i></i>EDITING HUD</div>
 <div id="bar" class="ui">
   <div class="grip" title="Drag to move this bar. Double-click: back to the top">⠿</div>
   <div class="ttl"><b>HUD SETUP</b></div>
@@ -76,7 +77,7 @@
 <div class="tb ui" id="tb">
   <button data-l="glass">Glass</button><button data-l="box">Box</button><button data-l="text">Text</button><i class="sep"></i>
   <button data-s="-1">S−</button><span class="n" id="tbs">100%</span><button data-s="1">S+</button><i class="sep"></i>
-  <button data-o="bad" title="Hide it while everything's fine">Only when bad</button><i class="sep"></i>
+  <button data-o="bad" title="Hidden until it turns amber or red">Warning only</button><button data-o="always" title="Stays up even with nothing to show">Always show</button><i class="sep"></i>
   <button data-x="1" title="Take it off the HUD">✕</button>
 </div>
 <div id="add" class="ui"></div>

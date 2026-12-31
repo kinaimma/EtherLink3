@@ -68,7 +68,7 @@ func newPrebuild(g *gameFiles) *prebuild {
 		{ID: "fps", Label: "FPS weapons and attachments", Weight: 0.015},
 		{ID: "outfits", Label: "Outfits: armour and clothing", Weight: 0.09},
 		{ID: "paints", Label: "Paints", Weight: 0.015},
-		{ID: "gamedata", Label: "Game data: Wikelo, Mining, Factions, loot, Star Map", Weight: 0.03},
+		{ID: "gamedata", Label: "Game data: Wikelo, Mining, Factions, loot, Star Map and its stations", Weight: 0.05},
 		{ID: "pictures", Label: "Ship pictures", Weight: 0.16},
 		{ID: "itempics", Label: "Weapon and component pictures", Weight: 0.13},
 		{ID: "outfitpics", Label: "Outfit icons", Weight: 0.30},
@@ -394,6 +394,25 @@ func (p *prebuild) run() {
 				ok = false
 			}
 		}
+		// (12-27) every station's light hologram, so the Star Map and the station card show it at once (KinaImma: they
+		// took a while to come in, built on the first click)
+		for i, base := range starMapStations(g) {
+			d := "item/stationlo." + base + ".json.gz"
+			p.progress(s, len(names), len(names)+1)
+			if g.cache.complete(d) {
+				continue
+			}
+			p.waitGame()
+			p.mu.Lock()
+			p.cur = "station " + base
+			p.mu.Unlock()
+			t0 := time.Now()
+			if _, err := g.once(d, func() ([]byte, error) { return g.buildShipMode("stationlo."+base, true) }); err != nil {
+				p.logf("skip   %s: %v", d, err) // a station without a model doesn't hold the set back
+				continue
+			}
+			p.logf("ok     %s  %.1f s  (%d)", d, time.Since(t0).Seconds(), i+1)
+		}
 		p.progress(s, len(names), len(names))
 		if ok {
 			g.cache.setBuilt("gamedata", true)
@@ -680,7 +699,7 @@ func setOf(entry string) string {
 		return "outfits"
 	case strings.HasPrefix(n, "paints."):
 		return "paints"
-	case n == "cargo.json.gz":
+	case n == "cargo.json.gz" || strings.HasPrefix(n, "crates."):
 		return "cargo"
 	case strings.HasPrefix(entry, "tex/ship."):
 		return "pictures"
@@ -688,7 +707,7 @@ func setOf(entry string) string {
 		return "itempics"
 	case strings.HasPrefix(entry, "tex/oart."):
 		return "outfitpics"
-	case strings.HasPrefix(entry, "data/") || entry == starMapDoc || strings.HasPrefix(entry, "tex/planet."):
+	case strings.HasPrefix(entry, "data/") || entry == starMapDoc || strings.HasPrefix(entry, "tex/planet.") || strings.HasPrefix(n, "station.") || strings.HasPrefix(n, "stationlo."):
 		return "gamedata"
 	}
 	if id, ok := outfitDoc(entry); ok {
@@ -767,4 +786,32 @@ func (p *prebuild) eta(overall float64) float64 {
 	p.etaAt = now
 	p.etaShown = max(p.etaShown, 5)
 	return p.etaShown
+}
+
+// starMapStations: the station containers the Star Map names (each place's "st"), each once
+func starMapStations(g *gameFiles) []string {
+	b, ok := g.cache.read(starMapDoc)
+	if !ok {
+		return nil
+	}
+	var doc map[string]struct {
+		Places []struct {
+			St string `json:"st"`
+		} `json:"places"`
+	}
+	if json.Unmarshal(gunzipBytes(b), &doc) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, sys := range doc {
+		for _, pl := range sys.Places {
+			if pl.St != "" && !seen[pl.St] {
+				seen[pl.St] = true
+				out = append(out, pl.St)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }

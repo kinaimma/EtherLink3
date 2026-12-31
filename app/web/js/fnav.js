@@ -84,12 +84,12 @@ const KIND = {join: "", inv: "inv", auto: "auto", fr: "fr"};
 function stack(){ let s = document.getElementById("fnStack"); if (!s){ s = document.createElement("div"); s.id = "fnStack"; s.className = "fn-stack"; document.body.appendChild(s); } return s; }
 function toast(t){
   t.id = t.id || Math.random().toString(36).slice(2); t.born = Date.now(); t.life = t.life || (t.acts ? 60000 : 9000);
-  remember(t);
+  if (t.keep !== false) remember(t);   // keep:false: a passing pop-up (an error, your own confirmation), not kept in the list
   if (dnd()) return;   // Do not disturb: only in the ! list
   S.toasts = S.toasts.filter(x => !(x.key && x.key === t.key)).concat(t).slice(-5); drawToasts();
 }
 /* ---------- notifications list (KinaImma 12-21): at most 2 pop-ups on screen; every one also goes in the list behind
-   the small ! at the lower right, with Do not disturb. Ether Link's own short messages go in the list too. ---------- */
+   the small ! at the lower right, with Do not disturb. ---------- */
 const N = {hist: [], unseen: 0, missed: 0, open: false, tab: "friends"}, SHOWN = 2, KEEP = 60;
 const dnd = () => !!App.sec("app").dnd;
 function remember(t, onScreen = false){
@@ -127,11 +127,11 @@ function drawBell(){
 }
 function drawList(){ drawPanel(); }
 function openList(on){ openPanel(on, on ? "notes" : undefined); }
-/* Ether Link's own short messages (App.toast) go in the list as well */
-{ const t0 = App.toast.bind(App); App.toast = (msg, err) => { remember({id: Math.random().toString(36).slice(2), k: err ? "a" : "", tag: err ? UIx.app + " ▸ Problem" : UIx.app, h: String(msg), born: Date.now()}, true); return t0(msg, err); }; }
+/* (KinaImma 12-27) the Notifications list keeps only Interlink's (FrontierNav: friends, party, fleet) and refinery
+   orders; Ether Link's own short messages (App.toast) show for a moment and are gone */
 setTimeout(drawBell, 0);
 window.FnPop = t => toast(t);   // (12-21) other apps' pop-ups in the same stack (the Fleet's join requests)
-function toastErr(e){ toast({k: "", tag: "FrontierNav", h: errText(e), life: 7000}); }
+function toastErr(e){ toast({k: "", tag: "FrontierNav", h: errText(e), life: 7000, keep: false}); }
 /* each pop-up is built once; the 500 ms tick only moves its bar and countdown. Rebuilding the stack every tick threw
    away the button under the pointer, so clicks on Accept or Join were lost (stress test 12-20) */
 function drawToasts(){
@@ -187,15 +187,15 @@ function onEvent(e){
   if (e.t === "freq") return toast({k: "fr", tag: "Friends", html: `${hname(d.h)} wants to add you`, acts: [["Accept", () => call({t: "facc", h: d.h})], ["Decline", () => call({t: "fdec", h: d.h})]], life: 45000});
   if (e.t === "facc") return toast({k: "fr", tag: "Friends", html: `${hname(d.h)} accepted your request`});
 }
-async function letIn(h){ const r = await api({op: "letin", h}); if (r.error) toastErr(r.error); else toast({k: "inv", tag: "Fleet ▸ Join request", html: `Letting ${hname(h)} in`, key: "jreq:" + h}); }
+async function letIn(h){ const r = await api({op: "letin", h}); if (r.error) toastErr(r.error); else toast({k: "inv", tag: "Fleet ▸ Join request", html: `Letting ${hname(h)} in`, key: "jreq:" + h, keep: false}); }
 async function askJoin(h){
   const r = await api({op: "askjoin", h});
   if (r.error) return toastErr(r.error === "NOT_HOSTING" ? "They're not hosting a fleet right now." : r.error);
-  toast({k: "inv", tag: "Fleet ▸ Join request", html: `Asked ${hname(h)} to let you in`, sm: "Waiting", exp: Date.now() / 1000 + 120, life: 120000, key: "ask:" + h});
+  toast({k: "inv", tag: "Fleet ▸ Join request", html: `Asked ${hname(h)} to let you in`, sm: "Waiting", exp: Date.now() / 1000 + 120, life: 120000, key: "ask:" + h, keep: false});
 }
 async function invite(h){
   const r = await api({op: "invite", h}); if (r.error) return toastErr(r.error);
-  toast({k: "inv", tag: "Fleet invite ▸ Sent", html: `Invite sent to ${hname(h)}`, sm: "Waiting", exp: Date.now() / 1000 + 120, life: 120000, key: "sent:" + h});
+  toast({k: "inv", tag: "Fleet invite ▸ Sent", html: `Invite sent to ${hname(h)}`, sm: "Waiting", exp: Date.now() / 1000 + 120, life: 120000, key: "sent:" + h, keep: false});
 }
 async function hostAndInvite(h){
   const fcfg = App.sec("fleet");
@@ -251,7 +251,7 @@ function friendCards(){
     + sec("In game", fr.filter(f => f.s === "game" && !hosts(f)).map(f => fCard(f, "game", "In game")))
     + sec("Online", fr.filter(f => f.s === "online" && !hosts(f)).map(f => fCard(f, "on", "Online")))
     + sec("Offline", fr.filter(f => f.s === "off").map(f => fCard(f, "off", ago(f.seen))));
-  return out + (!fr.length && !reqs.length ? `<div class="fn-empty">No friends yet. Find a player above.</div>` : "");
+  return out + (!fr.length && !reqs.length ? `<div class="fn-empty">No friends</div>` : "");
 }
 const NCOL = {inv: "#5ee08a", auto: "#6fa8ff", fr: "#a98bff", a: "#ffb547", join: "#b98aff"};
 function noteCards(){
@@ -259,7 +259,7 @@ function noteCards(){
   return `<div class="cp-dnd"><label class="fn-tg"><span class="fn-sw ${dnd() ? "on" : ""}" data-fndnd></span>Do not disturb</label><span class="sp"></span><button class="btn ghost xs" data-fnclear ${N.hist.length ? "" : "disabled"}>Clear</button></div>`
     + (N.hist.length ? `<div class="cp-list cp-notes">${N.hist.map(n => `<div class="nc" style="--c:${NCOL[n.k] || "#5fc8ff"}"><div class="k">${esc(n.tag)}<em>${ago(n.at)}</em></div><div class="t">${n.html}${n.sm ? ` <small>${esc(n.sm)}</small>` : ""}</div>
       ${n.acts && n.until > now ? `<div class="acts">${n.acts.map((a, i) => `<button class="btn xs ${i ? "ghost" : ""}" data-fnhact="${n.id}:${i}">${esc(a[0])}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>`
-      : `<div class="fn-empty">No notifications yet</div>`);
+      : `<div class="fn-empty">No notifications</div>`);
 }
 function panelEls(){
   let p = document.getElementById("fnPanel");

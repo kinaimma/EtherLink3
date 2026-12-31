@@ -1,6 +1,6 @@
 "use strict";
 /* HUD (KinaImma and Heika 12-20): Ether Link's in-game overlay, its app and its switch.
-   - The switch sits on the taskbar next to Anti-AFK: click to show or hide the HUD; ▾ for the menu (Set up HUD, layouts,
+   - The switch sits on the taskbar next to Anti-AFK: click to show or hide the HUD; ▾ for the menu (Customize HUD, layouts,
      settings). States: off (grey), on (cyan), on and waiting for the game (dim), setting up (amber).
    - (KinaImma 12-21) The HUD is always click-through. Only HUD setup, opened from here, takes the mouse: it shows a blue
      frame and an EDITING tag, and its toolbar can be dragged out of the way.
@@ -103,10 +103,10 @@ function menuDraw(){
     m.addEventListener("click", menuClick); }
   const s = H.st || {}, cur = cfg.layoutName || "";
   const h = `<div class="hh"><b>HUD</b><span>${keyName("show") ? esc(keyName("show")) + " shows / hides" : `<button class="linkish" data-hm="keys">Set a hotkey</button>`}</span></div>
-    <button class="mi" data-hm="show">Show HUD <span>${s.on ? "On" : "Off"}</span></button>
-    <button class="mi" data-hm="setup">Set up HUD… <span>on your screen</span></button>
+    <button class="mi" data-hm="show">Show HUD</button>
+    <button class="mi" data-hm="setup">Customize HUD</button>
     ${cfg.saved.length ? `<div class="sep"></div><div class="mh">Layout</div>${cfg.saved.map((x, i) => `<button class="mi" data-hm="layout" data-i="${i}">${esc(x.name)} <span>${x.name === cur ? "✓" : ""}</span></button>`).join("")}` : ""}
-    <div class="sep"></div><button class="mi" data-hm="app">HUD settings <span>opens the HUD app</span></button>`;
+    <div class="sep"></div><button class="mi" data-hm="app">HUD Settings</button>`;
   if (m._h !== h){ m.innerHTML = h; m._h = h; }
   const c = document.getElementById("hudChip")?.getBoundingClientRect();
   if (c){ m.style.right = Math.max(8, innerWidth - c.right - 30) + "px"; m.style.bottom = (innerHeight - c.top + 8) + "px"; }
@@ -116,7 +116,7 @@ function menuClick(e){
   if (a === "show") act({action: "show", on: !H.st?.on});
   if (a === "setup") setupOn();
   if (a === "layout") useSaved(+b.dataset.i);
-  if (a === "app" || a === "keys"){ UI.view = a === "keys" ? "settings" : ""; App.switchTo("hud"); }
+  if (a === "app" || a === "keys"){ UI.view = "settings"; App.switchTo("hud"); }   // HUD Settings and Set a hotkey: the app's Settings page
   H.menu = false; menuDraw();
 }
 document.addEventListener("click", e => { if (H.menu && !e.target.closest("#hudMenu,#hudChip")){ H.menu = false; menuDraw(); } });
@@ -204,7 +204,7 @@ function viewCustom(){
       <div class="hud-f">Background <div class="seg">${[["", "Like the rest"], ["box", "Solid"], ["glass", "Glass"], ["text", "None"]].map(([k, n]) => `<button class="${(sel.bg || "") === k ? "on" : ""}" data-hibg="${k}">${n}</button>`).join("")}</div></div>
       <div class="hud-f">Box opacity ${rng("data-hibox", sel.box ?? look.box ?? .55, 0, 1, .05, Math.round((sel.box ?? look.box ?? .55) * 100) + "%")}</div>
       ${sel.type === "clock" ? `<div class="hud-f">Time <div class="seg">${[["", "24-hour"], ["1", "12-hour"]].map(([k, n]) => `<button class="${(sel.h12 ? "1" : "") === k ? "on" : ""}" data-hih12="${k}">${n}</button>`).join("")}</div></div>` : ""}
-      ${HUD.ITEMS[sel.type]?.party ? "" : chk("data-hibad", sel.onlyBad, "Only show it when something's wrong")}
+      ${HUD.hasWarn(sel.type) ? chk("data-hibad", sel.onlyBad, "Warning only") : ""}${sel.type === "sigscan" ? chk("data-hialways", sel.showNA, "Always show") : ""}
       ${chk("data-hioff", sel.off, "Hide it for now")}
       <button class="btn ghost sm" data-hidel>Take it off the HUD</button></div>`
       : `<div class="panel"><div class="panel-title">Piece</div><p class="hint" style="margin-top:0">Click a piece on Your screen to change its size, background and more.</p></div>`}
@@ -280,6 +280,7 @@ function viewSettings(){
       <p class="hint">Your clicks always go to the game. To move pieces, use <button class="linkish" data-hview="custom">Custom HUD</button>.</p></div>
     <div class="panel"><div class="panel-title">Hotkeys ${UIx.help(`They work while the game is in front. ${UIx.app} only listens for these keys and passes every key on.`)}</div>
       <div class="kv"><b>Show / hide</b><span>${k("show")}</span></div>
+      ${App.debugTools() ? `<div class="kv"><b>Save what the signature scanner sees <span class="dbg-tag" title="Test builds only">Debug</span></b><span>${k("sigcap")}</span></div>` : ""}
       <p class="hint">None are set at first. Pick keys the game doesn't use, such as Ctrl + F10.</p></div></div>`;
 }
 
@@ -346,6 +347,7 @@ function onChange(e){
   if (d.hset){ cfg[d.hset] = t.checked; App.saveSettings(); return act({action: d.hset === "autoHide" ? "autohide" : "nocapture", on: t.checked}); }
   const s = L().items.find(x => (x.id || x.type) === UI.sel) || L().items[0];
   if (d.hibad !== undefined && s){ s.onlyBad = t.checked; return changed(false); }
+  if (d.hialways !== undefined && s){ s.showNA = t.checked; return changed(false); }
   if (d.hioff !== undefined && s){ s.off = t.checked; return changed(); }
   if (d.hload !== undefined && t.value !== "") return useSaved(+t.value);
 }

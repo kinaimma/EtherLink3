@@ -134,9 +134,9 @@ body.chassis.drawer-open .ch-osbar{transform:none}
   clip-path:polygon(0 0,100% 0,calc(100% - 10px) 100%,10px 100%);box-shadow:0 0 16px var(--os)}
 .ch-osbar span b{margin:0 8px;font-weight:700}
 /* the feature menu slides in under the divider */
-body.chassis .drawer{z-index:198;top:98px;bottom:calc(var(--task) + var(--player));width:min(620px,94vw);border-right:0;background:linear-gradient(90deg,rgba(4,16,26,.98),rgba(3,12,20,.96));
+body.chassis .drawer{z-index:198;top:98px;bottom:calc(var(--task) + var(--player));width:min(1240px,96vw);border-right:0;background:linear-gradient(90deg,rgba(4,16,26,.98),rgba(3,12,20,.96));
   box-shadow:20px 0 50px rgba(0,0,0,.5);transition:transform .32s cubic-bezier(.2,.8,.2,1)}
-body.chassis .drawer::after{content:"";position:fixed;top:98px;bottom:calc(var(--task) + var(--player));left:min(620px,94vw);width:1px;pointer-events:none;
+body.chassis .drawer::after{content:"";position:fixed;top:98px;bottom:calc(var(--task) + var(--player));left:min(1240px,96vw);width:1px;pointer-events:none;
   background:linear-gradient(180deg,rgba(var(--os-rgb),.55),rgba(var(--os-rgb),.18) 40%,rgba(var(--os-rgb),.05));box-shadow:0 0 14px rgba(var(--os-rgb),.25)}
 body.chassis .drawer h2{color:#5f8aa0}
 /* the app darkens behind the OS */

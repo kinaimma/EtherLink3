@@ -160,7 +160,7 @@ function head(title, right = ""){
   return UIx.head("UEX Lite", title, `${right}<span class="via">via <a href="${UEX_SITE}/">UEX Corp</a></span>`);
 }
 function notReady(){
-  if (!App.desktop) return UIx.empty("¤", "Needs the desktop app", "UEX Lite fetches live data through SCEtherLink.exe.");
+  if (!App.desktop) return UIx.empty("¤", "Needs the desktop app", "");
   if (D.baseErr) return UIx.empty("⚠", "Couldn't load UEX data", esc(D.baseErr), `<button class="btn" data-act="retry">Try again</button>`);
   if (!D.base){ loadBase(); return UIx.loading("Fetching commodities, terminals and prices from UEX…"); }
   return "";
@@ -253,7 +253,7 @@ function viewTrade(side){
     <label class="muted" style="display:flex;align-items:center;gap:6px;font-size:12.5px">${side === "sell" ? "Cargo to sell" : "SCU to buy"} <input class="inp" type="number" min="0" step="1" style="width:96px" value="${esc(UI.scu)}" data-scu data-fkey="uexscu" placeholder="SCU"></label>
     <label class="opt-chk"><input type="checkbox" data-live ${UI.onlyLive ? "checked" : ""}> ${side === "sell" ? "Only terminals with demand" : "Only terminals with stock"}</label></div>`;
 
-  if (!rows.length) return h + UIx.empty("∅", "No terminals", side === "sell" ? "No terminal in this filter is buying it right now." : "No terminal in this filter sells it right now.");
+  if (!rows.length) return h + UIx.empty("∅", "No terminals", "");
   const top = side === "sell" ? rows[0].price_sell : rows[0].price_buy;
   h += `<div class="tbl-wrap"><table class="tbl trade"><thead><tr><th class="num">aUEC / SCU</th><th></th><th>Terminal</th><th>System</th><th>Location</th><th class="num">${side === "sell" ? "Demand" : "Stock"}</th><th>Inventory</th><th class="num">Max box</th>${scu ? `<th class="num">${side === "sell" ? "You'd get" : "You'd pay"}</th>` : ""}${side === "buy" && bestSellAll ? `<th class="num">Margin / SCU</th>` : ""}<th>Updated</th></tr></thead><tbody>
     ${rows.map((p, i) => {
@@ -326,7 +326,7 @@ function marketRows(){
   return list.sort(sorts[UI.mSort] || sorts.new);
 }
 function viewMarket(){
-  if (!App.desktop) return head("Marketplace") + UIx.empty("¤", "Needs the desktop app", "The marketplace is fetched through SCEtherLink.exe.");
+  if (!App.desktop) return head("Marketplace") + UIx.empty("¤", "Needs the desktop app", "");
   if (!D.mk.at && !D.mk.loading && !D.mk.err) loadMarket();
   let h = head("Marketplace", `<button class="btn ghost sm" data-act="mkRefresh">↻ Refresh</button>`);
   if (D.mk.err) return h + UIx.empty("⚠", "Couldn't load the marketplace", esc(D.mk.err), `<button class="btn" data-act="mkRefresh">Try again</button>`);
@@ -341,12 +341,12 @@ function viewMarket(){
     <select class="inp" data-msys><option value="All">Any system</option>${syss.map(s => `<option ${UI.mSys === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
     <select class="inp" data-msort>${[["new","Newest"],["cheap","Price: low to high"],["dear","Price: high to low"]].map(([v, l]) => `<option value="${v}" ${UI.mSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="muted" style="font-size:12px;margin-top:8px">${rows.length} of ${D.mk.list.length} active listings · updated ${timeAgo(D.mk.at)}. UEX's API returns its newest listings; open one to see every listing for the same item.</div></div>`;
-  if (!rows.length) return h + UIx.empty("∅", "No listings match", "Try a different search or filter.");
+  if (!rows.length) return h + UIx.empty("∅", "No listings match", "");
   return h + `<div class="mk-grid">${rows.map(card).join("")}</div>`;
 }
 function viewListing(){
   const l = [...D.mk.list, ...(D.mk.more || [])].find(x => String(x.id) === String(UI.lid));
-  if (!l) return head("Listing") + UIx.empty("∅", "Listing not found", "It may have expired or sold out.", `<button class="btn" data-nav-go="market">Back to the marketplace</button>`);
+  if (!l) return head("Listing") + UIx.empty("∅", "Listing not found", "", `<button class="btn" data-nav-go="market">Back to the marketplace</button>`);
   const ph = photosOf(l), url = listingUrl(l), sys = lSys(l);
   const kv = [["Quality", l.quality], ["Durability", l.durability ? l.durability + "%" : ""], ["Source", l.source], ["Availability", l.availability ? String(l.availability).replace(/_/g, " ") : ""], ["Location", l.location], ["Star system", sys ? UIx.sys(sys) : ""], ["In stock", +l.in_stock ? fmtNum(l.in_stock) : ""], ["Language", l.language], ["Listed", l.date_added ? ago(l.date_added) : ""], ["Expires", l.date_expiration ? new Date(l.date_expiration * 1000).toLocaleDateString() : ""]].filter(x => x[1]);
   let h = head("Listing", `<button class="btn ghost sm" data-nav-go="market">← All listings</button>`);

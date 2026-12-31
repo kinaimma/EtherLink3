@@ -811,7 +811,7 @@ func (s *Source) put(name, role string) {
 	if name == "" {
 		return
 	}
-	pri := map[string]int{"col": 3, "nrm": 3, "blend": 3, "stencil": 3, "g_hal": 1, "g_wear": 1, "g_gloss": 1}
+	pri := map[string]int{"decal": 4, "col": 3, "nrm": 3, "blend": 3, "stencil": 3, "g_hal": 1, "g_wear": 1, "g_gloss": 1}
 	if r, ok := s.roles[name]; !ok || pri[role] > pri[r] {
 		s.roles[name] = role
 	}
@@ -842,7 +842,7 @@ func (s *Source) roleTextures(items []map[string]any) []string {
 		for _, mt := range mats {
 			T := m(mt["textures"])
 			png := func(k string) string { return str(m(T[k])["png"]) }
-			for _, kr := range [][2]string{{"TexSlot1", "col"}, {"TexSlot5", "col"}, {"TexSlot2", "nrm"}, {"TexSlot3", "nrm"}, {"TexSlot9", "col"}, {"TexSlot10", "col"}, {"TexSlot12", "blend"}, {"TexSlot11", "g_wear"}, {"TexSlot13", "g_hal"}} {
+			for _, kr := range [][2]string{{"TexSlot1", "col"}, {"TexSlot5", "col"}, {"TexSlot2", "nrm"}, {"TexSlot3", "nrm"}, {"TexSlot9", "decal"}, {"TexSlot10", "col"}, {"TexSlot12", "blend"}, {"TexSlot11", "g_wear"}, {"TexSlot13", "g_hal"}} {
 				put(png(kr[0]), kr[1])
 			}
 			if t3 := png("TexSlot3"); strings.HasSuffix(t3, "_ddna.png") && s.glossExists(t3) {
@@ -937,6 +937,11 @@ func (s *Source) Texture(webp string) ([]byte, error) {
 	if gloss {
 		want = 1 << 20
 	}
+	// (12-26) a character's %DECALS sheet is one painting laid over the whole piece in its own UV layout (the BUL-H4
+	// Stronghold's dragon and tiger, 2048 px): at 512 it turned to mush, so it keeps up to 2048
+	if role == "decal" && strings.Contains(strings.ToLower(src), "characters/") {
+		want = max(cap, 2048)
+	}
 	img, hd, err := tex.Load(s.A, "Data/"+src+".dds", gloss, want)
 	if err != nil {
 		return nil, err
@@ -985,7 +990,7 @@ func (s *Source) Texture(webp string) ([]byte, error) {
 			}
 			img.Pix[i+3] = 255
 		}
-	case role == "col":
+	case role == "col" || role == "decal":
 		minA := uint8(255)
 		for i := 3; i < len(img.Pix); i += 4 {
 			minA = min(minA, img.Pix[i])

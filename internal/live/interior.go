@@ -20,6 +20,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -236,16 +237,30 @@ var reSafe = regexp.MustCompile(`[^A-Za-z0-9_\-.]+`)
 
 // convPath builds one interior mesh from a geometry path (cached by path + material + palette).
 func (s *Source) convPath(geo, mtlp, pal string) map[string]any {
+	return s.convPathLOD(geo, "", mtlp, pal)
+}
+
+// convPathLOD: as convPath, with the mesh read from one of the geometry's lighter detail levels (lod: "<geo>_lod3.cgf",
+// "" for the full one); the material still comes from the full geometry (station models: station.go)
+func (s *Source) convPathLOD(geo, lod, mtlp, pal string) map[string]any {
 	geo = strings.TrimPrefix(strings.TrimPrefix(strings.ReplaceAll(geo, "\\", "/"), "Data/"), "data/")
 	key := geo + "|" + mtlp + "|" + pal
+	if lod != "" {
+		key += "|" + lod
+	}
 	base := strings.TrimSuffix(path.Base(geo), path.Ext(geo))
 	id := "int." + reSafe.ReplaceAllString(base, "_") + "." + strconv.FormatUint(uint64(crc32.ChecksumIEEE([]byte(strings.ToLower(key)))), 16)
 	if it, ok := s.items[id]; ok {
 		return it
 	}
 	s.items[id] = nil
-	cga, cgam := s.read(geo), s.read(geo+"m")
-	if cga == nil || cgam == nil {
+	cga := s.read(geo)
+	mgeo := geo
+	if lod != "" {
+		mgeo = lod
+	}
+	mcga, cgam := s.read(mgeo), s.read(mgeo+"m")
+	if cga == nil || mcga == nil || cgam == nil {
 		return nil
 	}
 	var it map[string]any
@@ -260,8 +275,14 @@ func (s *Source) convPath(geo, mtlp, pal string) map[string]any {
 		if err != nil {
 			return
 		}
-		st, err := ivo.BuildStatic(cga, ms, nil)
+		st, err := ivo.BuildStatic(mcga, ms, nil)
+		if err != nil && lod != "" {
+			st, err = ivo.BuildStatic(cga, ms, nil) // a detail level's own .cgf can be a stub: the full one's nodes
+		}
 		if err != nil {
+			if lod != "" && os.Getenv("SCC_STDEBUG") != "" {
+				log.Printf("live: %s: %v", lod, err)
+			}
 			return
 		}
 		// the geometry's own material first (as ship parts), else the container's

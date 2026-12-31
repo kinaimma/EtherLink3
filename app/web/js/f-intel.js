@@ -119,13 +119,13 @@ function view(){
   if (UI.view === "board" || UI.view === "shoot"){ if (UI.tab !== UI.view){ UI.tab = cfg.tab = UI.view; UI.part = null; App.saveSettings(); } }
   else UI.view = UI.tab;
   const title = UI.tab === "shoot" ? "Critical targets" : "Targets & boarding";
-  if (!App.desktop) return UIx.head("Ship Intel", title) + UIx.empty("◎", "Needs the desktop app", "Ship models come from SCEtherLink.exe.");
+  if (!App.desktop) return UIx.head("Ship Intel", title) + UIx.empty("◎", "Needs the desktop app", "");
   load();
   let h = UIx.head("Ship Intel", title);
   if (M.err) return h + UIx.empty("⚠", "No ship list", esc(M.err));
   if (!M.names) return h + UIx.loading("Loading ships…");
   // (12-21 drill) no ship list yet (the game files haven't been read, or the read failed): the page threw here
-  if (!M.names.size) return h + UIx.empty("◎", "No ships yet", "Ether Link reads the ships from your game files. Open Systems › Game folder to check it found the game.");
+  if (!M.names.size) return h + UIx.empty("◎", "No ships", "");
   if (!M.names.has(cfg.ship)) cfg.ship = M.names.has("AEGS_Reclaimer") ? "AEGS_Reclaimer" : [...M.names.keys()][0];
   const S = cfg.ship, res = UI.open ? matches(UI.q) : [], shoot = UI.tab === "shoot";
   if (shoot) loadHull(S);

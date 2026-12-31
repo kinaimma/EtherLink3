@@ -8,16 +8,16 @@ package main
 // since the last bump (cacheversions.lock), and asks; it rewrites the numbers below. Editing them by hand works too.
 var cacheSetVersions = map[string]int{
 	"ships":      15,
-	"cargo":      10,
+	"cargo":      12,
 	"intel":      9,
 	"weapons":    10,
 	"fps":        10,
-	"outfits":    10,
+	"outfits":    11,
 	"paints":     11,
 	"pictures":   16,
 	"itempics":   15,
-	"outfitpics": 15,
-	"gamedata":   10, // keybinds, Wikelo, Mining, Factions, the loot index and the item database (data/<name>.json.gz), faction art (data/ui/...)
+	"outfitpics": 16,
+	"gamedata":   16, // keybinds, Wikelo, Mining, Factions, the loot index and the item database (data/<name>.json.gz), faction art (data/ui/...), the Star Map and its station models (14: their maps of hangars, shops… and the light holograms; 15: lighter station models, the holograms built here; 16: services from the game's map, rooms placed where they are, no interiors read)
 }
 
 // cacheSetNeeds: a set made from others is rebuilt when they are (the pictures are drawn from the models).

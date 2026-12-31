@@ -82,9 +82,10 @@ type glState struct {
 	// shows it over the hologram until you respawn).
 	Kills []glKill `json:"kills"`
 	// On foot (Interlink): what you carry and wear (AttachmentReceived, your handle only) and your injuries
-	Gear  map[string]glGear `json:"gear"` // port -> item, only the ports Interlink shows (footPorts)
-	Inj   [6]glInj          `json:"inj"`  // head, torso, left arm, right arm, left leg, right leg
-	Wreck *glWreck          `json:"wreck"`
+	Gear   map[string]glGear `json:"gear"`             // port -> item, only the ports Interlink shows (footPorts)
+	Inj    [6]glInj          `json:"inj"`              // head, torso, left arm, right arm, left leg, right leg
+	DiedAt int64             `json:"diedAt,omitempty"` // your last death (the game files your gear for recovery)
+	Wreck  *glWreck          `json:"wreck"`
 	// Ship channels you're in (KinaImma 12-20, Fleet crew): "You have joined channel '<ship> : <owner>'" when you board a
 	// ship, "You have left the channel …" when you leave. Oldest first. Fleet uses the owner to tell two players in one
 	// ship from two players in two ships of the same kind (telemetry has no vehicle id), and to see a snub launched from it.
@@ -153,7 +154,16 @@ type glContract struct {
 	Title string    `json:"title"`
 	State string    `json:"state"` // Accepted, Complete, Failed, Abandoned, Withdrawn…
 	At    int64     `json:"at"`
+	Where string    `json:"where,omitempty"` // the station, city or outpost you were at when it was accepted (Cargo Planner's pick-up when the title doesn't say)
 	Cargo []glCargo `json:"cargo,omitempty"` // hauling: one entry per delivery objective (Cargo planner)
+	Objs  []glObj   `json:"objs,omitempty"`  // every objective the game gave ("Go to …", "Deliver … to …"): the Star Map places them
+}
+
+// glObj: one contract objective, from "New Objective: <text>" (the Star Map finds the places it names)
+type glObj struct {
+	ID   string `json:"id,omitempty"` // the game's objective id ("dropoff_…", "pickup_…" or a uuid)
+	Text string `json:"text"`
+	At   int64  `json:"at"`
 }
 
 // glCargo is one hauling delivery, from "New Objective: Deliver 0/296 SCU of Molina Mold Treatment to Baijini Point"
@@ -206,6 +216,7 @@ var (
 	reMarkup       = regexp.MustCompile(`</?[A-Za-z]+[0-9]*>`)                                    // the game's text styling, e.g. <EM4>[100 Rep]</EM4>
 	reStamp        = regexp.MustCompile(`^<(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)>`)
 	reNotification = regexp.MustCompile(`Added notification "([^"]*)"`)
+	reObjective    = regexp.MustCompile(`Added notification "New Objective: +(.+?):? *" \[\d+\].*?MissionId: \[([0-9a-fA-F-]+)\](?:, ObjectiveId: \[([^\]]*)\])?`)
 	reDeliver      = regexp.MustCompile(`Added notification "[^"]*?Deliver (\d+)/(\d+) SCU of (.+?) to (.+?):? *" \[\d+\].*?MissionId: \[([0-9a-fA-F-]+)\](?:, ObjectiveId: \[([^\]]*)\])?`)
 	reJurisdiction = regexp.MustCompile(`^Entered (.+?) Jurisdiction`)
 	reLocation     = regexp.MustCompile(`requested inventory for Location\[([A-Za-z0-9_]+)\]`)
@@ -286,7 +297,36 @@ func jpPair(name string) (from, to string, ok bool) {
 
 // placeFromName turns a Star Citizen object/location name into system, body
 // and body type. Returns ok=false when the name says nothing useful.
+// (12-26) A place on or around a planet or moon (an outpost, a mining base) that the rules below only get as far as
+// the planet for takes the game's own name for that star map record: AsteroidCluster_MiningBase_Stanton1_Medium_01 is
+// "Mining Base #IGB-FXW", not "Hurston". Cities, stations, rest stops and jump points keep the rules' names.
 func placeFromName(name string) (system, body, btype string, ok bool) {
+	system, body, btype, ok = placeFromRules(name)
+	if ok && body != "" && btype != "planet" && btype != "moon" && !rawRuleName(name, body) {
+		return
+	}
+	if nm := starMapName(name); nm != "" && nm != body {
+		bt := btype
+		if bt == "" || bt == "planet" || bt == "moon" {
+			bt = "outpost"
+			if reSmStation.MatchString(strings.ToLower(name)) {
+				bt = "station"
+			}
+		}
+		return system, nm, bt, true
+	}
+	return
+}
+
+// rawRuleName: a name the rules only made up from the record's own name (Nyx_Kaboos_001 → "Kaboos_001",
+// RR_Stan-Pyro_JP1_Clinic → "stan-pyro-jp1-clinic rest stop", a gateway with no system: "Jump point")
+func rawRuleName(name, body string) bool {
+	return strings.Contains(body, "_") || strings.HasSuffix(body, " rest stop") || strings.HasPrefix(body, "Pyro station ") ||
+		body == "Jump point" || strings.HasPrefix(strings.ToLower(name), "nyx_") ||
+		strings.HasPrefix(strings.ToLower(name), "jumppoint_") && strings.Count(name, "_") >= 3 // a place at the jump point: INS Jericho
+}
+
+func placeFromRules(name string) (system, body, btype string, ok bool) {
 	n := name
 	low := strings.ToLower(n)
 	switch {
@@ -362,11 +402,23 @@ func placeFromName(name string) (system, body, btype string, ok bool) {
 		}
 		return "Pyro", b, "planet", true
 	}
+	// (12-26) a star map record no rule knows (Game.log called People's Service Station Theta
+	// "AsteroidClusterBase_Nyx_Social_Keeger_003"): its system from the name; placeFromName names it
+	if starMapName(n) != "" {
+		for _, k := range []string{"stanton", "pyro", "nyx"} {
+			if strings.Contains(low, k) {
+				return titleSystem(k), "", "", true
+			}
+		}
+		return "", "", "", true
+	}
 	if strings.Contains(low, "pyro") {
 		return "Pyro", "", "", true
 	}
 	return "", "", "", false
 }
+
+var reSmStation = regexp.MustCompile(`station|social|base|hospital|clinic|^rr_|_rr_`)
 
 func titleSystem(s string) string {
 	switch strings.ToLower(s) {
@@ -450,7 +502,11 @@ func (s *glState) contract(at int64, id, title, state string) {
 			return
 		}
 	}
-	s.Contracts = append(s.Contracts, glContract{ID: id, Title: title, State: state, At: at})
+	where := ""
+	if s.BodyType == "station" || s.BodyType == "city" || s.BodyType == "outpost" {
+		where = s.Body
+	}
+	s.Contracts = append(s.Contracts, glContract{ID: id, Title: title, State: state, At: at, Where: where})
 	if len(s.Contracts) > 80 {
 		s.Contracts = s.Contracts[len(s.Contracts)-80:]
 	}
@@ -482,6 +538,33 @@ func (s *glState) cargo(at int64, id, obj, commodity, dest string, done, total i
 		}
 	}
 	c.Cargo = append(c.Cargo, glCargo{key, cleanTitle(commodity), cleanTitle(dest), total, done, at})
+}
+
+// objective records a contract objective under its contract (created if the accept line was missed), one entry per
+// objective id (a hauling objective's text changes as SCU is delivered: the newest text is kept)
+func (s *glState) objective(at int64, id, obj, text string) {
+	var c *glContract
+	for i := range s.Contracts {
+		if s.Contracts[i].ID == id {
+			c = &s.Contracts[i]
+			break
+		}
+	}
+	if c == nil {
+		s.contract(at, id, "", "Accepted")
+		c = &s.Contracts[len(s.Contracts)-1]
+	}
+	text = cleanTitle(text)
+	for i := range c.Objs {
+		if (obj != "" && c.Objs[i].ID == obj) || (obj == "" && c.Objs[i].Text == text) {
+			c.Objs[i].Text, c.Objs[i].At = text, at
+			return
+		}
+	}
+	c.Objs = append(c.Objs, glObj{obj, text, at})
+	if len(c.Objs) > 20 {
+		c.Objs = c.Objs[len(c.Objs)-20:]
+	}
 }
 
 func (s *glState) event(at int64, text string) {
@@ -665,6 +748,12 @@ func (s *glState) apply(line string) {
 		s.injury(line)
 		return
 	}
+	// (12-27, KinaImma: a suicide left the injuries on) dying clears every injury. The game writes your gear down for
+	// item recovery when you die, a line per item
+	if strings.Contains(line, "PopulateItemPortForItemRecoveryEntitlement") {
+		s.died(lineTime(line))
+		return
+	}
 	if !interesting(line) {
 		return
 	}
@@ -718,6 +807,11 @@ func (s *glState) apply(line string) {
 			s.contract(at, strings.ToLower(m[3]), strings.TrimSpace(m[2]), m[1])
 		}
 		return
+	}
+	if strings.Contains(line, `Added notification "New Objective: `) {
+		if m := reObjective.FindStringSubmatch(line); m != nil {
+			s.objective(at, strings.ToLower(m[2]), m[3], strings.TrimSpace(m[1]))
+		}
 	}
 	if strings.Contains(line, " SCU of ") {
 		if m := reDeliver.FindStringSubmatch(line); m != nil {
@@ -991,7 +1085,15 @@ func (s *glState) placeByID(at int64, landFrom, landTo, loc string) {
 		return
 	}
 	p, ok := placeIDs[loc]
-	if !ok || p.System == s.System {
+	if !ok {
+		return
+	}
+	if p.System == s.System {
+		// (12-25) leaving a gateway's area for the same system's open space: you're not at the jump point any more
+		// (it stayed "Jump point (Pyro)" all the way to Cellin, as 5.0 logs nothing more until the next landing area)
+		if p.To == "" && s.BodyType == "jumppoint" {
+			s.Body, s.BodyType, s.Area = "", "space", "deepspace"
+		}
 		return
 	}
 	if p.To != "" {
@@ -1238,7 +1340,7 @@ func (g *gameLog) setEnabled(user string, want bool, override *string) {
 }
 
 func (g *gameLog) loop(quit chan struct{}) {
-	t := time.NewTicker(500 * time.Millisecond)
+	t := time.NewTicker(200 * time.Millisecond) // (12-27) 500: a draw or holster showed up to a second late on top of the page's own wait
 	defer t.Stop()
 	for {
 		g.poll()
@@ -1380,6 +1482,10 @@ func (g *gameLog) handle(w http.ResponseWriter, r *http.Request) {
 		users = append(users, u)
 	}
 	sort.Strings(users)
+	if r.URL.Query().Get("part") == "foot" { // (12-27) On foot's quick poll: only what the figure shows (a draw or holster, injuries)
+		writeJSON(w, map[string]any{"enabled": g.enabled, "gear": g.st.Gear, "inj": g.st.Inj, "diedAt": g.st.DiedAt})
+		return
+	}
 	writeJSON(w, map[string]any{"enabled": g.enabled, "users": users, "path": g.path, "error": g.err, "state": g.st, "now": g.logNow()})
 }
 
@@ -1493,6 +1599,18 @@ func (s *glState) injury(line string) {
 	if sev > 0 {
 		s.event(at, fmt.Sprintf("%s injury · %s", m[1], strings.ToLower(m[2])))
 	}
+}
+
+// died: you died; injuries go (the many recovery lines of one death count once)
+func (s *glState) died(at int64) {
+	if at-s.DiedAt < 30000 && at >= s.DiedAt {
+		return
+	}
+	s.DiedAt = at
+	for i := range s.Inj {
+		s.Inj[i] = glInj{At: at}
+	}
+	s.event(at, "You died")
 }
 
 // medBed: a med bed fixed the parts it names (true)
